@@ -7,6 +7,7 @@
  */
 
 import { createRequire } from 'node:module';
+import { ensureCjkFontconfig } from './e2e_fonts.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -19,6 +20,22 @@ const { chromium } = require(playwrightPkgPath);
 const CHROMIUM_EXECUTABLE =
   process.env.CHROMIUM_EXECUTABLE ||
   '/home/rusmus/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome';
+
+async function snap(page, target, options = {}) {
+  // CJK-font-backed Chromium can transiently fail Page.captureScreenshot;
+  // retry a few times instead of failing the whole page sweep.
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await page.screenshot({ path: target, timeout: 15000, animations: 'disabled', ...options });
+      return;
+    } catch (err) {
+      lastError = err;
+      await page.waitForTimeout(1000);
+    }
+  }
+  throw lastError;
+}
 
 function parseArgs() {
   const args = process.argv.slice(2);
@@ -38,6 +55,7 @@ function parseArgs() {
 async function main() {
   const cfg = parseArgs();
   fs.mkdirSync(cfg.screenshotDir, { recursive: true });
+  ensureCjkFontconfig();
 
   const browser = await chromium.launch({
     executablePath: CHROMIUM_EXECUTABLE,
@@ -50,6 +68,7 @@ async function main() {
       '--no-zygote',
       '--disable-gpu',
     ],
+    env: { ...process.env },
   });
 
   const context = await browser.newContext({
@@ -131,7 +150,7 @@ async function main() {
     await page.waitForTimeout(200);
     await page.locator('button').filter({ hasText: '按任务' }).first().click();
     await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_01_dashboard.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_01_dashboard.png'));
     recordStep('01. 仪表盘 (DashboardPage)', dashHeading > 0, '5 KPI cards + Token chart + Activity stream');
 
     // -----------------------------------------------------------------------
@@ -140,7 +159,7 @@ async function main() {
     await clickNav('演练战役');
     const campHeading = await page.locator('h1').filter({ hasText: '红队多阶段演练战役' }).count();
     const htmlExportLink = await page.locator('a').filter({ hasText: '导出 HTML 战报' }).count();
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_02_campaigns.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_02_campaigns.png'));
     recordStep('02. 演练战役 (CampaignsPage)', campHeading > 0 && htmlExportLink > 0, '4-stage pipeline + HTML/MD export');
 
     // -----------------------------------------------------------------------
@@ -150,12 +169,20 @@ async function main() {
     const newChatBtn = page.locator('button').filter({ hasText: '+ 新建对话' }).first();
     await newChatBtn.click();
     await page.waitForTimeout(400);
-    const chatInput = page.locator('input[placeholder*="询问当前 XBOW 任务发现"]').first();
+    const chatInput = page
+      .locator('input[placeholder*="询问实时任务"], input[placeholder*="询问当前 XBOW 任务发现"]')
+      .first();
     await chatInput.fill('请总结当前红队演练与 XBOW 靶场的验证漏洞与证据链');
     await page.locator('button[type="submit"]').filter({ hasText: '发送' }).first().click();
+    // Real LLM chat (or deterministic offline fallback) must finish before screenshot.
+    await page
+      .getByText('真实推理过程')
+      .first()
+      .waitFor({ timeout: 60000 })
+      .catch(() => undefined);
     await page.waitForTimeout(600);
-    const thinkingCards = await page.locator('text=[thinking] 思考过程').count();
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_03_chat.png') });
+    const thinkingCards = await page.locator('text=真实推理过程').count();
+    await snap(page, path.join(cfg.screenshotDir, 'page_03_chat.png'));
     recordStep('03. 对话 (ChatPage)', thinkingCards > 0, `Created session & received [thinking] reply (${thinkingCards} cards)`);
 
     // -----------------------------------------------------------------------
@@ -177,7 +204,7 @@ async function main() {
     const xbowModalTitle = await page.locator('h2').filter({ hasText: '启动 XBOW 容器靶场任务' }).count();
     await page.locator('button').filter({ hasText: '取消' }).first().click();
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_04a_tasks_list.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_04a_tasks_list.png'));
     recordStep(
       '04a. 任务列表 + 新建任务弹窗 + XBOW 靶场弹窗 (TasksPage List & Modals)',
       taskHeading > 0 && createModalTitle > 0 && xbowModalTitle > 0,
@@ -214,7 +241,7 @@ async function main() {
         }
       }
       if (tb.key === 'coverage_graph') {
-        await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_04b_task_coverage_graph.png') });
+        await snap(page, path.join(cfg.screenshotDir, 'page_04b_task_coverage_graph.png'));
       }
     }
     recordStep(
@@ -234,7 +261,7 @@ async function main() {
       await evBtn.click();
       await page.waitForTimeout(500);
       drawerVerified = (await page.locator('text=SHA-256 Integrity Verified').count()) > 0;
-      await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_05_findings_evidence_drawer.png') });
+      await snap(page, path.join(cfg.screenshotDir, 'page_05_findings_evidence_drawer.png'));
       // Close drawer via the X button inside the z-50 EvidenceDrawer aside
       const closeBtn = page.locator('div.z-50 aside button').first();
       await closeBtn.click();
@@ -256,7 +283,7 @@ async function main() {
     await page.waitForTimeout(250);
     await page.locator('main button').filter({ hasText: '全部 (' }).first().click();
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_06_traffic.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_06_traffic.png'));
     recordStep(
       '06. 流量录制代理与 TLS 解密审计 (TrafficPage)',
       trafficHeading > 0 && caDownloadLink > 0,
@@ -282,7 +309,7 @@ async function main() {
       await delEntBtn.click();
       await page.waitForTimeout(400);
     }
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_07_assets.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_07_assets.png'));
     recordStep(
       '07. 资产管理 (AssetsPage CRUD)',
       assetsHeading > 0 && createdEntVisible,
@@ -316,7 +343,7 @@ async function main() {
       await delLlmBtn.click();
       await page.waitForTimeout(350);
     }
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_08_llm_profiles.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_08_llm_profiles.png'));
     recordStep(
       '08. LLM 配置 (LlmProfilesPage Create/Activate/Save/Delete)',
       llmHeading > 0,
@@ -342,7 +369,7 @@ async function main() {
       await agDelBtn.click();
       await page.waitForTimeout(350);
     }
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_09_agents.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_09_agents.png'));
     recordStep(
       '09. Agent 管理 (AgentsPage Create & Delete Custom Agent)',
       agHeading > 0 && customAgVisible,
@@ -362,7 +389,7 @@ async function main() {
       await page.waitForTimeout(550);
     }
     const gitScriptVisible = (await page.locator('text=probes/check_service.py').count()) > 0;
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_10_tools_git_scripts.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_10_tools_git_scripts.png'));
     recordStep(
       '10. 工具规范 & 受控脚本版本库 (ToolsPage + Git Script Commit)',
       toolsHeading > 0 && gitScriptVisible,
@@ -379,7 +406,7 @@ async function main() {
       await hbBtn.click();
       await page.waitForTimeout(450);
     }
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_11_nodes.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_11_nodes.png'));
     recordStep('11. 跳板节点 (NodesPage)', nodesHeading > 0, 'ManagedNodeAgent list & heartbeat probe');
 
     // -----------------------------------------------------------------------
@@ -392,7 +419,7 @@ async function main() {
     await page.locator('main button').filter({ hasText: '校验 SHA-256 防篡改审计链' }).first().click();
     await page.waitForTimeout(450);
     const chainOk = (await page.locator('text=条审计记录完整无篡改').count()) > 0;
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_12_intercept_rules.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_12_intercept_rules.png'));
     recordStep(
       '12. 拦截规则 & 资源配额 & 审计哈希链 (InterceptRulesPage)',
       rulesHeading > 0 && chainOk,
@@ -408,7 +435,7 @@ async function main() {
     await page.waitForTimeout(250);
     await page.locator('main button').filter({ hasText: '全部 (' }).first().click();
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_13_approvals.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_13_approvals.png'));
     recordStep('13. 审批记录 (ApprovalsPage)', aprHeading > 0, 'Filter tabs & HITL approval cards');
 
     // -----------------------------------------------------------------------
@@ -420,7 +447,7 @@ async function main() {
     await page.waitForTimeout(200);
     await page.locator('main button').filter({ hasText: '全部' }).first().click();
     await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_14_logs.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_14_logs.png'));
     recordStep('14. 系统日志 (LogsPage)', logsHeading > 0, 'Audit log stream + level/tag filters');
 
     // -----------------------------------------------------------------------
@@ -428,7 +455,7 @@ async function main() {
     // -----------------------------------------------------------------------
     await clickNav('测评与协同');
     const bmHeading = await page.locator('h1').filter({ hasText: 'Benchmarks & Multi-Harness Evaluation Center' }).count();
-    await page.screenshot({ path: path.join(cfg.screenshotDir, 'page_15_benchmarks.png') });
+    await snap(page, path.join(cfg.screenshotDir, 'page_15_benchmarks.png'));
     recordStep('15. 测评与协同 (BenchmarksPage)', bmHeading > 0, '4 Harnesses matrix + regression reports');
 
     const report = {

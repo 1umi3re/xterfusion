@@ -546,7 +546,15 @@ class PlannerAgent:
                     for param_key, param_value in tpl.items():
                         params.setdefault(param_key, param_value)
                 spec["params"] = params
-                spec.setdefault("action_kind", tpl.get("action_kind", "web_recon"))
+                # The PlannerTodo's intent_template is the authoritative execution
+                # contract (Stage Gate todos carry action_kind intranet_pivot /
+                # core_objective_proof which drive deterministic harness actions).
+                # Never let a drifted LLM action_kind override it.
+                tpl_action_kind = str(tpl.get("action_kind") or "").strip()
+                if tpl_action_kind:
+                    spec["action_kind"] = tpl_action_kind
+                else:
+                    spec.setdefault("action_kind", "web_recon")
                 spec["title"] = str(spec.get("title") or todo.get("title") or "Scoped Intent")
                 spec["summary"] = str(spec.get("summary") or todo.get("description") or "")
             else:

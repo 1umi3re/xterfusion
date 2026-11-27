@@ -146,6 +146,7 @@ python3 scripts/e2e_lab_topology_vulns.py
 python3 scripts/e2e_docker_full_stack.py
 ```
 > 报告产物：`docs/reports/lab_topology_vulns_report.md`、`docs/reports/docker_3zone_e2e_report.md` 与 `docs/reports/e2e_screenshots/`。
+> 所有 Playwright E2E 脚本会自动检测/准备 CJK 字体（`scripts/e2e_fonts.py`），确保截图中中文不会显示为方框。
 
 ### 7.1 环境变量方式（可选，作为无 Profile 时的回退）
 默认无可用 Profile / API Key 时自动使用内置确定性推理引擎 `DeterministicRuleProvider`。配置以下环境变量后自动切换：

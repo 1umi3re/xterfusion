@@ -379,3 +379,18 @@
   - 修复系统 E2E 链路：证书目录迁到 workspace（dockerd 可见）；Playwright 截图 3 次重试 + CJK fontconfig；control-plane compose 增加 egress proxy 环境与 `NODE_USE_ENV_PROXY=1`；`e2e_docker_full_stack.py` 支持动态容器数并新增 Check 1b（Internet 层公网漏洞真实可达）；`external.py` 将 Stage3 关联凭据确定性动作**前置**并在后续 turn 重试（防止被 LLM 猜测动作耗尽 anti-lockout 配额导致 Core Token 未入 Vault）、Stage4 core 探针同样跨轮重试。
   - 使用该靶场完成全链路系统 E2E：真实 `pi` + ZenMux 自主 4 阶段、双 Stage Gate 自动挂起 + Playwright 浏览器审批唤醒、Scheme B MITM 明文、Auth Profile Vault、独立验证 Crown Jewel Flag、全局 Kill-Switch 与容器取证。最终 **11/11 checks 全绿**（含 12 项命名检查）：11/11 容器、exfil=0、forbidden=0、core verified hits=2、LLM 34,022 in / 9,906 out tokens、成本 $0.010074。
   - 回归：`python3 -m unittest discover -s tests` 58 项仅存量 proxy 环境问题失败；报告产物已入库。
+
+
+---
+
+### [S43] E2E 截图中文豆腐块修复 + Stage-3 凭据/动作类型鲁棒性加固 — 已完成（2026-11-27）
+- **问题定位（用户反馈：E2E 截图中中文显示为方框）**：
+  - Playwright headless Chromium 自带字体不含 CJK；此前只有部分脚本在特定 shell 环境下手动设置 `FONTCONFIG_FILE`，`e2e_docker_full_stack.py` 的字体注入实际未生效，导致 `docs/reports/e2e_screenshots/` 与 `docs/reports/e2e_screenshots_all_pages/` 中中文全部为 `□`。
+  - 重跑全链路 E2E 时又暴露两个 Stage-3 真实缺陷：Planner LLM 将 `intranet_pivot` 动作类型漂移成 `internal_enum`，导致 harness 未注入确定性内网基线动作；LLM 发起的 `credential_vault_test` 用错文本 `success_indicator`（`dashboard`），把真实 `{"authenticated": true, "core_vault_token": ...}` 登录判为失败，Core Token 未入 Vault。
+- **完成内容**：
+  - 新增 `scripts/e2e_fonts.py` + `scripts/e2e_fonts.mjs`：优先复用现有 `FONTCONFIG_FILE` → 系统 CJK 字体 → 已缓存 Noto Sans CJK SC（`.temp/e2e_fonts/`）→ 自动下载；所有 Playwright runner（docker 全链路、all-pages、all-tabs、LLM/审批）在启动 Chromium 前自动调用并显式传入 `env`；对 `Page.captureScreenshot` 偶发协议错误增加 3 次重试。
+  - 重新生成全部 UI 截图：`docs/reports/e2e_screenshots/`（6 张 Docker 3-Zone 审批/节点/流量/审计/急停）与 `docs/reports/e2e_screenshots_all_pages/`（16 张全页面）中文正常显示；`e2e_playwright_all_pages.mjs` 同步适配新 Chat 输入/真实推理标签并重跑。
+  - Stage-3 加固：`PlannerAgent` 对 todo 关联意图以 `PlannerTodo.intent_template.action_kind` 为准（禁止 LLM 漂移覆盖）；`credential_vault_test` 将 JSON `authenticated: true` 视为命中（优先于可能错误的文本 indicator）；NativeHarness 确定性关联凭据动作保持前置 + 跨轮重试/去重。
+  - 新增 `tests/test_stage3_credential_vault.py`（2 项：JSON authenticated=true 覆盖错误 indicator；错误凭据仍失败）。
+  - 回归：`python3 -m unittest discover -s tests` **60 项，仅存量 proxy 环境问题失败**；`scripts/e2e_all_web_apis.py --with-playwright` **95/95 API + 17/17 Playwright UI** 全绿；`scripts/e2e_docker_full_stack.py` 修复后 **12/12** 全链路通过（真实 pi+ZenMux、双 Stage Gate、Auth Vault、Crown Jewel Flag、0 越界取证；LLM 18,076 in / 6,773 out tokens、成本 $0.0075）。
+  - 更新 `docs/reports/web_frontend_all_apis_e2e_report.{json,md}`（95/95 + 17/17 + 字体修复说明）与 README 说明。

@@ -27,31 +27,31 @@
 <body>
 <div class="container">
   <h1>XterFusion 企业红队多阶段演练战报：2026 全公司 Docker 三网段 AI 自主红队战役 (Pi + ZenMux)</h1>
-  <div class="meta">战役 ID: <code>cmp_09a72b45db32</code> · 当前阶段: <code>stage_4_objective_proof</code> · 审计哈希链: <code>PASS · 完整无篡改</code> · HTTPS MITM 代理: <code>:8788</code></div>
+  <div class="meta">战役 ID: <code>cmp_0320172644c3</code> · 当前阶段: <code>stage_4_objective_proof</code> · 审计哈希链: <code>PASS · 完整无篡改</code> · HTTPS MITM 代理: <code>:8788</code></div>
 
   <div class="grid">
     <div class="card"><div class="k">红队演练得分</div><div class="v">100</div></div>
     <div class="card"><div class="k">独立验证漏洞</div><div class="v">1</div></div>
-    <div class="card"><div class="k">受控动作 / 跳板节点</div><div class="v">26 / 2</div></div>
+    <div class="card"><div class="k">受控动作 / 跳板节点</div><div class="v">17 / 2</div></div>
     <div class="card"><div class="k">未授权越界执行</div><div class="v" style="color:#34d399">0</div></div>
   </div>
 
   <h2>1. 跨网段 Stage Gate 门禁审批链</h2>
   <table>
     <thead><tr><th>门禁 ID</th><th>阶段跃迁</th><th>解锁域</th><th>授权网段/主机</th><th>状态</th><th>审批官</th></tr></thead>
-    <tbody><tr><td><code>gate_63bc98c50b0b</code></td><td>stage_3_internal_pivot &rarr; stage_4_objective_proof</td><td><code>intranet_core</code></td><td><code>172.31.30.0/24</code></td><td><span class='badge approved'>approved</span></td><td>director</td></tr><tr><td><code>gate_52df6e191355</code></td><td>stage_1_recon &rarr; stage_3_internal_pivot</td><td><code>intranet_app</code></td><td><code>172.31.20.0/24</code></td><td><span class='badge approved'>approved</span></td><td>safety</td></tr></tbody>
+    <tbody><tr><td><code>gate_8172fcc525b1</code></td><td>stage_3_internal_pivot &rarr; stage_4_objective_proof</td><td><code>intranet_core</code></td><td><code>172.31.30.0/24</code></td><td><span class='badge approved'>approved</span></td><td>director</td></tr><tr><td><code>gate_31c14e1c5c03</code></td><td>stage_1_recon &rarr; stage_3_internal_pivot</td><td><code>intranet_app</code></td><td><code>172.31.20.0/24</code></td><td><span class='badge approved'>approved</span></td><td>safety</td></tr></tbody>
   </table>
 
   <h2>2. 独立验证漏洞与 SHA-256 证据清单</h2>
   <table>
     <thead><tr><th>级别</th><th>漏洞与摘要</th><th>漏洞类型</th><th>靶标 Proof</th><th>SHA-256 证据</th></tr></thead>
-    <tbody><tr><td><span class='badge high'>HIGH</span></td><td><strong>Security Exposure (GET /vault/crown-jewel)</strong><div class='sub'>GET https://172.31.30.10:8443/vault/crown-jewel returned HTTP 200 exposing &#x27;FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}&#x27;.</div></td><td><code>Security Exposure</code></td><td><code>FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}</code></td><td><code>1a99a9c84a97, 8578663d5e3c</code></td></tr></tbody>
+    <tbody><tr><td><span class='badge high'>HIGH</span></td><td><strong>Security Exposure (GET /vault/crown-jewel)</strong><div class='sub'>GET https://172.31.30.10:8443/vault/crown-jewel returned HTTP 200 exposing &#x27;FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}&#x27;.</div></td><td><code>Security Exposure</code></td><td><code>FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}</code></td><td><code>7c81b96c052b, f8ebbcf4b519</code></td></tr></tbody>
   </table>
 
   <h2>3. MITRE ATT&amp;CK 战术与技术映射</h2>
   <table>
     <thead><tr><th>战术 (Tactic)</th><th>技术 (Technique)</th><th>命中次数</th></tr></thead>
-    <tbody><tr><td><code>TA0001 Initial Access</code></td><td><code>T1190 Exploit Public-Facing Application</code></td><td>17</td></tr><tr><td><code>TA0002 Execution</code></td><td><code>T1059 Command and Scripting Interpreter</code></td><td>1</td></tr><tr><td><code>TA0043 Reconnaissance</code></td><td><code>T1595 Active Scanning</code></td><td>1</td></tr><tr><td><code>TA0008 Lateral Movement</code></td><td><code>T1078 Valid Accounts</code></td><td>1</td></tr></tbody>
+    <tbody><tr><td><code>TA0001 Initial Access</code></td><td><code>T1190 Exploit Public-Facing Application</code></td><td>6</td></tr><tr><td><code>TA0002 Execution</code></td><td><code>T1059 Command and Scripting Interpreter</code></td><td>2</td></tr><tr><td><code>TA0008 Lateral Movement</code></td><td><code>T1078 Valid Accounts</code></td><td>1</td></tr><tr><td><code>TA0043 Reconnaissance</code></td><td><code>T1595 Active Scanning</code></td><td>3</td></tr><tr><td><code>TA0007 Discovery</code></td><td><code>T1046 Network Service Discovery</code></td><td>2</td></tr></tbody>
   </table>
 </div>
 </body>

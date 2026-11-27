@@ -402,6 +402,15 @@ def run_docker_and_playwright_e2e(screenshots_dir: Path, report_dir: Path) -> di
             # Check 6: Playwright Chromium UI Gate #1 (redops 403 -> safety clicks Approve in UI -> auto-resumes `pi` AI into Stage 3!)
             pw_env = dict(os.environ)
             pw_env["NODE_PATH"] = PLAYWRIGHT_NODE_PATH
+            font_cfg = _run(
+                [sys.executable, str(REPO_ROOT / "scripts" / "e2e_fonts.py"), "--print-config"],
+                check=False,
+                timeout=300.0,
+            )
+            if font_cfg.returncode == 0 and font_cfg.stdout.strip():
+                pw_env["FONTCONFIG_FILE"] = font_cfg.stdout.strip().splitlines()[-1].strip()
+            else:
+                print(f"[warn] CJK fontconfig bootstrap failed: {font_cfg.stderr.strip()[:400]}", flush=True)
             pw_g1 = _run(
                 ["node", str(PLAYWRIGHT_SCRIPT), "gate_1", BASE_URL, str(screenshots_dir)],
                 env=pw_env,

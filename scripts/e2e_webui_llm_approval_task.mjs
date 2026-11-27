@@ -9,6 +9,7 @@
  */
 
 import { createRequire } from 'node:module';
+import { ensureCjkFontconfig } from './e2e_fonts.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -99,10 +100,12 @@ async function preflightReset() {
 
 async function main() {
   await preflightReset();
+  ensureCjkFontconfig();
   const browser = await chromium.launch({
     headless: true,
     executablePath: CHROMIUM_BIN,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    env: { ...process.env },
   });
   const context = await browser.newContext({ viewport: { width: 1680, height: 1050 } });
   const page = await context.newPage();

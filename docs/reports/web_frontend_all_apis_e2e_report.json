@@ -1,7 +1,7 @@
 {
-  "base_url": "http://127.0.0.1:34179",
-  "total_checks": 87,
-  "passed_checks": 87,
+  "base_url": "http://127.0.0.1:49509",
+  "total_checks": 95,
+  "passed_checks": 95,
   "all_passed": true,
   "results": [
     {
@@ -528,7 +528,7 @@
     }
   ],
   "playwright_ui": {
-    "url": "http://127.0.0.1:34179",
+    "url": "http://127.0.0.1:49509",
     "total_steps": 17,
     "passed_steps": 17,
     "page_errors": [],
@@ -623,7 +623,7 @@
       }
     ]
   },
-  "generated_at": "2026-11-27T13:37:00+08:00",
+  "generated_at": "2026-11-27T19:51:00+08:00",
   "mode": "isolated_ephemeral_web_console",
   "verification_layers": {
     "A_isolated_api": "Ephemeral WebConsoleServer over a fresh XterFusionApp (RBAC auth, temp SQLite, real ExecutionBroker/verifier/SSE/audit chain/proxy)",
@@ -644,7 +644,7 @@
     ],
     "cors_preflight": "OPTIONS /api/*",
     "assertions": {
-      "api": 87,
+      "api": 95,
       "ui_steps": 17,
       "live_readonly": 40
     }
@@ -964,5 +964,32 @@
     "ui_suite": "scripts/e2e_playwright_all_pages.mjs",
     "audit_regression_tests": "tests/test_audit_chain_backfill.py",
     "proxy_regression_tests": "tests/test_proxy_forced_routing.py"
+  },
+  "cjk_screenshot_render_fix": {
+    "problem": "Playwright/Chromium screenshots rendered Chinese UI text as tofu boxes because the bundled headless Chromium had no CJK font and some runners did not inherit FONTCONFIG_FILE.",
+    "root_cause": "No CJK font matched by the headless Chromium fontconfig; `scripts/e2e_docker_full_stack.py` only conditionally set FONTCONFIG_FILE (and the edit had not landed), while other runners relied on the caller's environment.",
+    "fix": "Added scripts/e2e_fonts.py + scripts/e2e_fonts.mjs: resolve an existing FONTCONFIG_FILE, else an installed CJK font, else a cached Noto Sans CJK SC under .temp/e2e_fonts, else download it; then call ensureCjkFontconfig() before Chromium launch in every Playwright runner and add screenshot retries for transient Page.captureScreenshot errors.",
+    "verification": "Regenerated docs/reports/e2e_screenshots/ (6 Docker 3-zone phase-B screenshots) and docs/reports/e2e_screenshots_all_pages/ (16 page screenshots); Chinese labels (红队多阶段演练战役 / 拦截规则 / LLM 配置 / Stage Gate 审批) render correctly.",
+    "affected_scripts": [
+      "scripts/e2e_fonts.py",
+      "scripts/e2e_fonts.mjs",
+      "scripts/e2e_playwright_ui.mjs",
+      "scripts/e2e_playwright_all_pages.mjs",
+      "scripts/e2e_webui_all_tabs.mjs",
+      "scripts/e2e_webui_llm_approval_task.mjs",
+      "scripts/e2e_docker_full_stack.py"
+    ]
+  },
+  "stage3_credential_hardening": {
+    "problem": "During the Docker full-stack E2E the Planner LLM drifted the Stage-3 intent action_kind from the authoritative intent_template action_kind (intranet_pivot -> internal_enum), so deterministic Stage-3 baseline actions were not injected; additionally an LLM credential_vault_test used a wrong text success_indicator (`dashboard`) and marked a real `{authenticated:true}` OA login as failed, leaving the Core token un-vaulted.",
+    "fix": [
+      "PlannerAgent: for todo-linked intents the PlannerTodo intent_template.action_kind is now authoritative (LLM drift cannot override).",
+      "credential_vault_test: JSON body authenticated=true now counts as a successful match even when the supplied text success_indicator is wrong/missing.",
+      "NativeHarness Stage-3 deterministic contextual-credential action remains prepended and retried across turns."
+    ],
+    "tests": [
+      "tests/test_stage3_credential_vault.py (2 tests)"
+    ],
+    "verification": "scripts/e2e_docker_full_stack.py 12/12 checks passed after the fix (real pi+ZenMux 4 stages, both UI gates, Auth Vault, crown-jewel flag independently verified)."
   }
 }

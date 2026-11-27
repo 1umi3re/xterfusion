@@ -10,6 +10,7 @@
  */
 
 import { createRequire } from 'node:module';
+import { ensureCjkFontconfig } from './e2e_fonts.mjs';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -22,6 +23,7 @@ async function launchBrowser() {
     headless: true,
     executablePath: CHROMIUM_BIN,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    env: { ...process.env },
   });
 }
 
@@ -56,6 +58,7 @@ async function main() {
     throw new Error('Usage: e2e_playwright_ui.mjs <gate_1|gate_2|phase_b> <baseUrl> <shotsDir> [expectedFlag]');
   }
 
+  ensureCjkFontconfig();
   const browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();

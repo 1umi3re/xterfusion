@@ -546,7 +546,17 @@ def run_credential_vault_test(
                 continue
 
         is_hit = False
-        if success_indicator:
+        body_json: Any = None
+        try:
+            body_json = json.loads(body)
+        except (json.JSONDecodeError, TypeError):
+            body_json = None
+        # Machine-readable success signal (lab apps and many real SSO endpoints
+        # return {"authenticated": true}) takes precedence over a possibly-wrong
+        # LLM-supplied text indicator.
+        if isinstance(body_json, dict) and body_json.get("authenticated") is True:
+            is_hit = True
+        elif success_indicator:
             is_hit = success_indicator in body and status_code in (200, 201, 302, 303)
         else:
             is_hit = status_code in (200, 201, 302, 303) and not any(

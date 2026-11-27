@@ -1,16 +1,22 @@
 # XterFusion Web 前端全接口端到端验证报告
 
-- **生成时间**：2026-11-27 13:24 (+08:00)
+- **生成时间**：2026-11-27 19:51 (+08:00)（E2E 截图中文渲染修复后重跑）
 - **被测对象**：XterFusion Web Console（React SPA + `xterfusion/web/server.py`）
-- **结论**：**通过**。84 条 API 路由模式、2 条静态 SPA 路由与 CORS 预检全部可真实调用；87/87 项 API 断言、17/17 项 Playwright UI 步骤、40/40 项运行中实例只读探测均通过，UI 无 page error / console error / 5xx。
+- **结论**：**通过**。覆盖 `xterfusion/web/server.py` 全部 REST 路由与 CORS 预检；**95/95 项 API 断言、17/17 项 Playwright UI 步骤**全部通过，UI 无 page error / console error / 5xx；40/40 项运行中实例只读探测为此前快照（C 层）。本轮同时修复了 E2E 截图中的中文豆腐块问题并重生成全部截图。
 - **附带修复**：发现并修复 2 个高危缺陷（审计链历史事件未入链、`$no_proxy` 静默绕过 MITM 代理），并验证了上一轮 Agent 的 2 个修复。
+
+## 0. 本轮修复：E2E 截图中文显示为方框
+
+- **根因**：Playwright 使用的 headless Chromium 自带字体中没有 CJK 字体，且部分 E2E runner 没有把 `FONTCONFIG_FILE` 传入浏览器进程，导致页面中文全部渲染成 `□`。
+- **修复**：新增 `scripts/e2e_fonts.py` + `scripts/e2e_fonts.mjs`（优先复用现有 fontconfig / 系统 CJK 字体 / 已缓存 Noto Sans CJK SC，缺失时自动下载到 `.temp/e2e_fonts/`），所有 Playwright E2E 脚本在启动 Chromium 前自动调用；并对 `Page.captureScreenshot` 的偶发协议错误做 3 次重试。
+- **验证**：重生成 `docs/reports/e2e_screenshots/`（6 张 Docker 3-Zone UI 截图）与 `docs/reports/e2e_screenshots_all_pages/`（16 张全页面截图），"红队多阶段演练战役 / Stage Gate 审批 / 拦截规则 / LLM 配置" 等中文均正常显示。
 
 ## 1. 验证层次
 
 | 层次 | 内容 | 结果 |
 |---|---|---|
-| A. 隔离实例 API E2E | 临时 `XterFusionApp` + 全新 SQLite + RBAC 模式，真实 ExecutionBroker / verifier / SSE / 审计链 / Docker 节点 | 87/87 |
-| B. Playwright UI E2E | Headless Chromium 走查 15 个侧边栏页面、任务工作台 8 个子标签、弹窗与证据抽屉 | 17/17，0 page/console/5xx 错误 |
+| A. 隔离实例 API E2E | 临时 `XterFusionApp` + 全新 SQLite + RBAC 模式，真实 ExecutionBroker / verifier / SSE / 审计链 / Docker 节点 | 95/95 |
+| B. Playwright UI E2E | Headless Chromium 走查 15 个侧边栏页面、任务工作台 8 个子标签、弹窗与证据抽屉（自动注入 Noto Sans CJK fontconfig，中文正常渲染） | 17/17，0 page/console/5xx 错误 |
 | C. 运行中实例只读探测 | `http://127.0.0.1:8765`（`auth_mode=off`，13 任务 / 55 资产 / 336 审计事件） | 40/40 |
 
 ## 2. 覆盖范围
