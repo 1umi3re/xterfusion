@@ -56,6 +56,7 @@ class NativeHarness(AgentHarness):
         context: ContextGovernor,
         llm: LLMProvider,
         config: HarnessConfig | None = None,
+        agent_config: Any | None = None,
     ) -> None:
         self.store = store
         self.asset_graph = asset_graph
@@ -65,6 +66,16 @@ class NativeHarness(AgentHarness):
         self.context = context
         self.llm = llm
         self.config = config or HarnessConfig(name="native")
+        self.agent_config = agent_config
+
+    AGENT_SYSTEM_PROMPT = (
+        "You are XterFusion Native Pentest Harness executing one scoped intent step-by-step."
+    )
+
+    def _worker_system_prompt(self) -> str:
+        if self.agent_config is not None:
+            return self.agent_config.system_prompt("worker", self.AGENT_SYSTEM_PROMPT)
+        return self.AGENT_SYSTEM_PROMPT
 
     def probe_availability(self) -> HarnessAvailability:
         mode = (
@@ -102,7 +113,7 @@ class NativeHarness(AgentHarness):
             prompt = build_harness_bridge_prompt(ctx, history=history, turn_index=step)
             resp = self.llm.complete_json(
                 role="native_harness_react",
-                system_prompt="You are XterFusion Native Pentest Harness executing one scoped intent step-by-step.",
+                system_prompt=self._worker_system_prompt(),
                 user_payload={"bridge": prompt, "step": step, "history": history[-6:]},
                 tier=ctx.tier,
             )
@@ -712,6 +723,33 @@ class NativeHarness(AgentHarness):
             tool_name = str(act.get("tool_name", "http_probe"))
             target = str(act.get("target", ""))
             port = act.get("port")
+            if self.agent_config is not None:
+                allowed_by_agent, deny_reason = self.agent_config.is_tool_allowed(
+                    "worker", tool_name
+                )
+                if not allowed_by_agent:
+                    completed_steps.append(f"{tool_name} {target} -> blocked_by_agent_policy")
+                    action_summaries.append(
+                        {
+                            "tool_name": tool_name,
+                            "target": target,
+                            "status": "blocked_by_agent_policy",
+                            "stdout_preview": "",
+                            "reason": deny_reason,
+                        }
+                    )
+                    self.store.record_audit(
+                        task_id=ctx.task_id,
+                        actor="native_harness",
+                        event_type="action_blocked_agent_tool_policy",
+                        payload={
+                            "tool_name": tool_name,
+                            "target": target,
+                            "worker_agent_tools": self.agent_config.tools("worker"),
+                            "reason": deny_reason,
+                        },
+                    )
+                    continue
             res = self.broker.submit(
                 ActionProposal(
                     task_id=ctx.task_id,

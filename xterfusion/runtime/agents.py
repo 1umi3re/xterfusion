@@ -176,6 +176,7 @@ class GoalAgent:
         budget_manager: BudgetManager,
         llm: LLMProvider,
         context: ContextGovernor,
+        agent_config: Any | None = None,
     ) -> None:
         self.store = store
         self.exploration_graph = exploration_graph
@@ -183,6 +184,7 @@ class GoalAgent:
         self.budget_manager = budget_manager
         self.llm = llm
         self.context = context
+        self.agent_config = agent_config
 
     def decompose(self, task_id: str, tier: ModelTier = ModelTier.STANDARD) -> ExplorationNode:
         task = self.control_plane.get_task(task_id)
@@ -190,9 +192,14 @@ class GoalAgent:
             raise ValueError(f"Unknown task: {task_id}")
         scope: ScopePolicy = task["scope"]
 
+        goal_system_prompt = (
+            self.agent_config.system_prompt("goals", GOAL_AGENT_SYSTEM_PROMPT)
+            if self.agent_config is not None
+            else GOAL_AGENT_SYSTEM_PROMPT
+        )
         resp = self.llm.complete_json(
             role="goal_agent",
-            system_prompt=GOAL_AGENT_SYSTEM_PROMPT,
+            system_prompt=goal_system_prompt,
             user_payload={"raw_goal": task["raw_goal"], "scope": scope.to_dict()},
             tier=tier,
         )
@@ -300,6 +307,7 @@ class PlannerAgent:
         budget_manager: BudgetManager,
         llm: LLMProvider,
         context: ContextGovernor,
+        agent_config: Any | None = None,
     ) -> None:
         self.store = store
         self.exploration_graph = exploration_graph
@@ -308,6 +316,7 @@ class PlannerAgent:
         self.budget_manager = budget_manager
         self.llm = llm
         self.context = context
+        self.agent_config = agent_config
 
     def list_todos(self, task_id: str) -> list[dict[str, Any]]:
         rows = self.store.fetchall(
@@ -473,9 +482,14 @@ class PlannerAgent:
 
         cov = self.coverage.compute_coverage(task_id, task_scope)
         briefs = self.context.get_transfer_briefs(task["name"])
+        planner_system_prompt = (
+            self.agent_config.system_prompt("planner", PLANNER_AGENT_SYSTEM_PROMPT)
+            if self.agent_config is not None
+            else PLANNER_AGENT_SYSTEM_PROMPT
+        )
         resp = self.llm.complete_json(
             role="planner_agent",
-            system_prompt=PLANNER_AGENT_SYSTEM_PROMPT,
+            system_prompt=planner_system_prompt,
             user_payload={
                 "distilled_graph": distilled,
                 "ready_todos": ready_todos,

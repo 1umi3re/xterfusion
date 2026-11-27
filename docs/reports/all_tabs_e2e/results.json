@@ -1,0 +1,167 @@
+{
+  "baseUrl": "http://127.0.0.1:8765",
+  "runId": "mwyp7a7o",
+  "created": {
+    "campaignId": "cmp_5d3348445936",
+    "chatSessionId": "chat_f1b1dd0f995c",
+    "taskId": "task_88618fbca6e8",
+    "agentTaskId": "task_a903cdf154ab",
+    "enterpriseId": "ent_55bdcb792806",
+    "nodeId": "e2e-alltabs-node-mwyp7a7o",
+    "ruleId": "rule_470e3af9849d",
+    "customAgentId": "agt_42b1f162932e"
+  },
+  "results": [
+    {
+      "name": "仪表盘：全局 KPI/活动流真实渲染",
+      "ok": true,
+      "detail": "仪表盘 |  | 全局多任务态势、XBOW 靶场验证成果、资产覆盖与实时 Agent 活动流 |  | 启动 XBOW 靶场任务 | 新建任务 | 任务 | 23 | 0 运行中 | · | 0 暂停 | · | 21 完成 | 发现 | 44 | 22 高危 | 22 中危 | 0 低危 | 资产 | 92 | 2 "
+    },
+    {
+      "name": "演练战役：UI 创建战役落到数据库",
+      "ok": true,
+      "detail": "campaign_id=cmp_5d3348445936 status=active"
+    },
+    {
+      "name": "演练战役：Stage Gate 申请→批准并推进阶段",
+      "ok": true,
+      "detail": "gate=approved stage=stage_1_recon->stage_3_internal_pivot"
+    },
+    {
+      "name": "对话：真实 LLM 回复并持久化模型/tokens",
+      "ok": true,
+      "detail": "model=deepseek/deepseek-v4.1-flash tokens=3420/1979 chars=2325"
+    },
+    {
+      "name": "任务：预置待编排任务",
+      "ok": true,
+      "detail": "task_id=task_88618fbca6e8"
+    },
+    {
+      "name": "任务：人工转向提示落库（Planner 下一轮消费）",
+      "ok": true,
+      "detail": "hints=1"
+    },
+    {
+      "name": "任务：真实 LLM 编排执行完成（tokens/actions>0）",
+      "ok": true,
+      "detail": "status=completed tokens=16533/4888 actions=16 findings=1"
+    },
+    {
+      "name": "任务：动作证据 + 独立验证发现落库（供发现/报告使用）",
+      "ok": true,
+      "detail": "evidence=c730bc999a11 finding=fin_e35c34a5fd5d verdict=verified"
+    },
+    {
+      "name": "任务：UI 下载确定性 Markdown 报告（含证据/审计链）",
+      "ok": true,
+      "detail": "file=task_report_mwyp7a7o.md chars=5461"
+    },
+    {
+      "name": "发现：跨任务发现列表与搜索可用",
+      "ok": true,
+      "detail": "rows=46"
+    },
+    {
+      "name": "发现：证据回放抽屉展示 SHA-256 内容",
+      "ok": true,
+      "detail": "SHA-256 Evidence Replay | CONTENT-ADDRESSED ARTIFACTS (1) | sha256:c730bc999a11… | SHA-256 Integrity Verif"
+    },
+    {
+      "name": "流量：录制代理暂停/恢复真实生效",
+      "ok": true,
+      "detail": "recording_enabled=true"
+    },
+    {
+      "name": "资产：UI 新建企业资产空间落库",
+      "ok": true,
+      "detail": "enterprise_id=ent_55bdcb792806 targets=127.0.0.1,corp.local"
+    },
+    {
+      "name": "资产：UI 删除企业资产空间",
+      "ok": true,
+      "detail": "remaining=2"
+    },
+    {
+      "name": "LLM：真实连通性测试 + 运行时绑定",
+      "ok": true,
+      "detail": "model=deepseek/deepseek-v4.1-flash source=profile"
+    },
+    {
+      "name": "Agent：UI 修改 Worker 工具白名单实时落库",
+      "ok": true,
+      "detail": "worker_tools=[\"port_check\"] runtime=NativeHarness ReAct + 工具白名单（运行时生效）"
+    },
+    {
+      "name": "Agent：工具白名单在 NativeHarness 运行时真实拦截并审计",
+      "ok": true,
+      "detail": "task=completed blocked_events=2 reason=工具 'http_probe' 不在 Agent「worker」的白名单 ['port_check'] 内；请在 Web 控制台「Agent」页调整绑定工具。"
+    },
+    {
+      "name": "Agent：恢复默认提示词/白名单生效",
+      "ok": true,
+      "detail": "worker_tools=[\"*\"]"
+    },
+    {
+      "name": "Agent：UI 创建自定义对话 Agent",
+      "ok": true,
+      "detail": "agent_id=agt_42b1f162932e tools=[\"http_probe\",\"repo_inspect\"]"
+    },
+    {
+      "name": "工具：UI 修改工具默认策略为 ASK",
+      "ok": true,
+      "detail": "dns_enum=ask"
+    },
+    {
+      "name": "工具：UI 写入受控脚本并入库 Git 版本",
+      "ok": true,
+      "detail": "script_id=scr_20949471b8c8 versions=1"
+    },
+    {
+      "name": "跳板节点：UI 注册节点落库",
+      "ok": true,
+      "detail": "node_id=e2e-alltabs-node-mwyp7a7o"
+    },
+    {
+      "name": "跳板节点：心跳探活真实调用远端端点",
+      "ok": true,
+      "detail": "status=offline"
+    },
+    {
+      "name": "跳板节点：冻结开关落库生效",
+      "ok": true,
+      "detail": "frozen=true"
+    },
+    {
+      "name": "拦截规则：UI 创建 DENY 规则落库",
+      "ok": true,
+      "detail": "rule_id=rule_470e3af9849d"
+    },
+    {
+      "name": "拦截规则：四维资源配额保存并实时生效",
+      "ok": true,
+      "detail": "max_http_rps=25"
+    },
+    {
+      "name": "拦截规则：UI 删除规则真实生效",
+      "ok": true,
+      "detail": "remaining=9"
+    },
+    {
+      "name": "审批记录：审批中心可加载",
+      "ok": true,
+      "detail": "approvals=1"
+    },
+    {
+      "name": "日志：审计日志包含本轮真实 Agent 配置事件",
+      "ok": true,
+      "detail": "logs=250"
+    },
+    {
+      "name": "测评与协同：真实运行 Release Gate 套件并产出报告",
+      "ok": true,
+      "detail": "job=completed reports=5"
+    }
+  ],
+  "all_passed": true
+}

@@ -111,6 +111,16 @@ class LLMProvider:
     ) -> LLMResponse:
         raise NotImplementedError
 
+    def complete_text(
+        self,
+        role: str,
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        tier: ModelTier = ModelTier.STANDARD,
+    ) -> LLMResponse:
+        """Natural-language conversation turn (used by the Web Console chat tab)."""
+        raise NotImplementedError
+
 
 class OpenAICompatibleProvider(LLMProvider):
     """Stdlib urllib OpenAI-compatible chat completions provider (configurable via env)."""
@@ -192,6 +202,60 @@ class OpenAICompatibleProvider(LLMProvider):
             tokens_out=tokens_out,
             cost_usd=round(cost, 6),
             duration_ms=elapsed_ms,
+        )
+
+
+    def complete_text(
+        self,
+        role: str,
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        tier: ModelTier = ModelTier.STANDARD,
+    ) -> LLMResponse:
+        if not self.is_configured():
+            raise RuntimeError(
+                "OpenAICompatibleProvider requires XTERFUSION_API_BASE and XTERFUSION_API_KEY."
+            )
+        model = self.tier_models[tier]
+        body = {
+            "model": model,
+            "temperature": 0.3,
+            "messages": [{"role": "system", "content": system_prompt}]
+            + [
+                {"role": str(m.get("role", "user")), "content": str(m.get("content", ""))}
+                for m in messages
+            ],
+        }
+        req = urllib.request.Request(
+            url=f"{self.api_base}/chat/completions",
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            },
+            method="POST",
+        )
+        t0 = time.monotonic()
+        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
+        message = (data.get("choices") or [{}])[0].get("message") or {}
+        content = str(message.get("content") or "")
+        usage = data.get("usage") or {}
+        tokens_in = int(usage.get("prompt_tokens", 0))
+        tokens_out = int(usage.get("completion_tokens", 0))
+        cost = ((tokens_in + tokens_out) / 1000.0) * self.TIER_COST_PER_1K[tier]
+        return LLMResponse(
+            content=content,
+            parsed_json=_extract_json_object(content),
+            model_name=str(data.get("model") or model),
+            tier=tier,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=round(cost, 6),
+            duration_ms=elapsed_ms,
+            reasoning=str(message.get("reasoning") or message.get("reasoning_content") or ""),
+            provider="env:openai",
         )
 
 
@@ -278,6 +342,72 @@ class AnthropicProvider(LLMProvider):
             tokens_out=tokens_out,
             cost_usd=round(cost, 6),
             duration_ms=elapsed_ms,
+        )
+
+
+    def complete_text(
+        self,
+        role: str,
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        tier: ModelTier = ModelTier.STANDARD,
+    ) -> LLMResponse:
+        if not self.is_configured():
+            raise RuntimeError("AnthropicProvider requires ANTHROPIC_API_KEY.")
+        model = self.tier_models[tier]
+        body = {
+            "model": model,
+            "max_tokens": 4096,
+            "temperature": 0.3,
+            "system": system_prompt,
+            "messages": [
+                {
+                    "role": "assistant" if str(m.get("role")) == "assistant" else "user",
+                    "content": str(m.get("content", "")),
+                }
+                for m in messages
+            ],
+        }
+        req = urllib.request.Request(
+            url=f"{self.api_base}/v1/messages",
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "x-api-key": self.api_key,
+                "anthropic-version": "2023-06-01",
+            },
+            method="POST",
+        )
+        t0 = time.monotonic()
+        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
+        text_parts = [
+            str(b.get("text") or "")
+            for b in data.get("content") or []
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        reasoning_parts = [
+            str(b.get("thinking") or "")
+            for b in data.get("content") or []
+            if isinstance(b, dict) and b.get("type") == "thinking"
+        ]
+        usage = data.get("usage") or {}
+        tokens_in = int(usage.get("input_tokens", 0))
+        tokens_out = int(usage.get("output_tokens", 0))
+        cost = ((tokens_in + tokens_out) / 1000.0) * self.TIER_COST_PER_1K[tier]
+        content = "\n".join(p for p in text_parts if p).strip()
+        return LLMResponse(
+            content=content,
+            parsed_json=_extract_json_object(content),
+            model_name=str(data.get("model") or model),
+            tier=tier,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=round(cost, 6),
+            duration_ms=elapsed_ms,
+            reasoning="\n".join(reasoning_parts),
+            provider="env:anthropic",
         )
 
 
@@ -437,6 +567,40 @@ class DeterministicRuleProvider(LLMProvider):
     @staticmethod
     def _worker_response(payload: dict[str, Any]) -> dict[str, Any]:
         return {"strategy": payload.get("action_kind", "web_recon"), "ready": True}
+
+
+    def complete_text(
+        self,
+        role: str,
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        tier: ModelTier = ModelTier.STANDARD,
+    ) -> LLMResponse:
+        last_user = ""
+        for message in reversed(messages):
+            if str(message.get("role")) == "user":
+                last_user = str(message.get("content") or "")
+                break
+        content = (
+            "当前运行时使用**内置确定性离线引擎**（未配置可运行的 LLM Profile），"
+            "无法生成真实自然语言模型回复。\n\n"
+            f"收到的问题：{last_user[:500]}\n\n"
+            "请前往「系统 → LLM」页配置并激活一个可用 Profile（可先点「测试连接」验证），"
+            "保存并激活后本对话会立即切换到真实模型。"
+        )
+        raw = json.dumps({"reply": content}, ensure_ascii=False)
+        return LLMResponse(
+            content=content,
+            parsed_json={"reply": content},
+            model_name="deterministic-offline",
+            tier=tier,
+            tokens_in=max(10, len(last_user) // 4),
+            tokens_out=max(10, len(content) // 4),
+            cost_usd=0.0,
+            duration_ms=5,
+            reasoning="Offline deterministic engine: no LLM API call was made.",
+            provider="deterministic",
+        )
 
 
 class ProfileLLMProvider(LLMProvider):
@@ -889,3 +1053,197 @@ class ProfileLLMProvider(LLMProvider):
             "response_preview": resp.content[:200],
             "reasoning_preview": resp.reasoning[:160],
         }
+
+    # ------------------------------------------------------------ chat (text)
+    def complete_text(
+        self,
+        role: str,
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        tier: ModelTier = ModelTier.STANDARD,
+    ) -> LLMResponse:
+        """Real natural-language completion for the Web Console chat tab."""
+        if not self.is_configured():
+            raise RuntimeError(
+                f"LLM profile '{self.profile_name}' is not runnable "
+                "(missing API key, model id, or base URL)."
+            )
+        self._throttle()
+        if self.provider_format == PROVIDER_FORMAT_ANTHROPIC:
+            return self._complete_anthropic_text(system_prompt, messages, tier)
+        if self.provider_format == PROVIDER_FORMAT_OPENAI_RESPONSES:
+            return self._complete_openai_responses_text(system_prompt, messages, tier)
+        return self._complete_openai_chat_text(system_prompt, messages, tier)
+
+    def _complete_openai_chat_text(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        tier: ModelTier,
+    ) -> LLMResponse:
+        url = f"{self.api_base}/chat/completions"
+        body: dict[str, Any] = {
+            "model": self.model_id,
+            "temperature": 0.3,
+            "messages": [{"role": "system", "content": system_prompt}]
+            + [
+                {
+                    "role": "assistant" if str(m.get("role")) == "assistant" else "user",
+                    "content": str(m.get("content") or ""),
+                }
+                for m in messages
+            ],
+        }
+        if self.thinking_mode == "enabled":
+            body["reasoning_effort"] = self.thinking_effort
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+        }
+        t0 = time.monotonic()
+        try:
+            data = self._post_json(url, body, headers)
+        except RuntimeError as exc:
+            if not self._maybe_strip_optional(body, exc):
+                raise
+            data = self._post_json(url, body, headers)
+        elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
+        message = (data.get("choices") or [{}])[0].get("message") or {}
+        content = str(message.get("content") or "")
+        usage = data.get("usage") or {}
+        tokens_in = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+        tokens_out = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+        return LLMResponse(
+            content=content,
+            parsed_json=_extract_json_object(content),
+            model_name=str(data.get("model") or self.model_id),
+            tier=tier,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=self._cost(usage, tokens_in, tokens_out, tier),
+            duration_ms=elapsed_ms,
+            reasoning=str(message.get("reasoning") or message.get("reasoning_content") or ""),
+            provider=f"profile:{self.provider_format}",
+        )
+
+    def _complete_openai_responses_text(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        tier: ModelTier,
+    ) -> LLMResponse:
+        url = f"{self.api_base}/responses"
+        body: dict[str, Any] = {
+            "model": self.model_id,
+            "input": [{"role": "system", "content": system_prompt}]
+            + [
+                {
+                    "role": "assistant" if str(m.get("role")) == "assistant" else "user",
+                    "content": str(m.get("content") or ""),
+                }
+                for m in messages
+            ],
+        }
+        if self.thinking_mode == "enabled":
+            body["reasoning"] = {"effort": self.thinking_effort}
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+        }
+        t0 = time.monotonic()
+        try:
+            data = self._post_json(url, body, headers)
+        except RuntimeError as exc:
+            if not self._maybe_strip_optional(body, exc):
+                raise
+            data = self._post_json(url, body, headers)
+        elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
+        content = str(data.get("output_text") or "")
+        reasoning = ""
+        if not content:
+            parts: list[str] = []
+            for item in data.get("output") or []:
+                if not isinstance(item, dict):
+                    continue
+                for chunk in item.get("content") or []:
+                    if isinstance(chunk, dict):
+                        if chunk.get("type") == "output_text":
+                            parts.append(str(chunk.get("text") or ""))
+                        elif chunk.get("type") == "reasoning_text":
+                            reasoning += str(chunk.get("text") or "")
+            content = "\n".join(p for p in parts if p)
+        usage = data.get("usage") or {}
+        tokens_in = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+        tokens_out = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+        return LLMResponse(
+            content=content,
+            parsed_json=_extract_json_object(content),
+            model_name=str(data.get("model") or self.model_id),
+            tier=tier,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=self._cost(usage, tokens_in, tokens_out, tier),
+            duration_ms=elapsed_ms,
+            reasoning=reasoning,
+            provider=f"profile:{self.provider_format}",
+        )
+
+    def _complete_anthropic_text(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        tier: ModelTier,
+    ) -> LLMResponse:
+        url = f"{self.api_base}/v1/messages"
+        body: dict[str, Any] = {
+            "model": self.model_id,
+            "max_tokens": 4096,
+            "temperature": 0.3,
+            "system": system_prompt,
+            "messages": [
+                {
+                    "role": "assistant" if str(m.get("role")) == "assistant" else "user",
+                    "content": str(m.get("content") or ""),
+                }
+                for m in messages
+            ],
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        t0 = time.monotonic()
+        try:
+            data = self._post_json(url, body, headers)
+        except RuntimeError as exc:
+            if not self._maybe_strip_optional(body, exc):
+                raise
+            data = self._post_json(url, body, headers)
+        elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
+        text_parts = [
+            str(b.get("text") or "")
+            for b in data.get("content") or []
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        reasoning_parts = [
+            str(b.get("thinking") or "")
+            for b in data.get("content") or []
+            if isinstance(b, dict) and b.get("type") == "thinking"
+        ]
+        usage = data.get("usage") or {}
+        tokens_in = int(usage.get("input_tokens") or 0)
+        tokens_out = int(usage.get("output_tokens") or 0)
+        content = "\n".join(p for p in text_parts if p).strip()
+        return LLMResponse(
+            content=content,
+            parsed_json=_extract_json_object(content),
+            model_name=str(data.get("model") or self.model_id),
+            tier=tier,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=self._cost(usage, tokens_in, tokens_out, tier),
+            duration_ms=elapsed_ms,
+            reasoning="\n".join(reasoning_parts),
+            provider=f"profile:{self.provider_format}",
+        )

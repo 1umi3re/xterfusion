@@ -504,6 +504,12 @@ export interface AgentConfigItem {
   kind: 'builtin' | 'custom';
   description: string;
   system_prompt: string;
+  effective_system_prompt: string;
+  default_system_prompt: string;
+  system_prompt_customized: boolean;
+  runtime_role: string;
+  runtime_bound: boolean;
+  llm_agent: boolean;
   mcp_count: number;
   skill_count: number;
   tool_count: number;
@@ -528,7 +534,30 @@ export interface ChatMessageItem {
   author: string;
   content: string;
   thinking: string;
+  model_name?: string;
+  tokens_in?: number;
+  tokens_out?: number;
+  cost_usd?: number;
+  duration_ms?: number;
+  error?: string;
   created_at: string;
+}
+
+export interface ChatSendResult {
+  messages: ChatMessageItem[];
+  reply: {
+    message_id: string;
+    model_name: string;
+    provider_class: string;
+    tokens_in: number;
+    tokens_out: number;
+    cost_usd: number;
+    duration_ms: number;
+    ok: boolean;
+    error: string;
+    thinking: string;
+  };
+  runtime: LlmRuntimeStatus;
 }
 
 export interface LogEntryItem {

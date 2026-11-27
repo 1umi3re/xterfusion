@@ -426,6 +426,38 @@ def run_all_endpoint_tests(base_url: str, target_port: int, jumpbox_port: int) -
     time.sleep(0.8)
 
     # -------------------------------------------------------------------------
+    # Group 4.5: Task Report Export (3 formats)
+    # -------------------------------------------------------------------------
+    st_rmd, rmd_text, _ = client.request(
+        "GET", f"/api/tasks/{tid}/report?format=md", expect_json=False
+    )
+    record(
+        "GET /api/tasks/<id>/report?format=md",
+        "Download deterministic Markdown task report (draft/evidence/audit chain)",
+        st_rmd == 200 and tid in rmd_text and "SHA-256" in rmd_text and "审计链" in rmd_text,
+        f"chars={len(rmd_text)}",
+    )
+    st_rhtml, rhtml_text, _ = client.request(
+        "GET", f"/api/tasks/{demo_tid}/report?format=html", expect_json=False
+    )
+    record(
+        "GET /api/tasks/<id>/report?format=html",
+        "Download standalone HTML task report",
+        st_rhtml == 200 and rhtml_text.lstrip().startswith("<!DOCTYPE html>") and demo_tid in rhtml_text,
+        f"chars={len(rhtml_text)}",
+    )
+    st_rjson, rjson_res, _ = client.request("GET", f"/api/tasks/{tid}/report?format=json")
+    record(
+        "GET /api/tasks/<id>/report?format=json",
+        "Download raw task report JSON (findings/evidence/audit_chain)",
+        st_rjson == 200
+        and rjson_res.get("task", {}).get("task_id") == tid
+        and isinstance(rjson_res.get("evidence"), list)
+        and rjson_res.get("audit_chain", {}).get("valid") is True,
+        f"findings={len(rjson_res.get('findings', []))}, evidence={len(rjson_res.get('evidence', []))}",
+    )
+
+    # -------------------------------------------------------------------------
     # Group 5: Content-Addressed SHA-256 Evidence Store (1 endpoint)
     # -------------------------------------------------------------------------
     st_ev, ev_res, _ = client.request("GET", f"/api/evidence/{ev_hash}")
@@ -1120,14 +1152,21 @@ def run_all_endpoint_tests(base_url: str, target_port: int, jumpbox_port: int) -
     )
 
     # -------------------------------------------------------------------------
-    # Group 13: Agent Configs Management (3 endpoints)
+    # Group 13: Runtime-effective Agent Configs (6 endpoints)
     # -------------------------------------------------------------------------
     st_agl, agl_res, _ = client.request("GET", "/api/agents")
+    agents_list = agl_res.get("agents", [])
+    goals_agent = next((a for a in agents_list if a.get("slug") == "goals"), {})
     record(
         "GET /api/agents",
-        "List builtin & custom security Agent configurations",
-        st_agl == 200 and len(agl_res.get("agents", [])) >= 4,
-        f"agents_count={len(agl_res.get('agents', []))}",
+        "List agents with runtime binding metadata (runtime_role/bound/tools)",
+        st_agl == 200
+        and len(agents_list) >= 4
+        and goals_agent.get("runtime_bound") is True
+        and "GoalAgent" in str(goals_agent.get("runtime_role"))
+        and isinstance(goals_agent.get("effective_system_prompt"), str)
+        and bool(goals_agent.get("effective_system_prompt")),
+        f"agents={len(agents_list)}, goals_runtime={goals_agent.get('runtime_role')}",
     )
 
     st_agc, agc_res, _ = client.request(
@@ -1144,9 +1183,35 @@ def run_all_endpoint_tests(base_url: str, target_port: int, jumpbox_port: int) -
     ag_id = agc_res.get("agent_id", "")
     record(
         "POST /api/agents",
-        "Create custom Agent role configuration",
-        st_agc == 201 and bool(ag_id),
+        "Create custom Agent role (chat-capable, audited)",
+        st_agc == 201 and bool(ag_id) and agc_res.get("agent", {}).get("kind") == "custom",
         f"agent_id={ag_id}",
+    )
+
+    st_agp, agp_res, _ = client.request(
+        "PATCH",
+        f"/api/agents/{ag_id}",
+        {"system_prompt": "E2E updated prompt: answer with evidence.", "tools": ["http_probe"]},
+    )
+    record(
+        "PATCH /api/agents/<id>",
+        "Edit custom Agent prompt/tools (persisted + audited)",
+        st_agp == 200
+        and (agp_res.get("agent") or {}).get("tools") == ["http_probe"]
+        and "E2E updated prompt" in str((agp_res.get("agent") or {}).get("system_prompt")),
+        f"tools={(agp_res.get('agent') or {}).get('tools')}",
+    )
+
+    st_agr, agr_res = 0, {}
+    if goals_agent:
+        st_agr, agr_res, _ = client.request(
+            "POST", f"/api/agents/{goals_agent.get('agent_id')}/reset"
+        )
+    record(
+        "POST /api/agents/<id>/reset",
+        "Reset builtin Agent to canonical default prompt/tool allow-list",
+        st_agr == 200 and (agr_res.get("agent") or {}).get("system_prompt") == "",
+        f"reset_ok={st_agr == 200}",
     )
 
     st_agd, agd_res, _ = client.request("DELETE", f"/api/agents/{ag_id}")
@@ -1158,7 +1223,7 @@ def run_all_endpoint_tests(base_url: str, target_port: int, jumpbox_port: int) -
     )
 
     # -------------------------------------------------------------------------
-    # Group 14: Interactive Security Chat Sessions & Messages (5 endpoints)
+    # Group 14: Real-LLM Chat Sessions & Messages (6 endpoints)
     # -------------------------------------------------------------------------
     st_csl, csl_res, _ = client.request("GET", "/api/chat/sessions")
     record(
@@ -1168,21 +1233,33 @@ def run_all_endpoint_tests(base_url: str, target_port: int, jumpbox_port: int) -
         f"sessions={len(csl_res.get('sessions', []))}",
     )
 
+    llm_profiles = client.request("GET", "/api/llm-profiles")[1].get("profiles", [])
+    chat_model = (llm_profiles[0].get("model_id") if llm_profiles else "") or "deepseek/deepseek-v4.1-flash"
     st_csc, csc_res, _ = client.request(
         "POST",
         "/api/chat/sessions",
         {
             "title": "E2E API Chat Session",
-            "agent_slug": "pentester",
-            "model_name": "deepseek/deepseek-v4.1-flash",
+            "agent_slug": "mainagent",
+            "model_name": chat_model,
         },
     )
     sess_id = csc_res.get("session_id", "")
     record(
         "POST /api/chat/sessions",
-        "Create new security chat session",
-        st_csc == 201 and bool(sess_id),
-        f"session_id={sess_id}",
+        "Create new chat session bound to a real agent + model profile",
+        st_csc == 201 and bool(sess_id) and csc_res.get("agent_slug") == "mainagent",
+        f"session_id={sess_id}, model={csc_res.get('model_name')}",
+    )
+
+    st_csp, csp_res, _ = client.request(
+        "PATCH", f"/api/chat/sessions/{sess_id}", {"model_name": chat_model}
+    )
+    record(
+        "PATCH /api/chat/sessions/<id>",
+        "Update chat session agent/model selector (validated against profiles)",
+        st_csp == 200 and (csp_res.get("session") or {}).get("model_name") == chat_model,
+        f"model={(csp_res.get('session') or {}).get('model_name')}",
     )
 
     st_csm, csm_res, _ = client.request(
@@ -1192,18 +1269,25 @@ def run_all_endpoint_tests(base_url: str, target_port: int, jumpbox_port: int) -
     )
     msgs = csm_res.get("messages", [])
     last_msg = msgs[-1] if msgs else {}
+    reply = csm_res.get("reply") or {}
     record(
         "POST /api/chat/sessions/<id>/messages",
-        "Send message & receive context-aware assistant reply with [thinking]",
-        st_csm == 200 and last_msg.get("role") == "assistant" and bool(last_msg.get("thinking")),
-        f"messages={len(msgs)}, reply_chars={len(last_msg.get('content', ''))}",
+        "Real provider LLM turn grounded in live context (model/tokens/thinking persisted)",
+        st_csm == 200
+        and last_msg.get("role") == "assistant"
+        and bool(last_msg.get("content"))
+        and bool(str(last_msg.get("model_name") or ""))
+        and isinstance(reply.get("tokens_in"), int),
+        f"messages={len(msgs)}, model={last_msg.get('model_name')}, tokens={reply.get('tokens_in')}/{reply.get('tokens_out')}",
     )
 
     st_csg, csg_res, _ = client.request("GET", f"/api/chat/sessions/{sess_id}")
     record(
         "GET /api/chat/sessions/<id>",
-        "Get chat session messages history",
-        st_csg == 200 and len(csg_res.get("messages", [])) == 2,
+        "Get chat session messages history (with usage metadata)",
+        st_csg == 200
+        and len(csg_res.get("messages", [])) == 2
+        and "model_name" in (csg_res.get("messages") or [{}])[-1],
         f"messages_count={len(csg_res.get('messages', []))}",
     )
 

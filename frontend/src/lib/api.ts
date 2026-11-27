@@ -8,6 +8,7 @@ import type {
   BackgroundJob,
   CampaignItem,
   ChatMessageItem,
+  ChatSendResult,
   ChatSessionItem,
   CollabAdapterInfo,
   CollabJob,
@@ -441,7 +442,10 @@ export const api = {
       { method: 'DELETE' },
     ),
 
-  listAgents: () => request<{ agents: AgentConfigItem[] }>('/api/agents'),
+  listAgents: () =>
+    request<{ agents: AgentConfigItem[]; runtime?: LlmRuntimeStatus; chat_capable?: boolean }>(
+      '/api/agents',
+    ),
   createAgent: (payload: {
     name: string;
     slug?: string;
@@ -452,6 +456,24 @@ export const api = {
     request<{ agent_id: string; slug: string }>('/api/agents', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  updateAgent: (
+    agentId: string,
+    payload: {
+      name?: string;
+      description?: string;
+      system_prompt?: string;
+      tools?: string[];
+    },
+  ) =>
+    request<{ agent: AgentConfigItem }>(`/api/agents/${encodeURIComponent(agentId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  resetAgent: (agentId: string) =>
+    request<{ agent: AgentConfigItem }>(`/api/agents/${encodeURIComponent(agentId)}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({}),
     }),
   deleteAgent: (agentId: string) =>
     request<{ deleted: boolean }>(`/api/agents/${encodeURIComponent(agentId)}`, {
@@ -469,17 +491,34 @@ export const api = {
       `/api/chat/sessions/${encodeURIComponent(sessionId)}`,
     ),
   sendChatMessage: (sessionId: string, content: string) =>
-    request<{ messages: ChatMessageItem[] }>(
-      `/api/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
+    request<ChatSendResult>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
+  updateChatSession: (
+    sessionId: string,
+    payload: { title?: string; agent_slug?: string; model_name?: string },
+  ) =>
+    request<{ session: ChatSessionItem }>(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}`,
       {
-        method: 'POST',
-        body: JSON.stringify({ content }),
+        method: 'PATCH',
+        body: JSON.stringify(payload),
       },
     ),
   deleteChatSession: (sessionId: string) =>
     request<{ deleted: boolean }>(`/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
       method: 'DELETE',
     }),
+
+  getTaskReport: async (taskId: string, format: 'json' | 'md' | 'html' = 'md') => {
+    const res = await fetch(
+      `/api/tasks/${encodeURIComponent(taskId)}/report?format=${format}`,
+      { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} },
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  },
 
   listLogs: () => request<{ logs: LogEntryItem[] }>('/api/logs'),
 };

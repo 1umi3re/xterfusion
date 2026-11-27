@@ -36,6 +36,7 @@ from xterfusion.execution import (
     TrafficRecordingProxy,
 )
 from xterfusion.graphs import AssetGraph, CoverageCalculator, ExplorationGraph
+from xterfusion.harnesses.native import NativeHarness
 from xterfusion.harnesses import (
     ClaudeHarness,
     DSHHarness,
@@ -55,6 +56,12 @@ from xterfusion.runtime import (
     PlannerAgent,
     WorkerAgent,
 )
+from xterfusion.runtime.agent_config import AgentConfigService
+from xterfusion.runtime.agents import (
+    GOAL_AGENT_SYSTEM_PROMPT,
+    PLANNER_AGENT_SYSTEM_PROMPT,
+)
+from xterfusion.runtime.chat import ChatService
 from xterfusion.runtime.llm_runtime import LLMRuntimeManager
 from xterfusion.storage import EvidenceStore, StateStore
 from xterfusion.verifier import IndependentVerifier
@@ -88,6 +95,13 @@ class XterFusionApp:
         self.exploration = ExplorationGraph(self.store)
         self.coverage = CoverageCalculator(self.store, self.assets, self.exploration, self.evidence)
         self.llm_runtime = LLMRuntimeManager(self.store)
+        self.agent_config = AgentConfigService(self.store)
+        try:
+            # Upgrade legacy catalog-only builtin Agent rows so the canonical
+            # runtime prompts/allow-lists take effect instead of stale short ones.
+            self.agent_config.reset_legacy_rows()
+        except Exception:
+            pass
         self._llm_lock = threading.RLock()
 
         self.approval = ApprovalEngine(self.store, default_timeout_sec=approval_timeout_sec)
@@ -189,6 +203,7 @@ class XterFusionApp:
                 context=self.context,
                 llm=self.llm,
                 config=cfgs.get("native", HarnessConfig(name="native")),
+                agent_config=self.agent_config,
             )
         )
         self.harnesses.register(
@@ -231,7 +246,13 @@ class XterFusionApp:
         self.active_harness = self.harnesses.get(self.active_harness_name)
 
         self.goal_agent = GoalAgent(
-            self.store, self.exploration, self.control, self.budget, self.llm, self.context
+            self.store,
+            self.exploration,
+            self.control,
+            self.budget,
+            self.llm,
+            self.context,
+            agent_config=self.agent_config,
         )
         self.planner_agent = PlannerAgent(
             self.store,
@@ -241,6 +262,7 @@ class XterFusionApp:
             self.budget,
             self.llm,
             self.context,
+            agent_config=self.agent_config,
         )
         self.worker_agent = WorkerAgent(
             self.store,
@@ -280,6 +302,33 @@ class XterFusionApp:
             self.exploit_agent,
         ):
             self.collab.register_adapter(adapter)
+
+        self.default_agent_prompts: dict[str, str] = {
+            "goals": GOAL_AGENT_SYSTEM_PROMPT,
+            "planner": PLANNER_AGENT_SYSTEM_PROMPT,
+            "worker": NativeHarness.AGENT_SYSTEM_PROMPT,
+            "mainagent": (
+                "You are the XterFusion Main Agent talking to the human operator. "
+                "Ground every answer in the provided live runtime context."
+            ),
+            "verifier": (
+                "You are the XterFusion Independent Verifier. Explain verification "
+                "verdicts and evidence integrity strictly from provided context."
+            ),
+        }
+        self.chat = ChatService(
+            self.store,
+            self.llm_runtime,
+            self.agent_config,
+            overview_provider=self.control.global_overview,
+            tasks_provider=self.control.list_tasks,
+            tool_names_provider=lambda: [
+                str(spec.get("tool_name"))
+                for spec in self.tool_registry.list_specs()
+                if spec.get("enabled")
+            ],
+            default_prompts=self.default_agent_prompts,
+        )
 
         # Hot-bind the resolved LLM into every runtime component and (when the
         # active profile is runnable) into external harness subprocess env.

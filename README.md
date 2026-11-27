@@ -28,6 +28,7 @@
   - **红队 4 阶段战役、跨网段 Stage Gate 与四角色 RBAC**：支持 `DMZ → 内网应用区 → 核心区` 阶段门控审批解锁 CIDR、操作/审批职责分离（`--auth-mode rbac`）、SHA-256 防篡改审计哈希链、HTML/Markdown 演练战报导出及默认关闭的可选蓝队告警 Webhook 预留口子。
 - **人机控制面与 Web 控制台**：
   - 仅提供观察（Observe）、转向（Steer）、审批/停止（Approve/Stop）三档人工动作，支持四档审批闭环与全局一键紧急制动。
+  - 全 Tab 真实可用：`LLM` 配置热绑定运行时、`Agent` 提示词/工具白名单实时生效、`对话` 走真实 LLM 并挂载双图/证据/任务上下文、`任务` 支持真实编排与确定性报告导出；无「只展示不生效」的配置项。
 
 ## 可插拔 Agent Harness（`native` / `pi` / `dsh` / `claude`）
 
@@ -141,6 +142,8 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 - [M1 12 模板质量与成本报告](docs/reports/m1_pilot_report.md)
 - [WebUI LLM 配置 / 工具审批 / 真实任务下发 E2E 报告](docs/reports/webui_llm_approval_e2e_report.md)
 - [WebUI E2E 实测截图](docs/reports/webui_llm_approval_e2e/)
+- [Web 控制台全 Tab 真实功能 E2E 报告（30/30）](docs/reports/all_tabs_e2e_report.md)
+- [全 Tab E2E 实测截图](docs/reports/all_tabs_e2e/)
 - [架构与契约文档](docs/ARCHITECTURE.md)
 - [任务拆解与状态总览](docs/TASKS.md)
 - [逐步完成与交接日志](docs/PROGRESS.md)

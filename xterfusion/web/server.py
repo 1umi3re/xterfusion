@@ -24,6 +24,7 @@ from xterfusion.benchmarks import (
 )
 from xterfusion.collab import IEASMAdapter
 from xterfusion.eval import EvaluationHarness, IsolatedLocalTarget
+from xterfusion.eval.task_report import TaskReportBuilder
 from xterfusion.eval.drill_report import DrillReportBuilder
 from xterfusion.execution import DockerSandboxChannel
 from xterfusion.models import (
@@ -746,28 +747,37 @@ class WebConsoleServer:
                     return
 
                 if path == "/api/agents":
-                    rows = app.store.fetchall("SELECT * FROM agent_configs ORDER BY created_at ASC")
-                    for r in rows:
-                        r["tools"] = json.loads(r.pop("tools_json", "[]"))
-                    self._send_json(200, {"agents": rows})
+                    agents = app.agent_config.list_agents()
+                    for agent in agents:
+                        defaults = app.default_agent_prompts.get(agent["slug"], "")
+                        agent["effective_system_prompt"] = agent["system_prompt"] or defaults
+                        agent["default_system_prompt"] = defaults
+                        agent["mcp_count"] = 0  # no MCP servers are wired into this runtime
+                        agent["skill_count"] = 0
+                    self._send_json(
+                        200,
+                        {"agents": agents, "runtime": app.llm_status(), "chat_capable": True},
+                    )
                     return
 
                 if path == "/api/chat/sessions":
-                    rows = app.store.fetchall("SELECT * FROM chat_sessions ORDER BY updated_at DESC")
-                    self._send_json(200, {"sessions": rows})
+                    self._send_json(200, {"sessions": app.chat.list_sessions()})
                     return
 
                 if path.startswith("/api/chat/sessions/"):
                     sid = path[len("/api/chat/sessions/") :].strip("/")
-                    sess = app.store.fetchone("SELECT * FROM chat_sessions WHERE session_id = ?", (sid,))
+                    sess = app.chat.get_session(sid)
                     if not sess:
                         self._send_json(404, {"error": f"Chat session not found: {sid}"})
                         return
-                    msgs = app.store.fetchall(
-                        "SELECT * FROM chat_messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC",
-                        (sid,),
+                    self._send_json(
+                        200,
+                        {
+                            "session": sess,
+                            "messages": app.chat.list_messages(sid),
+                            "runtime": app.llm_status(),
+                        },
                     )
-                    self._send_json(200, {"session": sess, "messages": msgs})
                     return
 
                 if path == "/api/logs":
@@ -857,6 +867,27 @@ class WebConsoleServer:
                 if path.startswith("/api/tasks/") and path.endswith("/stream"):
                     task_id = path[len("/api/tasks/") : -len("/stream")].strip("/")
                     self._handle_sse_stream(task_id, query)
+                    return
+
+                if path.startswith("/api/tasks/") and path.endswith("/report"):
+                    task_id = path[len("/api/tasks/") : -len("/report")].strip("/")
+                    if app.control.get_task(task_id) is None:
+                        self._send_json(404, {"error": f"Unknown task: {task_id}"})
+                        return
+                    fmt = query.get("format", ["md"])[0].strip().lower()
+                    try:
+                        if fmt in ("json", "raw"):
+                            self._send_json(200, TaskReportBuilder.build_json(app, task_id))
+                        elif fmt in ("md", "markdown"):
+                            report = TaskReportBuilder.build_markdown(app, task_id)
+                            self._send_bytes(200, report.encode("utf-8"), "text/markdown; charset=utf-8")
+                        elif fmt in ("html", "htm"):
+                            report = TaskReportBuilder.build_html(app, task_id)
+                            self._send_bytes(200, report.encode("utf-8"), "text/html; charset=utf-8")
+                        else:
+                            self._send_json(400, {"error": "format must be json, md, or html"})
+                    except ValueError as exc:
+                        self._send_json(404, {"error": str(exc)})
                     return
 
                 if path.startswith("/api/tasks/"):
@@ -1644,118 +1675,76 @@ class WebConsoleServer:
 
                 if path == "/api/agents":
                     name = str(body.get("name", "")).strip()
-                    slug = str(body.get("slug", "")).strip().lower() or new_id("agent")
                     if not name:
                         self._send_json(400, {"error": "name is required"})
                         return
-                    aid = new_id("agt")
-                    now = utc_now_iso()
-                    tools = body.get("tools") or ["http_probe", "extract_http_surface"]
-                    with app.store.transaction() as conn:
-                        conn.execute(
-                            """
-                            INSERT INTO agent_configs
-                            (agent_id, name, slug, kind, description, system_prompt,
-                             mcp_count, skill_count, tool_count, tools_json, created_at, updated_at)
-                            VALUES (?, ?, ?, 'custom', ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                aid,
-                                name,
-                                slug,
-                                str(body.get("description", "Custom penetration testing agent")),
-                                str(body.get("system_prompt", "You are a specialized XterFusion security agent.")),
-                                int(body.get("mcp_count", 1)),
-                                int(body.get("skill_count", 1)),
-                                len(tools),
-                                json.dumps(tools, ensure_ascii=False),
-                                now,
-                                now,
+                    try:
+                        agent = app.agent_config.create_agent(
+                            name=name,
+                            slug=str(body.get("slug", "")),
+                            description=str(body.get("description", "Custom penetration testing agent")),
+                            system_prompt=str(
+                                body.get(
+                                    "system_prompt",
+                                    "You are a specialized XterFusion security agent.",
+                                )
                             ),
+                            tools=body.get("tools") or [],
                         )
-                    self._send_json(201, {"agent_id": aid, "slug": slug})
+                    except ValueError as exc:
+                        self._send_json(409, {"error": str(exc)})
+                        return
+                    app.store.record_audit(
+                        task_id="global_system",
+                        actor="web_console",
+                        event_type="agent_config_created",
+                        payload={"agent_id": agent["agent_id"], "slug": agent["slug"], "tools": agent["tools"]},
+                    )
+                    self._send_json(201, {"agent_id": agent["agent_id"], "slug": agent["slug"], "agent": agent})
+                    return
+
+                if path.startswith("/api/agents/") and path.endswith("/reset"):
+                    aid = path[len("/api/agents/") : -len("/reset")].strip("/")
+                    agent = app.agent_config.reset(aid)
+                    if agent is None:
+                        self._send_json(404, {"error": f"Builtin agent not found: {aid}"})
+                        return
+                    app.store.record_audit(
+                        task_id="global_system",
+                        actor="web_console",
+                        event_type="agent_config_reset",
+                        payload={"agent_id": aid, "slug": agent["slug"]},
+                    )
+                    self._send_json(200, {"agent": agent})
                     return
 
                 if path == "/api/chat/sessions":
                     title = str(body.get("title", "新渗透研判对话")).strip() or "新渗透研判对话"
-                    agent_slug = str(body.get("agent_slug", "mainagent"))
-                    model_name = str(body.get("model_name", "deepseek/deepseek-v4.1-flash"))
-                    sid = new_id("chat")
-                    now = utc_now_iso()
-                    with app.store.transaction() as conn:
-                        conn.execute(
-                            """
-                            INSERT INTO chat_sessions (session_id, title, agent_slug, model_name, created_at, updated_at)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                            """,
-                            (sid, title, agent_slug, model_name, now, now),
+                    try:
+                        created = app.chat.create_session(
+                            title=title,
+                            agent_slug=str(body.get("agent_slug", "mainagent")),
+                            model_name=str(body.get("model_name", "")),
+                            actor="web_console",
                         )
-                    self._send_json(201, {"session_id": sid, "title": title})
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(201, created)
                     return
 
                 if path.startswith("/api/chat/sessions/") and path.endswith("/messages"):
                     sid = path[len("/api/chat/sessions/") : -len("/messages")].strip("/")
-                    sess = app.store.fetchone("SELECT * FROM chat_sessions WHERE session_id = ?", (sid,))
-                    if not sess:
-                        self._send_json(404, {"error": f"Chat session not found: {sid}"})
-                        return
-                    user_text = str(body.get("content", "")).strip()
-                    if not user_text:
+                    content_text = str(body.get("content", "")).strip()
+                    if not content_text:
                         self._send_json(400, {"error": "content is required"})
                         return
-                    now = utc_now_iso()
-                    u_mid = new_id("msg")
-                    with app.store.transaction() as conn:
-                        conn.execute(
-                            """
-                            INSERT INTO chat_messages (message_id, session_id, role, author, content, thinking, created_at)
-                            VALUES (?, ?, 'user', 'operator', ?, '', ?)
-                            """,
-                            (u_mid, sid, user_text, now),
-                        )
-
-                    # Build intelligent response summarizing current dual-graph & XBOW knowledge
-                    overview = app.control.global_overview()
-                    agent_row = app.store.fetchone(
-                        "SELECT * FROM agent_configs WHERE slug = ?", (sess["agent_slug"],)
-                    )
-                    agent_label = agent_row["name"] if agent_row else sess["agent_slug"]
-                    thinking_note = (
-                        f"[{agent_label} · {sess['model_name']}] 检索全局资产图 "
-                        f"({overview['assets_summary']['total']} 节点) 与跨任务漏洞库 "
-                        f"({overview['findings_summary']['total']} 条发现，高危 {overview['findings_summary']['high']} 条)..."
-                    )
-                    top_findings = overview["findings"][:4]
-                    f_bullets = "\n".join(
-                        f"- **[{f['severity'].upper()}] {f['title']}** (`{f['task_name']}`): {f['summary']}"
-                        for f in top_findings
-                    )
-                    reply_text = (
-                        f"已结合当前系统外化双图状态为你分析 **“{user_text}”**：\n\n"
-                        f"1. **全局态势**：当前共维护 `{overview['tasks_summary']['total']}` 个任务、"
-                        f"`{overview['assets_summary']['total']}` 个规范化资产节点与 `{overview['traffic_summary']['total']}` 条录制 HTTP 流量。\n"
-                        f"2. **高价值发现与攻击链参考**：\n{f_bullets or '- 暂无发现，建议先在「任务」页启动 XBOW 靶场任务或本地 Demo。'}\n"
-                        f"3. **下一步建议**：可在「任务 -> 会话」中通过底部转向输入框下发定向探测提示（如指定关注接口或参数），Planner 将自动生成严格受 ScopePolicy 约束的下一步意图。"
-                    )
-                    a_mid = new_id("msg")
-                    now2 = utc_now_iso()
-                    with app.store.transaction() as conn:
-                        conn.execute(
-                            """
-                            INSERT INTO chat_messages (message_id, session_id, role, author, content, thinking, created_at)
-                            VALUES (?, ?, 'assistant', ?, ?, ?, ?)
-                            """,
-                            (a_mid, sid, sess["agent_slug"], reply_text, thinking_note, now2),
-                        )
-                        conn.execute(
-                            "UPDATE chat_sessions SET updated_at = ? WHERE session_id = ?",
-                            (now2, sid),
-                        )
-                    msgs = app.store.fetchall(
-                        "SELECT * FROM chat_messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC",
-                        (sid,),
-                    )
-                    self._send_json(200, {"messages": msgs})
+                    try:
+                        result = app.chat.send_message(sid, content_text, actor="web_console")
+                    except ValueError as exc:
+                        self._send_json(404, {"error": str(exc)})
+                        return
+                    self._send_json(200, result)
                     return
 
                 self._send_json(404, {"error": f"Route not found: {path}"})
@@ -1800,6 +1789,48 @@ class WebConsoleServer:
                     if "max_http_rps" in body:
                         app.proxy.configure({"max_rps_per_host": pol["max_http_rps"]})
                     self._send_json(200, {"policy": pol, "proxy": app.proxy.get_status()})
+                    return
+
+                if path.startswith("/api/agents/"):
+                    aid = path[len("/api/agents/") :].strip("/")
+                    if app.agent_config.get_by_id(aid) is None:
+                        self._send_json(404, {"error": f"Agent not found: {aid}"})
+                        return
+                    updated_agent = app.agent_config.update(aid, body)
+                    if updated_agent is None:
+                        self._send_json(404, {"error": f"Agent not found: {aid}"})
+                        return
+                    defaults = app.default_agent_prompts.get(updated_agent["slug"], "")
+                    updated_agent["effective_system_prompt"] = updated_agent["system_prompt"] or defaults
+                    updated_agent["default_system_prompt"] = defaults
+                    app.store.record_audit(
+                        task_id="global_system",
+                        actor="web_console",
+                        event_type="agent_config_updated",
+                        payload={
+                            "agent_id": aid,
+                            "slug": updated_agent["slug"],
+                            "changed_fields": sorted(
+                                key for key in ("name", "description", "system_prompt", "tools") if key in body
+                            ),
+                            "tools": updated_agent["tools"],
+                            "runtime_role": updated_agent["runtime_role"],
+                        },
+                    )
+                    self._send_json(200, {"agent": updated_agent})
+                    return
+
+                if path.startswith("/api/chat/sessions/"):
+                    sid = path[len("/api/chat/sessions/") :].strip("/")
+                    try:
+                        updated_session = app.chat.update_session(sid, body)
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    if updated_session is None:
+                        self._send_json(404, {"error": f"Chat session not found: {sid}"})
+                        return
+                    self._send_json(200, {"session": updated_session})
                     return
 
                 if path.startswith("/api/enterprises/"):

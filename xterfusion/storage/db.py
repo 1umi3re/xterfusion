@@ -364,6 +364,12 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     author TEXT NOT NULL,
     content TEXT NOT NULL,
     thinking TEXT NOT NULL DEFAULT '',
+    model_name TEXT NOT NULL DEFAULT '',
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     FOREIGN KEY(session_id) REFERENCES chat_sessions(session_id)
 );
@@ -623,6 +629,12 @@ class StateStore:
             ("llm_profiles", "last_test_ok", "INTEGER NOT NULL DEFAULT 0"),
             ("llm_profiles", "last_test_latency_ms", "INTEGER NOT NULL DEFAULT 0"),
             ("llm_profiles", "last_test_error", "TEXT NOT NULL DEFAULT ''"),
+            ("chat_messages", "model_name", "TEXT NOT NULL DEFAULT ''"),
+            ("chat_messages", "tokens_in", "INTEGER NOT NULL DEFAULT 0"),
+            ("chat_messages", "tokens_out", "INTEGER NOT NULL DEFAULT 0"),
+            ("chat_messages", "cost_usd", "REAL NOT NULL DEFAULT 0"),
+            ("chat_messages", "duration_ms", "INTEGER NOT NULL DEFAULT 0"),
+            ("chat_messages", "error", "TEXT NOT NULL DEFAULT ''"),
         ]
         for table, col, col_def in migrations:
             cols = {
@@ -766,7 +778,7 @@ class StateStore:
                     "goals",
                     "builtin",
                     "把模糊的授权测试目标拆解成明确的、不越界的子目标与初始 PlannerTodo DAG",
-                    "Convert authorized pentest goal into explicit non-ambiguous objectives and dependent todos.",
+                    "",
                     0,
                     1,
                     3,
@@ -778,7 +790,7 @@ class StateStore:
                     "planner",
                     "builtin",
                     "读取蒸馏后的探索图与跨轮待办 DAG，判断目标达成、动态派生待办并生成严格收窄范围的意图",
-                    "Dispatch minimal strictly scoped intents for ready todos and human steering hints.",
+                    "",
                     1,
                     2,
                     9,
@@ -802,11 +814,11 @@ class StateStore:
                     "worker",
                     "builtin",
                     "领单条意图 → 驱动可插拔 Harness (pi/native/dsh/claude) 经 ToolBroker 跑受控工具 → 写回事实与候选发现即停",
-                    "Execute one scoped intent step-by-step via ToolBroker, extract surface facts, and emit candidate findings.",
+                    "",
                     2,
                     3,
                     14,
-                    json.dumps(["http_probe", "port_check", "repo_inspect", "sandbox_cmd", "extract_http_surface"]),
+                    json.dumps(["*"]),
                 ),
                 (
                     "agt_verifier",

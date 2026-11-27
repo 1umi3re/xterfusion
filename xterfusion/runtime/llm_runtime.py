@@ -219,6 +219,26 @@ class LLMRuntimeManager:
             return dict(self._status)
 
     # ------------------------------------------------------------------ test
+    def build_chat_provider(self, model_name: str) -> tuple[LLMProvider, dict[str, Any]]:
+        """Pick the runnable profile matching the chat session's selected model."""
+        model_name = (model_name or "").strip()
+        rows = self.list_profiles()
+        candidates = [r for r in rows if str(r.get("model_id") or "").strip() == model_name]
+        candidates.sort(key=lambda r: (not bool(r.get("is_active")), str(r.get("created_at") or "")))
+        for row in candidates:
+            provider, binding = self.build_for_profile(row, timeout_sec=120.0)
+            if provider.is_configured():
+                return provider, binding
+        provider, binding = self.load_active()
+        binding = dict(binding)
+        if model_name and binding.get("model_id") != model_name:
+            binding["error"] = (
+                f"未找到与对话所选模型「{model_name}」匹配且可运行的 Profile；"
+                f"已回退到当前运行时（{binding.get('model_id') or binding.get('source')}）。"
+                + (f" {binding['error']}" if binding.get("error") else "")
+            )
+        return provider, binding
+
     def test_profile(self, profile_id: str, timeout_sec: float = 60.0) -> dict[str, Any]:
         row = self.get_profile(profile_id)
         if row is None:

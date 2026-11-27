@@ -347,3 +347,21 @@
   - 新增 `tests/test_llm_runtime.py`（离线本地 OpenAI stub，6 项测试）：激活 Profile 即运行时 Provider、密钥掩码不泄漏、API 热重载、真实 LLM 任务跑通（tokens/todos/actions）、DENY 规则与禁用工具实时拦截且恢复后放行。
   - 新增 `scripts/e2e_webui_llm_approval_task.mjs`（真实 Headless Chromium，14 项检查）：LLM 测试连接（真实 ZenMux `deepseek/deepseek-v4.1-flash`）→ 保存激活 → UI「新建任务」下发并跑完真实 LLM 任务（如 8,152 in / 2,744 out tokens、8 actions）→ UI 创建 DENY 拦截规则并即时拦截 → UI 修改工具默认策略为 ASK 产生审批卡 → UI「批准一次」动作真实执行 → 清理恢复；对 `http://127.0.0.1:8765` 实际在跑的控制台 14/14 全绿（截图位于 `.temp/webui_e2e_live/`）。
   - 回归：`scripts/e2e_all_web_apis.py` 同步扩展 LLM 运行时绑定断言（掩码/热重绑/apply/status）；`python3 -m unittest discover -s tests` 新增测试后 53 项中仅存量 `test_global_recording_proxy_forwards_blocks_and_rate_limits`（HEAD 上即 404≠403 的既有环境问题）失败，其余全绿；`pnpm --dir frontend build` 零错误。
+
+
+---
+
+### [S41] Web 控制台「全 Tab 真实功能」改造与 30/30 全链路 E2E — 已完成（2026-11-27）
+- **问题定位（用户要求：所有 Tab 下所有功能必须真实可用，不能只展示）**：
+  - `Agent` 页：`agent_configs` 是纯目录——新建/删除 Agent、查看 System Prompt 对 GoalAgent / PlannerAgent / NativeHarness 运行时没有任何影响；`mcp_count/skill_count/tool_count` 为编造数字。
+  - `对话` 页：后端 `/api/chat/sessions/<id>/messages` 返回由 dashboard 计数拼接的模板文案，Agent/模型下拉框只改 session 标签，不调用真实 LLM，`thinking` 为伪思考。
+  - `任务` 的「拦截审批 & 报告」Tab 只有审批列表，报告导出能力缺失（Tab 名称与实际能力不符）。
+- **完成内容**：
+  - 新增 `xterfusion/runtime/agent_config.py`（`AgentConfigService`）：内置 Agent 角色映射真实运行时消费者（goals→GoalAgent、planner→PlannerAgent、worker→NativeHarness ReAct + 工具白名单、mainagent→对话、verifier→确定性核验）；`system_prompt` 为空时使用 canonical 默认提示词，编辑后下一次调用立即生效；旧库 legacy 提示词/工具列表自动迁移；`PATCH /api/agents/<id>`、`POST /api/agents/<id>/reset`、`POST /api/agents` 全部审计留痕。
+  - `GoalAgent`/`PlannerAgent`/`NativeHarness` 改为每次调用从 DB 读取当前 Agent 提示词；NativeHarness 在 `_apply_structured_plan` 中强制 Worker 工具白名单，越权工具不进入 ToolBroker 并记录 `action_blocked_agent_tool_policy` 审计事件。
+  - 新增 `xterfusion/runtime/chat.py`（`ChatService`）：真实 Provider 调用（OpenAI Chat / Responses / Anthropic 全格式）+ 实时上下文（任务/发现/资产/流量/成本/可用工具/守卫规则）+ Agent 提示词 + 历史对话；`complete_text` 补全到全部 Provider（含确定性离线引擎的诚实降级说明）；`chat_messages` 新增 `model_name/tokens_in/tokens_out/cost_usd/duration_ms/error` 字段，逐条记录真实 `[thinking]` 与用量，并写 `chat_llm_call` 审计；`PATCH /api/chat/sessions/<id>` 支持 Agent/模型切换（模型必须匹配已配置 Profile）。
+  - 新增 `xterfusion/eval/task_report.py`（`TaskReportBuilder`）：从任务双图状态、SHA-256 证据库（含逐条完整性校验）、动作/审批/流量/预算与防篡改审计链确定性生成 JSON / Markdown / 独立 HTML 报告；新增 `GET /api/tasks/<id>/report?format=json|md|html`，`任务` 页新增报告导出与真实统计卡片。
+  - 前端重写 `AgentsPage.tsx`（运行时生效/对话可用/确定性核验徽标、提示词与工具白名单编辑、恢复默认、真实字段替代编造计数）、`ChatPage.tsx`（真实模型/角色选择即改 session、真实 `[thinking]`、每轮 model/tokens/cost/latency、错误可见、实时上下文提示）、`TasksPage.tsx`（报告导出按钮与统计）。
+  - 新增 `tests/test_agents_chat_report.py`（5 项离线回归：Agent 提示词注入运行时 LLM 调用、Worker 白名单拦截/放行、真实 Chat Provider 调用与上下文/用量持久化、session 选择器校验、报告含证据与审计链）。
+  - 新增 `scripts/e2e_webui_all_tabs.mjs`：真实 Chromium 覆盖 15 个导航 Tab 的 30 项真实状态变更断言（战役/Stage Gate、真实 LLM 对话、任务编排+转向+报告下载、发现证据回放、流量录制开关、资产 CRUD、LLM 测试连接、Agent 白名单运行时拦截、Git 脚本版本、跳板节点心跳/冻结、拦截规则/资源配额、审批中心、日志、Release Gate 实跑），在真实 8765 控制台全部通过（截图见 `docs/reports/all_tabs_e2e/`）。
+  - 回归：`scripts/e2e_all_web_apis.py` 扩展任务报告、Agent 运行时元数据/PATCH/reset、真实 Chat 会话与用量断言；全量 `python3 -m unittest discover -s tests` 58 项中仅存量 `test_global_recording_proxy_forwards_blocks_and_rate_limits`（HEAD 既有环境问题）失败，其余全绿；`pnpm --dir frontend build` 零错误。

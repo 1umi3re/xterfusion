@@ -6,6 +6,7 @@ import {
   BrainCircuit,
   CheckCircle2,
   Container,
+  Download,
   FileCode2,
   Layers,
   Play,
@@ -93,6 +94,7 @@ export function TasksPage({
   const [steering, setSteering] = useState(false);
   const [selectedTraffic, setSelectedTraffic] = useState<HttpTrafficItem | null>(null);
   const [assetQuery, setAssetQuery] = useState('');
+  const [reportBusy, setReportBusy] = useState('');
 
   // Reset session selection when switching tasks
   useEffect(() => {
@@ -151,6 +153,26 @@ export function TasksPage({
   const handleDeleteTask = async (taskId: string) => {
     await api.deleteTask(taskId);
     onRefresh();
+  };
+
+  const handleDownloadReport = async (format: 'md' | 'html' | 'json') => {
+    const tid = observation?.task.task_id;
+    if (!tid) return;
+    setReportBusy(format);
+    try {
+      const text = await api.getTaskReport(tid, format);
+      const mime =
+        format === 'html' ? 'text/html' : format === 'md' ? 'text/markdown' : 'application/json';
+      const blob = new Blob([text], { type: `${mime};charset=utf-8` });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `task_report_${tid}.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setReportBusy('');
+    }
   };
 
   const handleSteer = async (e: FormEvent) => {
@@ -1298,6 +1320,58 @@ export function TasksPage({
          ===================================================================== */}
       {detailTab === 'approvals' && (
         <div className="space-y-4">
+          <div className="xf-surface rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[13px] font-semibold">任务评估报告导出</div>
+                <div className="text-[11.5px] text-[var(--text-secondary)]">
+                  由任务双图状态、SHA-256 证据库、动作与审批记录、防篡改审计链确定性生成（无合成内容）
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {(['md', 'html', 'json'] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    onClick={() => handleDownloadReport(fmt)}
+                    disabled={Boolean(reportBusy)}
+                    className="xf-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] cursor-pointer disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>
+                      {reportBusy === fmt
+                        ? '生成中…'
+                        : fmt === 'md'
+                          ? 'Markdown 报告'
+                          : fmt === 'html'
+                            ? 'HTML 报告'
+                            : 'JSON 原始数据'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[11.5px]">
+              <div className="p-2 rounded bg-[var(--bg-canvas)] border xf-border">
+                发现 <b>{findings.length}</b> · 已验证{' '}
+                <b>{findings.filter((f) => f.status === 'verified').length}</b>
+              </div>
+              <div className="p-2 rounded bg-[var(--bg-canvas)] border xf-border">
+                动作 <b>{observation.actions.length}</b> · 审批{' '}
+                <b>{observation.all_approvals?.length ?? 0}</b>
+              </div>
+              <div className="p-2 rounded bg-[var(--bg-canvas)] border xf-border">
+                事实 <b>{facts.length}</b> · 待办{' '}
+                <b>{observation.planner_todos.length}</b>
+              </div>
+              <div className="p-2 rounded bg-[var(--bg-canvas)] border xf-border">
+                流量 <b>{(observation.http_traffic ?? []).length}</b> · tokens{' '}
+                <b>
+                  {observation.budget.tokens_in}/{observation.budget.tokens_out}
+                </b>
+              </div>
+            </div>
+          </div>
+
           <div className="xf-surface rounded-xl p-4 space-y-3">
             <div className="text-[13px] font-semibold">
               高风险动作拦截审批记录 ({observation.all_approvals?.length ?? 0})
