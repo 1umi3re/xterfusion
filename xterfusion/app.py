@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Any
 
 from xterfusion.collab import (
@@ -54,6 +55,7 @@ from xterfusion.runtime import (
     PlannerAgent,
     WorkerAgent,
 )
+from xterfusion.runtime.llm_runtime import LLMRuntimeManager
 from xterfusion.storage import EvidenceStore, StateStore
 from xterfusion.verifier import IndependentVerifier
 
@@ -85,6 +87,8 @@ class XterFusionApp:
         self.assets = AssetGraph(self.store)
         self.exploration = ExplorationGraph(self.store)
         self.coverage = CoverageCalculator(self.store, self.assets, self.exploration, self.evidence)
+        self.llm_runtime = LLMRuntimeManager(self.store)
+        self._llm_lock = threading.RLock()
 
         self.approval = ApprovalEngine(self.store, default_timeout_sec=approval_timeout_sec)
         self.budget = BudgetManager(self.store, config=budget_config or BudgetConfig())
@@ -159,15 +163,18 @@ class XterFusionApp:
 
         if llm_provider is not None:
             self.llm = llm_provider
+            self._llm_binding: dict[str, Any] = {
+                "source": "override",
+                "provider_class": type(llm_provider).__name__,
+                "is_deterministic": isinstance(llm_provider, DeterministicRuleProvider),
+                "applied_at": "",
+                "error": "",
+            }
         else:
-            oai = OpenAICompatibleProvider()
-            ant = AnthropicProvider()
-            if oai.is_configured():
-                self.llm = oai
-            elif ant.is_configured():
-                self.llm = ant
-            else:
-                self.llm = DeterministicRuleProvider()
+            # The Web Console LLM page writes llm_profiles; the active row is the
+            # single source of truth for the runtime provider. Env vars and the
+            # deterministic engine are explicit, reported fallbacks only.
+            self.llm, self._llm_binding = self.llm_runtime.load_active()
 
         # Register all 4 Agent Harnesses: native (自研), pi, dsh, claude
         cfgs = harness_configs or {}
@@ -274,11 +281,157 @@ class XterFusionApp:
         ):
             self.collab.register_adapter(adapter)
 
+        # Hot-bind the resolved LLM into every runtime component and (when the
+        # active profile is runnable) into external harness subprocess env.
+        self._bind_llm_to_components(self.llm)
+        self._bind_external_harness_env(self._llm_binding.get("_profile"), self.llm)
+        if self._llm_binding.get("source") == "profile":
+            self.llm_runtime.mark_applied(self._llm_binding)
+
+    # ------------------------------------------------------------------ LLM
+    def _bind_llm_to_components(self, provider: LLMProvider) -> None:
+        """Rebind the live provider everywhere it is captured by reference."""
+        self.llm = provider
+        if getattr(self, "goal_agent", None) is not None:
+            self.goal_agent.llm = provider
+        if getattr(self, "planner_agent", None) is not None:
+            self.planner_agent.llm = provider
+        registry = getattr(self, "harnesses", None)
+        if registry is not None:
+            for name in registry.list_names():
+                harness = registry.get(name)
+                if getattr(harness, "name", "") == "native" and hasattr(harness, "llm"):
+                    harness.llm = provider
+
+    def _bind_external_harness_env(
+        self, profile: dict[str, Any] | None, provider: LLMProvider
+    ) -> None:
+        """Project the active LLM profile onto pi/dsh/claude subprocess harnesses."""
+        from xterfusion.runtime.llm import (
+            PROVIDER_FORMAT_ANTHROPIC,
+            ProfileLLMProvider,
+            normalize_provider_format,
+        )
+
+        if not profile or not isinstance(provider, ProfileLLMProvider):
+            return
+        registry = getattr(self, "harnesses", None)
+        if registry is None:
+            return
+        fmt = normalize_provider_format(profile.get("provider_format"))
+        model = str(profile.get("model_id") or "").strip()
+        base = str(provider.api_base or "").strip()
+        key = str(provider.api_key or "").strip()
+        env: dict[str, str] = {}
+        if base:
+            env["XTERFUSION_API_BASE"] = base
+            env["OPENAI_BASE_URL"] = base
+        if key:
+            env["XTERFUSION_API_KEY"] = key
+            env["OPENAI_API_KEY"] = key
+        for tier_key in (
+            "XTERFUSION_MODEL_FAST",
+            "XTERFUSION_MODEL_STANDARD",
+            "XTERFUSION_MODEL_STRONG",
+        ):
+            if model:
+                env[tier_key] = model
+        if fmt == PROVIDER_FORMAT_ANTHROPIC:
+            if key:
+                env["ANTHROPIC_API_KEY"] = key
+            if base:
+                env["ANTHROPIC_API_BASE"] = base
+        if "zenmux" in base.lower() and key:
+            env["ZENMUX_API_KEY"] = key
+        for name in ("pi", "dsh", "claude"):
+            try:
+                harness = registry.get(name)
+            except KeyError:
+                continue
+            cfg = getattr(harness, "config", None)
+            if cfg is None:
+                continue
+            for env_key, env_value in env.items():
+                if env_value:
+                    cfg.env_overrides[env_key] = env_value
+            if model:
+                cfg.model = model
+            if name == "pi":
+                lower_base = base.lower()
+                if "zenmux" in lower_base:
+                    cfg.provider = "zenmux"
+                elif fmt == PROVIDER_FORMAT_ANTHROPIC:
+                    cfg.provider = "anthropic"
+                else:
+                    cfg.provider = "openai"
+            if name == "claude" and fmt == PROVIDER_FORMAT_ANTHROPIC:
+                if hasattr(harness, "anthropic_provider"):
+                    harness.anthropic_provider = provider
+
+    def llm_status(self) -> dict[str, Any]:
+        status = self.llm_runtime.status()
+        status["provider_class"] = type(self.llm).__name__
+        status["is_deterministic"] = isinstance(self.llm, DeterministicRuleProvider)
+        status["runtime_bound"] = status.get("source") == "profile" and not status["is_deterministic"]
+        return status
+
+    def reload_llm_runtime(self, actor: str = "web_console") -> dict[str, Any]:
+        """Atomically rebuild the runtime provider from the active DB profile."""
+        with self._llm_lock:
+            provider, binding = self.llm_runtime.load_active()
+            self._bind_llm_to_components(provider)
+            self._bind_external_harness_env(binding.get("_profile"), provider)
+            status = self.llm_runtime.mark_applied(binding)
+            try:
+                self.store.record_audit(
+                    task_id="global_system",
+                    actor=actor,
+                    event_type="llm_runtime_applied",
+                    payload={
+                        "source": status.get("source"),
+                        "profile_id": status.get("profile_id", ""),
+                        "profile_name": status.get("profile_name", ""),
+                        "provider_class": status.get("provider_class"),
+                        "provider_format": status.get("provider_format", ""),
+                        "model_id": status.get("model_id", ""),
+                        "api_base": status.get("api_base", ""),
+                        "key_source": status.get("key_source", ""),
+                        "thinking_mode": status.get("thinking_mode", ""),
+                        "thinking_effort": status.get("thinking_effort", ""),
+                        "rate_limit_rps": status.get("rate_limit_rps", 0),
+                        "rate_limit_rpm": status.get("rate_limit_rpm", 0),
+                        "error": status.get("error", ""),
+                    },
+                )
+            except Exception:
+                pass
+            return status
+
+    def test_llm_profile(self, profile_id: str, actor: str = "web_console") -> dict[str, Any]:
+        result = self.llm_runtime.test_profile(profile_id)
+        try:
+            self.store.record_audit(
+                task_id="global_system",
+                actor=actor,
+                event_type="llm_profile_connection_tested",
+                payload={
+                    "profile_id": profile_id,
+                    "ok": bool(result.get("ok")),
+                    "latency_ms": result.get("latency_ms", 0),
+                    "model_id": result.get("model_id", ""),
+                    "error": str(result.get("error", ""))[:400],
+                },
+            )
+        except Exception:
+            pass
+        return result
+
     def system_info(self) -> dict[str, Any]:
         return {
             "active_harness": self.active_harness_name,
             "active_channel": self.active_channel_name,
             "llm_provider": type(self.llm).__name__,
+            "llm_runtime": self.llm_status(),
             "harnesses": self.harnesses.list_availability(),
         }
 

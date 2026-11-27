@@ -317,12 +317,17 @@ CREATE TABLE IF NOT EXISTS llm_profiles (
     model_id TEXT NOT NULL,
     base_url TEXT NOT NULL DEFAULT '',
     proxy_url TEXT NOT NULL DEFAULT '',
+    api_key TEXT NOT NULL DEFAULT '',
     api_key_masked TEXT NOT NULL DEFAULT '',
     rate_limit_rps INTEGER NOT NULL DEFAULT 0,
     rate_limit_rpm INTEGER NOT NULL DEFAULT 0,
     context_window_k INTEGER NOT NULL DEFAULT 200,
     thinking_mode TEXT NOT NULL DEFAULT 'enabled',
     thinking_effort TEXT NOT NULL DEFAULT 'medium',
+    last_test_at TEXT NOT NULL DEFAULT '',
+    last_test_ok INTEGER NOT NULL DEFAULT 0,
+    last_test_latency_ms INTEGER NOT NULL DEFAULT 0,
+    last_test_error TEXT NOT NULL DEFAULT '',
     is_active INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -613,6 +618,11 @@ class StateStore:
             ("resource_policies", "max_cred_attempts_per_account", "INTEGER NOT NULL DEFAULT 3"),
             ("audit_events", "prev_hash", "TEXT NOT NULL DEFAULT ''"),
             ("audit_events", "entry_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("llm_profiles", "api_key", "TEXT NOT NULL DEFAULT ''"),
+            ("llm_profiles", "last_test_at", "TEXT NOT NULL DEFAULT ''"),
+            ("llm_profiles", "last_test_ok", "INTEGER NOT NULL DEFAULT 0"),
+            ("llm_profiles", "last_test_latency_ms", "INTEGER NOT NULL DEFAULT 0"),
+            ("llm_profiles", "last_test_error", "TEXT NOT NULL DEFAULT ''"),
         ]
         for table, col, col_def in migrations:
             cols = {

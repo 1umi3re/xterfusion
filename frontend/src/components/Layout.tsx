@@ -202,6 +202,25 @@ export function Layout({
                 <span className="text-[var(--text-secondary)]">Harness</span>
                 <span className="font-mono font-medium">{systemInfo.active_harness}</span>
               </div>
+              {systemInfo.llm_runtime && (
+                <div className="flex items-center justify-between text-[11px] gap-2">
+                  <span className="text-[var(--text-secondary)] shrink-0">LLM</span>
+                  <span
+                    className={`font-mono truncate ${
+                      systemInfo.llm_runtime.is_deterministic
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                    title={`${systemInfo.llm_runtime.provider_class || ''} · ${
+                      systemInfo.llm_runtime.model_id || ''
+                    }`}
+                  >
+                    {systemInfo.llm_runtime.is_deterministic
+                      ? 'deterministic'
+                      : systemInfo.llm_runtime.model_id || systemInfo.llm_provider}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-[var(--text-secondary)]">MITM Proxy</span>
                 <span className="font-mono text-emerald-600 dark:text-emerald-400">:8788</span>

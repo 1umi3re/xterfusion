@@ -1018,15 +1018,20 @@ def run_all_endpoint_tests(base_url: str, target_port: int, jumpbox_port: int) -
     )
 
     # -------------------------------------------------------------------------
-    # Group 12: LLM Profiles Management (4 endpoints)
+    # Group 12: LLM Profiles Management + Runtime Binding (6 endpoints)
     # -------------------------------------------------------------------------
     st_ll, ll_res, _ = client.request("GET", "/api/llm-profiles")
     orig_active_llm = next((p["profile_id"] for p in ll_res.get("profiles", []) if p.get("is_active")), None)
+    masked_only = all("api_key" not in p for p in ll_res.get("profiles", []))
     record(
         "GET /api/llm-profiles",
-        "List LLM provider profiles",
-        st_ll == 200 and len(ll_res.get("profiles", [])) >= 1,
-        f"count={len(ll_res.get('profiles', []))}, active={orig_active_llm}",
+        "List LLM profiles (masked, no raw key leak) + live runtime binding",
+        st_ll == 200
+        and len(ll_res.get("profiles", [])) >= 1
+        and masked_only
+        and isinstance(ll_res.get("runtime"), dict),
+        f"count={len(ll_res.get('profiles', []))}, active={orig_active_llm}, "
+        f"runtime={ll_res.get('runtime', {}).get('source')}",
     )
 
     st_lc, lc_res, _ = client.request(
@@ -1048,25 +1053,63 @@ def run_all_endpoint_tests(base_url: str, target_port: int, jumpbox_port: int) -
     llm_id = lc_res.get("profile_id", "")
     record(
         "POST /api/llm-profiles",
-        "Create new LLM profile",
-        st_lc == 201 and bool(llm_id),
-        f"profile_id={llm_id}",
+        "Create new LLM profile (raw key stored, response masked)",
+        st_lc == 201
+        and bool(llm_id)
+        and "api_key" not in (lc_res.get("profile") or {})
+        and (lc_res.get("profile") or {}).get("has_api_key") is True,
+        f"profile_id={llm_id}, key_source={(lc_res.get('profile') or {}).get('api_key_source')}",
     )
 
-    # Test both `{is_active: True}` (sent by LlmProfilesPage.tsx) and field update
+    # Activating a profile must immediately re-land it in the running runtime
+    # (ProfileLLMProvider) instead of requiring a server restart.
     st_lu1, lu1_res, _ = client.request(
         "PATCH",
         f"/api/llm-profiles/{llm_id}",
         {"is_active": True, "name": "E2E Activated & Edited LLM Profile", "context_window_k": 256},
     )
-    if orig_active_llm:
-        client.request("PATCH", f"/api/llm-profiles/{orig_active_llm}", {"is_active": True})
+    lu1_profile = lu1_res.get("profile") or {}
+    lu1_runtime = lu1_res.get("runtime") or {}
     record(
         "PATCH /api/llm-profiles/<id>",
-        "Activate & update LLM profile fields (is_active + fields)",
-        st_lu1 == 200 and lu1_res.get("is_active") is True and lu1_res.get("context_window_k") == 256,
-        f"is_active={lu1_res.get('is_active')}, ctx={lu1_res.get('context_window_k')}K",
+        "Activate & update LLM profile -> runtime hot-rebound to ProfileLLMProvider",
+        st_lu1 == 200
+        and lu1_profile.get("is_active") is True
+        and lu1_profile.get("context_window_k") == 256
+        and lu1_runtime.get("profile_id") == llm_id
+        and lu1_runtime.get("provider_class") == "ProfileLLMProvider"
+        and lu1_runtime.get("runtime_bound") is True,
+        f"is_active={lu1_profile.get('is_active')}, ctx={lu1_profile.get('context_window_k')}K, "
+        f"runtime={
+            lu1_runtime.get('provider_class')
+        }/{lu1_runtime.get('model_id')}",
     )
+
+    st_st, st_res, _ = client.request("GET", "/api/llm/status")
+    record(
+        "GET /api/llm/status",
+        "Runtime LLM binding status + profiles (source/model/key_source)",
+        st_st == 200
+        and isinstance(st_res.get("runtime"), dict)
+        and st_res.get("runtime", {}).get("profile_id") == llm_id,
+        f"source={st_res.get('runtime', {}).get('source')}, "
+        f"key_source={st_res.get('runtime', {}).get('key_source')}",
+    )
+
+    st_ap, ap_res, _ = client.request("POST", f"/api/llm-profiles/{llm_id}/apply")
+    record(
+        "POST /api/llm-profiles/<id>/apply",
+        "Explicitly re-apply an active profile to the live runtime (no restart)",
+        st_ap == 200
+        and (ap_res.get("runtime") or {}).get("profile_id") == llm_id
+        and (ap_res.get("runtime") or {}).get("provider_class") == "ProfileLLMProvider",
+        f"runtime_profile={(ap_res.get('runtime') or {}).get('profile_id')}",
+    )
+
+    # Restore the original active profile (may legitimately fall back offline when
+    # the legacy masked-only row has no recoverable raw key).
+    if orig_active_llm:
+        client.request("PATCH", f"/api/llm-profiles/{orig_active_llm}", {"is_active": True})
 
     st_ld, ld_res, _ = client.request("DELETE", f"/api/llm-profiles/{llm_id}")
     record(

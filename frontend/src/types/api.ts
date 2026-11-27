@@ -427,18 +427,74 @@ export interface LlmProfileItem {
   profile_id: string;
   name: string;
   provider_format: string;
+  provider_format_label?: string;
   model_id: string;
   base_url: string;
   proxy_url: string;
   api_key_masked: string;
+  has_api_key?: boolean;
+  api_key_source?: string;
   rate_limit_rps: number;
   rate_limit_rpm: number;
   context_window_k: number;
   thinking_mode: string;
   thinking_effort: string;
+  last_test_at?: string;
+  last_test_ok?: boolean;
+  last_test_latency_ms?: number;
+  last_test_error?: string;
   is_active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface LlmRuntimeStatus {
+  source: string;
+  provider_class: string;
+  is_deterministic: boolean;
+  runtime_bound?: boolean;
+  profile_id?: string;
+  profile_name?: string;
+  provider_format?: string;
+  provider_format_label?: string;
+  model_id?: string;
+  api_base?: string;
+  has_api_key?: boolean;
+  key_source?: string;
+  proxy_url?: string;
+  proxy_applied?: boolean;
+  proxy_unsupported?: boolean;
+  rate_limit_rps?: number;
+  rate_limit_rpm?: number;
+  context_window_k?: number;
+  thinking_mode?: string;
+  thinking_effort?: string;
+  applied_at?: string;
+  error?: string;
+}
+
+export interface LlmProfileListResponse {
+  profiles: LlmProfileItem[];
+  runtime: LlmRuntimeStatus;
+}
+
+export interface LlmProfileTestResult {
+  ok: boolean;
+  profile_id?: string;
+  profile_name?: string;
+  provider_format?: string;
+  model_id?: string;
+  model_name?: string;
+  api_base?: string;
+  key_source?: string;
+  latency_ms?: number;
+  tokens_in?: number;
+  tokens_out?: number;
+  cost_usd?: number;
+  response_preview?: string;
+  reasoning_preview?: string;
+  proxy_applied?: boolean;
+  error?: string;
 }
 
 export interface AgentConfigItem {
@@ -513,6 +569,7 @@ export interface SystemInfo {
   active_harness: string;
   active_channel: string;
   llm_provider: string;
+  llm_runtime?: LlmRuntimeStatus;
   harnesses: HarnessInfo[];
   docker_channel?: {
     channel: string;

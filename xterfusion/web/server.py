@@ -39,6 +39,35 @@ from xterfusion.models import (
     new_id,
     utc_now_iso,
 )
+from xterfusion.runtime.llm import normalize_provider_format, provider_format_label
+
+
+def mask_api_key(raw: str) -> str:
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    if len(raw) > 12:
+        return f"{raw[:6]}...{raw[-4:]}"
+    return f"{raw[:2]}...{raw[-2:]}" if len(raw) > 4 else "configured"
+
+
+def is_masked_key_placeholder(value: str) -> bool:
+    text = (value or "").strip()
+    return (not text) or ("..." in text) or text in ("configured", "sk-***")
+
+
+def llm_profile_public(app: XterFusionApp, row: dict[str, Any]) -> dict[str, Any]:
+    """Never leak the stored API key; report masked preview + credential source."""
+    data = dict(row or {})
+    info = app.llm_runtime.secret_info(data)
+    data.pop("api_key", None)
+    data["is_active"] = bool(data.get("is_active"))
+    data["last_test_ok"] = bool(data.get("last_test_ok"))
+    data["has_api_key"] = bool(info["has_api_key"])
+    data["api_key_source"] = str(info["api_key_source"])
+    data["provider_format"] = normalize_provider_format(data.get("provider_format"))
+    data["provider_format_label"] = provider_format_label(data.get("provider_format"))
+    return data
 
 
 FALLBACK_HTML = """<!DOCTYPE html>
@@ -691,10 +720,29 @@ class WebConsoleServer:
                     return
 
                 if path == "/api/llm-profiles":
-                    rows = app.store.fetchall("SELECT * FROM llm_profiles ORDER BY is_active DESC, created_at ASC")
-                    for r in rows:
-                        r["is_active"] = bool(r["is_active"])
-                    self._send_json(200, {"profiles": rows})
+                    rows = app.store.fetchall(
+                        "SELECT * FROM llm_profiles ORDER BY is_active DESC, created_at ASC"
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "profiles": [llm_profile_public(app, r) for r in rows],
+                            "runtime": app.llm_status(),
+                        },
+                    )
+                    return
+
+                if path == "/api/llm/status":
+                    rows = app.store.fetchall(
+                        "SELECT * FROM llm_profiles ORDER BY is_active DESC, created_at ASC"
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "runtime": app.llm_status(),
+                            "profiles": [llm_profile_public(app, r) for r in rows],
+                        },
+                    )
                     return
 
                 if path == "/api/agents":
@@ -1507,34 +1555,91 @@ class WebConsoleServer:
                     pid = new_id("llm")
                     now = utc_now_iso()
                     raw_key = str(body.get("api_key", "")).strip()
-                    masked = f"{raw_key[:6]}...{raw_key[-4:]}" if len(raw_key) > 10 else (raw_key or "configured")
+                    masked = mask_api_key(raw_key)
+                    provider_format = normalize_provider_format(
+                        str(body.get("provider_format", "openai"))
+                    )
+                    make_active = bool(body.get("is_active") or body.get("activate"))
                     with app.store.transaction() as conn:
+                        if make_active:
+                            conn.execute("UPDATE llm_profiles SET is_active = 0")
                         conn.execute(
                             """
                             INSERT INTO llm_profiles
                             (profile_id, name, provider_format, model_id, base_url, proxy_url,
-                             api_key_masked, rate_limit_rps, rate_limit_rpm, context_window_k,
+                             api_key, api_key_masked, rate_limit_rps, rate_limit_rpm, context_window_k,
                              thinking_mode, thinking_effort, is_active, created_at, updated_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
                                 pid,
                                 name,
-                                str(body.get("provider_format", "openai")),
+                                provider_format,
                                 model_id,
                                 str(body.get("base_url", "")),
                                 str(body.get("proxy_url", "")),
+                                raw_key,
                                 masked,
                                 int(body.get("rate_limit_rps", 0)),
                                 int(body.get("rate_limit_rpm", 0)),
                                 int(body.get("context_window_k", 200)),
                                 str(body.get("thinking_mode", "enabled")),
                                 str(body.get("thinking_effort", "medium")),
+                                1 if make_active else 0,
                                 now,
                                 now,
                             ),
                         )
-                    self._send_json(201, {"profile_id": pid})
+                    runtime = app.reload_llm_runtime() if make_active else app.llm_status()
+                    created = app.store.fetchone(
+                        "SELECT * FROM llm_profiles WHERE profile_id = ?", (pid,)
+                    )
+                    self._send_json(
+                        201,
+                        {
+                            "profile_id": pid,
+                            "profile": llm_profile_public(app, created) if created else None,
+                            "runtime": runtime,
+                        },
+                    )
+                    return
+
+                if path.startswith("/api/llm-profiles/") and path.endswith("/test"):
+                    pid = path[len("/api/llm-profiles/") : -len("/test")].strip("/")
+                    if app.store.fetchone(
+                        "SELECT profile_id FROM llm_profiles WHERE profile_id = ?", (pid,)
+                    ) is None:
+                        self._send_json(404, {"error": f"LLM profile not found: {pid}"})
+                        return
+                    result = app.test_llm_profile(pid)
+                    self._send_json(200 if result.get("ok") else 502, result)
+                    return
+
+                if path.startswith("/api/llm-profiles/") and path.endswith("/apply"):
+                    pid = path[len("/api/llm-profiles/") : -len("/apply")].strip("/")
+                    existing = app.store.fetchone(
+                        "SELECT * FROM llm_profiles WHERE profile_id = ?", (pid,)
+                    )
+                    if existing is None:
+                        self._send_json(404, {"error": f"LLM profile not found: {pid}"})
+                        return
+                    with app.store.transaction() as conn:
+                        conn.execute("UPDATE llm_profiles SET is_active = 0")
+                        conn.execute(
+                            "UPDATE llm_profiles SET is_active = 1, updated_at = ? WHERE profile_id = ?",
+                            (utc_now_iso(), pid),
+                        )
+                    runtime = app.reload_llm_runtime()
+                    updated = app.store.fetchone(
+                        "SELECT * FROM llm_profiles WHERE profile_id = ?", (pid,)
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "profile": llm_profile_public(app, updated) if updated else None,
+                            "runtime": runtime,
+                        },
+                    )
                     return
 
                 if path == "/api/agents":
@@ -1736,48 +1841,66 @@ class WebConsoleServer:
                         self._send_json(404, {"error": f"LLM profile not found: {pid}"})
                         return
                     now = utc_now_iso()
+                    was_active = bool(existing["is_active"])
+                    activate = bool(body.get("activate") or body.get("is_active") is True)
+                    deactivate = body.get("is_active") is False
+                    field_keys = {
+                        "name",
+                        "provider_format",
+                        "model_id",
+                        "base_url",
+                        "proxy_url",
+                        "api_key",
+                        "rate_limit_rps",
+                        "rate_limit_rpm",
+                        "context_window_k",
+                        "thinking_mode",
+                        "thinking_effort",
+                    }
+                    fields_changed = any(k in body for k in field_keys)
+                    raw_key_input = body.get("api_key")
+                    key_changed = raw_key_input is not None and not is_masked_key_placeholder(
+                        str(raw_key_input)
+                    )
                     with app.store.transaction() as conn:
-                        if body.get("activate") or body.get("is_active") is True:
+                        if activate:
                             conn.execute("UPDATE llm_profiles SET is_active = 0")
                             conn.execute(
                                 "UPDATE llm_profiles SET is_active = 1, updated_at = ? WHERE profile_id = ?",
                                 (now, pid),
                             )
-                        field_keys = {
-                            "name",
-                            "provider_format",
-                            "model_id",
-                            "base_url",
-                            "proxy_url",
-                            "api_key",
-                            "rate_limit_rps",
-                            "rate_limit_rpm",
-                            "context_window_k",
-                            "thinking_mode",
-                            "thinking_effort",
-                        }
-                        if any(k in body for k in field_keys):
-                            raw_key = str(body.get("api_key", "")).strip()
+                        elif deactivate:
+                            conn.execute(
+                                "UPDATE llm_profiles SET is_active = 0, updated_at = ? WHERE profile_id = ?",
+                                (now, pid),
+                            )
+                        if fields_changed:
+                            stored_key = str(existing.get("api_key") or "")
+                            if key_changed:
+                                stored_key = str(raw_key_input).strip()
                             masked = (
-                                f"{raw_key[:6]}...{raw_key[-4:]}"
-                                if len(raw_key) > 10 and "..." not in raw_key
-                                else existing["api_key_masked"]
+                                mask_api_key(stored_key)
+                                if key_changed
+                                else (existing["api_key_masked"] or mask_api_key(stored_key))
                             )
                             conn.execute(
                                 """
                                 UPDATE llm_profiles
                                 SET name = ?, provider_format = ?, model_id = ?, base_url = ?,
-                                    proxy_url = ?, api_key_masked = ?, rate_limit_rps = ?,
+                                    proxy_url = ?, api_key = ?, api_key_masked = ?, rate_limit_rps = ?,
                                     rate_limit_rpm = ?, context_window_k = ?, thinking_mode = ?,
                                     thinking_effort = ?, updated_at = ?
                                 WHERE profile_id = ?
                                 """,
                                 (
                                     str(body.get("name", existing["name"])),
-                                    str(body.get("provider_format", existing["provider_format"])),
+                                    normalize_provider_format(
+                                        str(body.get("provider_format", existing["provider_format"]))
+                                    ),
                                     str(body.get("model_id", existing["model_id"])),
                                     str(body.get("base_url", existing["base_url"])),
                                     str(body.get("proxy_url", existing["proxy_url"])),
+                                    stored_key,
                                     masked,
                                     int(body.get("rate_limit_rps", existing["rate_limit_rps"])),
                                     int(body.get("rate_limit_rpm", existing["rate_limit_rpm"])),
@@ -1788,10 +1911,18 @@ class WebConsoleServer:
                                     pid,
                                 ),
                             )
+                    # Any change to the active profile (or activation itself) must
+                    # immediately re-land in the live runtime — not after restart.
+                    reload_needed = activate or (was_active and fields_changed and not deactivate)
+                    runtime = app.reload_llm_runtime() if reload_needed else app.llm_status()
                     updated = app.store.fetchone("SELECT * FROM llm_profiles WHERE profile_id = ?", (pid,))
-                    if updated:
-                        updated["is_active"] = bool(updated["is_active"])
-                    self._send_json(200, updated)
+                    self._send_json(
+                        200,
+                        {
+                            "profile": llm_profile_public(app, updated) if updated else None,
+                            "runtime": runtime,
+                        },
+                    )
                     return
 
                 self._send_json(404, {"error": f"Route not found: {path}"})
@@ -1815,10 +1946,21 @@ class WebConsoleServer:
 
                 if path.startswith("/api/llm-profiles/"):
                     pid = path[len("/api/llm-profiles/") :].strip("/")
+                    existing = app.store.fetchone(
+                        "SELECT is_active FROM llm_profiles WHERE profile_id = ?", (pid,)
+                    )
                     with app.store.transaction() as conn:
                         cur = conn.execute("DELETE FROM llm_profiles WHERE profile_id = ?", (pid,))
                         ok = cur.rowcount > 0
-                    self._send_json(200 if ok else 404, {"deleted": ok, "profile_id": pid})
+                    runtime = (
+                        app.reload_llm_runtime()
+                        if ok and existing is not None and bool(existing["is_active"])
+                        else app.llm_status()
+                    )
+                    self._send_json(
+                        200 if ok else 404,
+                        {"deleted": ok, "profile_id": pid, "runtime": runtime},
+                    )
                     return
 
                 if path.startswith("/api/agents/"):

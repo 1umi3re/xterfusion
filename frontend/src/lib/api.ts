@@ -15,6 +15,9 @@ import type {
   EvidenceRecord,
   GlobalOverview,
   LlmProfileItem,
+  LlmProfileListResponse,
+  LlmProfileTestResult,
+  LlmRuntimeStatus,
   LogEntryItem,
   ManagedNodeItem,
   ProxyStatusItem,
@@ -404,21 +407,39 @@ export const api = {
       method: 'DELETE',
     }),
 
-  listLlmProfiles: () => request<{ profiles: LlmProfileItem[] }>('/api/llm-profiles'),
+  listLlmProfiles: () => request<LlmProfileListResponse>('/api/llm-profiles'),
+  llmStatus: () => request<LlmProfileListResponse>('/api/llm/status'),
   createLlmProfile: (payload: Partial<LlmProfileItem> & { name: string; model_id: string; api_key?: string }) =>
-    request<{ profile_id: string }>('/api/llm-profiles', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ profile_id: string; profile: LlmProfileItem | null; runtime: LlmRuntimeStatus }>(
+      '/api/llm-profiles',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
   updateLlmProfile: (profileId: string, payload: Record<string, any>) =>
-    request<LlmProfileItem>(`/api/llm-profiles/${encodeURIComponent(profileId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
+    request<{ profile: LlmProfileItem | null; runtime: LlmRuntimeStatus }>(
+      `/api/llm-profiles/${encodeURIComponent(profileId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    ),
+  testLlmProfile: (profileId: string) =>
+    request<LlmProfileTestResult>(
+      `/api/llm-profiles/${encodeURIComponent(profileId)}/test`,
+      { method: 'POST', body: '{}' },
+    ),
+  applyLlmProfile: (profileId: string) =>
+    request<{ profile: LlmProfileItem | null; runtime: LlmRuntimeStatus }>(
+      `/api/llm-profiles/${encodeURIComponent(profileId)}/apply`,
+      { method: 'POST', body: '{}' },
+    ),
   deleteLlmProfile: (profileId: string) =>
-    request<{ deleted: boolean }>(`/api/llm-profiles/${encodeURIComponent(profileId)}`, {
-      method: 'DELETE',
-    }),
+    request<{ deleted: boolean; runtime: LlmRuntimeStatus }>(
+      `/api/llm-profiles/${encodeURIComponent(profileId)}`,
+      { method: 'DELETE' },
+    ),
 
   listAgents: () => request<{ agents: AgentConfigItem[] }>('/api/agents'),
   createAgent: (payload: {

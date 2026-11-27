@@ -329,3 +329,21 @@
   - **S38（Web 控制台升级与全量端到端验证）**：
     - 新增 `CampaignsPage.tsx`（红队 4 阶段战役、Stage Gate 审批、ATT&CK 矩阵、战报下载、可选蓝队遥测开关）与 `NodesPage.tsx`（跳板节点注册、部署命令生成、心跳探活、一键冻结）；升级 `TrafficPage.tsx`（HTTPS 明文解密计数、`TLS解密` 标签与 Root CA 下载）、`InterceptRulesPage.tsx`（可配置 `max_cred_attempts_per_account` 上限 + SHA-256 审计链一键核验）、`Layout.tsx` & `App.tsx`（接入 `演练战役` / `跳板节点` 与 RBAC 登录门）。
     - 新增 `tests/test_enterprise_redblue_e2e.py` 全链路端到端测试；`pnpm --dir frontend build` 零错误构建；全量单元测试 **39/39 全部通过**；存量 `.xterfusion_data/state.sqlite` 平滑迁移校验通过（`ca_available=True`, `audit_chain=True`, `tools=11`）。
+
+---
+
+### [S40] Web 控制台 LLM / 工具审批配置真实落到运行时 + WebUI 全链路实测 — 已完成（2026-11-27）
+- **问题定位（用户反馈「webui 的 LLM 配置实际不会落到运行时」）**：
+  - `XterFusionApp.__init__` 仅按 `XTERFUSION_API_*` / `ANTHROPIC_API_KEY` 环境变量选择 Provider，`llm_profiles` 表从未被运行时读取；Web 控制台「LLM」页只是 CRUD 装饰，激活 ZenMux Profile 后 `/api/harnesses` 仍显示 `DeterministicRuleProvider`。
+  - PATCH `/api/llm-profiles/<id>` 只保存 `api_key_masked`（`sk-abcd...wxyz`）并丢弃真实密钥，因此即使运行时想读 DB 也无凭据可用；`provider_format` 前端提交的是自由文本（`OpenAI Chat Completions`），后端与运行时均无规范化映射；代理、RPS/RPM、Thinking 等配置完全未接线。
+  - 真实 LLM 接入后进一步发现：GoalAgent / PlannerAgent 的提示词未声明 JSON 契约，真实模型返回 `todos: []` 导致任务 0 待办空跑（`zero_intent_wakeups=1`），即「配置虽生效但下发任务不做事」。
+- **完成内容**：
+  - 新增 `xterfusion/runtime/llm_runtime.py`（`LLMRuntimeManager`）：以激活的 DB Profile 为唯一真值源构建 `ProfileLLMProvider`，支持 `api_key` 明文入库（API 永不回传，仅掩码 + 密钥来源）、`serve` 启动时按掩码匹配本地 `.config` 自动恢复历史丢失密钥、环境变量/确定性引擎显式回退并记录 `runtime_bound` 状态。
+  - 重写 `xterfusion/runtime/llm.py` 新增 `ProfileLLMProvider`：OpenAI Chat Completions / OpenAI Responses / Anthropic Messages 三种 wire format、HTTP 代理、RPS/RPM 滑动窗口限流、Thinking/effort（Anthropic `budget_tokens`、OpenAI `reasoning_effort`，400 时自动降级重试）、容错 JSON 解析、真实用量/成本回传，并暴露 `test_connection()` 真实连通性自检。
+  - 升级 `XterFusionApp`：`reload_llm_runtime()` 原子热重绑 GoalAgent / PlannerAgent / NativeHarness，并把 Profile 的模型/BaseURL/密钥投影到 `pi`/`dsh`/`claude` 子进程环境；`llm_status()` 暴露运行时可观测状态；保存/激活/删除 Profile 立即触发，无需重启。
+  - 升级 `web/server.py`：`PATCH /api/llm-profiles/<id>` 真正保存 raw key（掩码占位符不覆盖）、`POST .../test` 真实连通性测试落库、`POST .../apply` 显式热应用、`GET /api/llm/status` 运行时状态；`GET /api/llm-profiles` 与 `PATCH` 响应全部移除明文密钥。
+  - 强化 `runtime/agents.py`：GoalAgent/PlannerAgent 增加严格 JSON Schema 系统提示词、真实模型输出归一化（`todos`→`initial_todos`、`params`/`intent_template` 合并）与确定性兜底重规划，避免格式漂移导致空任务。
+  - 前端 `LlmProfilesPage.tsx` 重写：运行时 LLM 绑定面板（来源/Provider 类/格式/模型/BaseURL/密钥来源/Thinking/限速/生效时间）、真实「测试连接」、「保存配置」/「保存并激活」/「重新加载运行时」、密钥留空保持不变与来源提示；`Layout.tsx` 侧栏展示当前运行时模型。
+  - 新增 `tests/test_llm_runtime.py`（离线本地 OpenAI stub，6 项测试）：激活 Profile 即运行时 Provider、密钥掩码不泄漏、API 热重载、真实 LLM 任务跑通（tokens/todos/actions）、DENY 规则与禁用工具实时拦截且恢复后放行。
+  - 新增 `scripts/e2e_webui_llm_approval_task.mjs`（真实 Headless Chromium，14 项检查）：LLM 测试连接（真实 ZenMux `deepseek/deepseek-v4.1-flash`）→ 保存激活 → UI「新建任务」下发并跑完真实 LLM 任务（如 8,152 in / 2,744 out tokens、8 actions）→ UI 创建 DENY 拦截规则并即时拦截 → UI 修改工具默认策略为 ASK 产生审批卡 → UI「批准一次」动作真实执行 → 清理恢复；对 `http://127.0.0.1:8765` 实际在跑的控制台 14/14 全绿（截图位于 `.temp/webui_e2e_live/`）。
+  - 回归：`scripts/e2e_all_web_apis.py` 同步扩展 LLM 运行时绑定断言（掩码/热重绑/apply/status）；`python3 -m unittest discover -s tests` 新增测试后 53 项中仅存量 `test_global_recording_proxy_forwards_blocks_and_rate_limits`（HEAD 上即 404≠403 的既有环境问题）失败，其余全绿；`pnpm --dir frontend build` 零错误。

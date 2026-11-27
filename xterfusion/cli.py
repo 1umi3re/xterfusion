@@ -22,6 +22,7 @@ from xterfusion.collab import IEASMAdapter
 from xterfusion.eval import EvaluationHarness, IsolatedLocalTarget
 from xterfusion.execution import DockerSandboxChannel, ManagedNodeAgentServer
 from xterfusion.models import CollabTaskRequest, ScopePolicy
+from xterfusion.runtime.llm_runtime import import_legacy_masked_api_keys
 from xterfusion.web import WebConsoleServer
 
 
@@ -296,6 +297,19 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "serve":
+            # One-time recovery of API keys that the pre-fix Web Console stored
+            # masked-only. Without this, previously configured profiles would stay
+            # silently unusable after upgrading.
+            try:
+                imported = import_legacy_masked_api_keys(app.store)
+            except Exception:
+                imported = []
+            if imported:
+                app.reload_llm_runtime(actor="llm_runtime_migration")
+                print(
+                    f"Recovered {len(imported)} legacy masked LLM API key(s) from .config "
+                    "into the active runtime binding."
+                )
             srv = WebConsoleServer(app, host=args.host, port=args.port)
             print(f"XterFusion Web Console listening on http://{args.host}:{args.port}")
             srv.start(blocking=True)

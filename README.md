@@ -110,8 +110,22 @@ python3 -m xterfusion --data-dir .xterfusion_data serve --host 127.0.0.1 --port 
 cd frontend && pnpm dev
 ```
 
-### 7. 接入真实 OpenAI / Anthropic 兼容模型（可选）
-默认无 API Key 时自动使用内置确定性推理引擎 `DeterministicRuleProvider`。配置以下环境变量后自动切换：
+### 7. 在 Web 控制台完成 LLM 配置（配置即时落入运行时）
+LLM 配置以控制台「系统 → LLM」页中**激活的 Profile** 为唯一真值源，保存/激活后立即热重绑 `GoalAgent`、`PlannerAgent`、`NativeHarness`（以及 `pi`/`dsh`/`claude` 子进程的模型与凭据环境变量），**无需重启服务**：
+```bash
+# 打开「LLM」页：
+#   1) 编辑 Provider Format / Model ID / Base URL / API Key / 代理 / RPS·RPM / Thinking
+#   2) 点击「测试连接」-> 走一次真实 API 调用并展示延迟与模型名
+#   3) 点击「保存并激活」-> 顶部「运行时 LLM 绑定」立即变为 ProfileLLMProvider + 模型名
+curl -s http://127.0.0.1:8765/api/llm/status          # 运行时绑定状态（不含明文密钥）
+curl -s -X POST http://127.0.0.1:8765/api/llm-profiles/<id>/test
+```
+- Profile 的 `api_key` 落库保存但**永不通过 API 回传**（仅展示 `sk-xxx...xxxx` 掩码与密钥来源）；历史版本仅存掩码导致密钥丢失的 Profile，会在 `serve` 启动时自动与本地 `.config` 令牌比对掩码后恢复。
+- 未配置可运行 Profile 时运行时显式回退到环境变量（`XTERFUSION_API_BASE` + `XTERFUSION_API_KEY` / `ANTHROPIC_API_KEY`），再回退到离线 `DeterministicRuleProvider`，并在页面顶部以黄色告警明确展示，不再静默失效。
+- 可运行 `scripts/e2e_webui_llm_approval_task.mjs` 进行真实浏览器闭环验收（LLM 配置 → 测试连接 → 保存激活 → UI 下发真实任务 → 拦截规则/工具策略审批 → 批准执行），`14/14` 检查项全绿。
+
+### 7.1 环境变量方式（可选，作为无 Profile 时的回退）
+默认无可用 Profile / API Key 时自动使用内置确定性推理引擎 `DeterministicRuleProvider`。配置以下环境变量后自动切换：
 ```bash
 # OpenAI 兼容
 export XTERFUSION_API_BASE="https://api.openai.com/v1"

@@ -29,8 +29,140 @@ from xterfusion.models import (
     utc_now_iso,
 )
 from xterfusion.runtime.context import ContextGovernor
-from xterfusion.runtime.llm import LLMProvider
+from xterfusion.runtime.llm import DeterministicRuleProvider, LLMProvider
 from xterfusion.storage.db import StateStore
+
+
+GOAL_AGENT_SYSTEM_PROMPT = """You are XterFusion GoalAgent. Convert the authorized pentest goal into an explicit objective, \
+success criteria, and an initial PlannerTodo DAG.
+Respond ONLY with a single valid JSON object with exactly this shape:
+{
+  "objective": "one sentence objective",
+  "success_criteria": ["criterion 1", "criterion 2"],
+  "initial_todos": [
+    {
+      "key": "recon_http",
+      "title": "short actionable step title",
+      "description": "what to do and why",
+      "depends_on": [],
+      "required_facts": [],
+      "target_hint": "authorized host from scope",
+      "intent_template": {
+        "action_kind": "web_recon",
+        "target": "authorized host from scope",
+        "port": 80,
+        "paths": ["/", "/robots.txt"]
+      }
+    }
+  ]
+}
+Rules:
+- Produce at least one initial_todo (typically 2-4 for a full assessment).
+- Use ONLY hosts/domains/ports from the provided scope; never invent out-of-scope targets.
+- action_kind must be one of: web_recon, exposure_validation, internal_enum.
+- depends_on references other todo keys. required_facts are fact tags such as http_surface_mapped.
+- Do NOT include prose outside the JSON object."""
+
+
+def _first_target(scope: dict[str, Any]) -> tuple[str, int | None]:
+    hosts = list(scope.get("allowed_hosts") or [])
+    domains = list(scope.get("allowed_domains") or [])
+    cidrs = list(scope.get("allowed_cidrs") or [])
+    target = (hosts or domains or cidrs or ["127.0.0.1"])[0]
+    ports = list(scope.get("allowed_ports") or [])
+    return str(target), (int(ports[0]) if ports else None)
+
+
+def _normalize_goal_plan(
+    parsed: dict[str, Any],
+    raw_goal: str,
+    scope: ScopePolicy,
+    store: StateStore,
+    task_id: str,
+) -> dict[str, Any]:
+    """Coerce real-LLM (often schema-drifting) goal plans into the planner contract."""
+    parsed = dict(parsed or {})
+    parsed.setdefault("objective", raw_goal)
+    criteria = parsed.get("success_criteria")
+    if isinstance(criteria, str):
+        parsed["success_criteria"] = [criteria]
+    elif not isinstance(criteria, list):
+        parsed["success_criteria"] = []
+
+    raw_todos = parsed.get("initial_todos")
+    if not isinstance(raw_todos, list):
+        raw_todos = []
+        for alt in ("todos", "tasks", "steps", "plan", "attack_plan"):
+            if isinstance(parsed.get(alt), list):
+                raw_todos = parsed[alt]
+                break
+    todos = [dict(t) for t in raw_todos if isinstance(t, dict)]
+    primary_target, primary_port = _first_target(scope.to_dict())
+
+    for idx, item in enumerate(todos):
+        item.setdefault("key", f"step_{idx + 1}")
+        item.setdefault("title", f"Assessment step {idx + 1}")
+        item.setdefault("description", "")
+        if not isinstance(item.get("depends_on"), list):
+            item["depends_on"] = []
+        if not isinstance(item.get("required_facts"), list):
+            item["required_facts"] = []
+        tpl = item.get("intent_template")
+        if not isinstance(tpl, dict):
+            tpl = {}
+            for alt in ("params", "action", "intent"):
+                if isinstance(item.get(alt), dict):
+                    tpl = dict(item[alt])
+                    break
+        tpl.setdefault("action_kind", str(item.get("action_kind") or "web_recon"))
+        tpl.setdefault("target", str(item.get("target_hint") or primary_target))
+        if primary_port is not None:
+            tpl.setdefault("port", primary_port)
+        if isinstance(item.get("paths"), list) and not tpl.get("paths"):
+            tpl["paths"] = item["paths"]
+        item["intent_template"] = tpl
+        item.setdefault("target_hint", str(tpl.get("target") or primary_target))
+
+    if not todos:
+        # Never let a formatting slip turn a real task into a zero-step no-op.
+        fallback = DeterministicRuleProvider._goal_response(
+            {"raw_goal": raw_goal, "scope": scope.to_dict()}
+        )
+        todos = [dict(t) for t in fallback.get("initial_todos", [])]
+        if not parsed["success_criteria"]:
+            parsed["success_criteria"] = fallback.get("success_criteria", [])
+        store.record_audit(
+            task_id=task_id,
+            actor="goal_agent",
+            event_type="goal_agent_llm_schema_fallback",
+            payload={
+                "reason": "LLM returned no usable initial_todos; seeded deterministic baseline DAG.",
+                "fallback_todos": [t.get("title") for t in todos],
+            },
+        )
+    parsed["initial_todos"] = todos
+    return parsed
+
+
+PLANNER_AGENT_SYSTEM_PROMPT = """You are XterFusion PlannerAgent. Dispatch minimal, strictly scoped intents for the ready todos \
+and human steering hints.
+Respond ONLY with a single valid JSON object with exactly this shape:
+{
+  "intents": [
+    {
+      "todo_id": "todo id from ready_todos (empty string if steering-only)",
+      "title": "short intent title",
+      "summary": "why this intent is next",
+      "action_kind": "web_recon | exposure_validation | internal_enum | steered_probe",
+      "params": {"target": "in-scope host", "port": 80, "paths": ["/"]}
+    }
+  ]
+}
+Rules:
+- Dispatch at most 2 intents per round.
+- Prefer copying params from the ready todo's intent_template; stay strictly inside scope_policy.
+- If nothing should run, return {"intents": []}.
+- Do NOT include prose outside the JSON object."""
 
 
 class GoalAgent:
@@ -60,7 +192,7 @@ class GoalAgent:
 
         resp = self.llm.complete_json(
             role="goal_agent",
-            system_prompt="Convert authorized pentest goal into explicit non-ambiguous objectives and dependent todos.",
+            system_prompt=GOAL_AGENT_SYSTEM_PROMPT,
             user_payload={"raw_goal": task["raw_goal"], "scope": scope.to_dict()},
             tier=tier,
         )
@@ -75,11 +207,12 @@ class GoalAgent:
             duration_ms=resp.duration_ms,
         )
 
-        parsed = resp.parsed_json or {
-            "objective": task["raw_goal"],
-            "success_criteria": [],
-            "initial_todos": [],
-        }
+        parsed_raw = dict(resp.parsed_json or {})
+        if not parsed_raw:
+            from xterfusion.harnesses.base import extract_json_payload
+
+            parsed_raw = extract_json_payload(resp.content) or {}
+        parsed = _normalize_goal_plan(parsed_raw, task["raw_goal"], scope, self.store, task_id)
         self.control_plane.set_parsed_goal(task_id, parsed)
 
         goal_node = self.exploration_graph.add_node(
@@ -342,7 +475,7 @@ class PlannerAgent:
         briefs = self.context.get_transfer_briefs(task["name"])
         resp = self.llm.complete_json(
             role="planner_agent",
-            system_prompt="Dispatch minimal strictly scoped intents for ready todos and human steering hints.",
+            system_prompt=PLANNER_AGENT_SYSTEM_PROMPT,
             user_payload={
                 "distilled_graph": distilled,
                 "ready_todos": ready_todos,
@@ -369,12 +502,66 @@ class PlannerAgent:
         if hints:
             self.control_plane.mark_hints_consumed([h["hint_id"] for h in hints])
 
+        # Normalize real-LLM planner output into the intent contract; never let a
+        # formatting drift silently produce a zero-intent round when work is ready.
+        parsed_plan = dict(resp.parsed_json or {})
+        if not parsed_plan:
+            from xterfusion.harnesses.base import extract_json_payload
+
+            parsed_plan = extract_json_payload(resp.content) or {}
+        raw_intents = parsed_plan.get("intents")
+        if not isinstance(raw_intents, list):
+            raw_intents = []
+            for alt in ("actions", "plan", "tasks", "dispatches"):
+                if isinstance(parsed_plan.get(alt), list):
+                    raw_intents = parsed_plan[alt]
+                    break
+        intents = [dict(x) for x in raw_intents if isinstance(x, dict)]
+        todo_lookup = {t["todo_id"]: t for t in ready_todos}
+        for spec in intents:
+            todo_id = str(spec.get("todo_id") or "")
+            if not todo_id and len(ready_todos) == 1:
+                todo_id = ready_todos[0]["todo_id"]
+            todo = todo_lookup.get(todo_id)
+            if todo is not None:
+                tpl = dict(todo.get("intent_template") or {})
+                params = spec.get("params")
+                if not isinstance(params, dict) or not params:
+                    params = dict(tpl)
+                else:
+                    for param_key, param_value in tpl.items():
+                        params.setdefault(param_key, param_value)
+                spec["params"] = params
+                spec.setdefault("action_kind", tpl.get("action_kind", "web_recon"))
+                spec["title"] = str(spec.get("title") or todo.get("title") or "Scoped Intent")
+                spec["summary"] = str(spec.get("summary") or todo.get("description") or "")
+            else:
+                if not isinstance(spec.get("params"), dict):
+                    spec["params"] = {}
+                spec.setdefault("action_kind", "web_recon")
+                spec.setdefault("title", "Scoped Intent")
+                spec.setdefault("summary", "")
+            spec["todo_id"] = todo_id
+        if not intents and ready_todos:
+            fallback = DeterministicRuleProvider._planner_response(
+                {"ready_todos": ready_todos, "human_hints": hints}
+            )
+            intents = [dict(x) for x in fallback.get("intents", []) if isinstance(x, dict)]
+            self.store.record_audit(
+                task_id=task_id,
+                actor="planner_agent",
+                event_type="planner_agent_llm_schema_fallback",
+                payload={
+                    "reason": "LLM returned no usable intents while ready todos exist; dispatched deterministic baseline.",
+                    "ready_todos": [t.get("title") for t in ready_todos],
+                },
+            )
+
         goal_nodes = self.exploration_graph.list_nodes(task_id, ExplorationNodeType.GOAL)
         goal_ids = [goal_nodes[0].node_id] if goal_nodes else []
 
         created_intents: list[ExplorationNode] = []
-        raw_intents = (resp.parsed_json or {}).get("intents", [])
-        for spec in raw_intents:
+        for spec in intents:
             # Every intent carries explicit inherited ScopePolicy (strict subset of task_scope)
             intent_scope = ScopePolicy.from_dict(task_scope.to_dict())
             ok_inh, inh_reason = ScopeEnforcer.validate_inheritance(task_scope, intent_scope)

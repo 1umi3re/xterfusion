@@ -2,14 +2,87 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import json
 import os
+import re
+import threading
 import time
 from typing import Any
+import urllib.error
+import urllib.parse
 import urllib.request
 
 from xterfusion.models import ModelTier
+
+
+PROVIDER_FORMAT_OPENAI = "openai"
+PROVIDER_FORMAT_ANTHROPIC = "anthropic"
+PROVIDER_FORMAT_OPENAI_RESPONSES = "openai_responses"
+
+
+def normalize_provider_format(value: str | None) -> str:
+    """Normalize the free-form UI label into one of the 3 canonical wire formats."""
+    raw = (value or "").strip().lower()
+    if "responses" in raw:
+        return PROVIDER_FORMAT_OPENAI_RESPONSES
+    if "anthropic" in raw or "claude" in raw:
+        return PROVIDER_FORMAT_ANTHROPIC
+    return PROVIDER_FORMAT_OPENAI
+
+
+def provider_format_label(value: str | None) -> str:
+    fmt = normalize_provider_format(value)
+    return {
+        PROVIDER_FORMAT_OPENAI: "OpenAI Chat Completions",
+        PROVIDER_FORMAT_ANTHROPIC: "Anthropic Messages",
+        PROVIDER_FORMAT_OPENAI_RESPONSES: "OpenAI Responses API",
+    }[fmt]
+
+
+def _extract_json_object(text: str) -> dict[str, Any] | None:
+    """Tolerant JSON extraction (handles ```json fences and reasoning preambles)."""
+    if not text:
+        return None
+    raw = text.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, re.DOTALL)
+    if fence:
+        raw = fence.group(1)
+    try:
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        pass
+    start = raw.find("{")
+    if start < 0:
+        return None
+    depth = 0
+    in_str = False
+    escape = False
+    for idx in range(start, len(raw)):
+        ch = raw[idx]
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    obj = json.loads(raw[start : idx + 1])
+                    return obj if isinstance(obj, dict) else None
+                except json.JSONDecodeError:
+                    return None
+    return None
 
 
 @dataclass
@@ -22,6 +95,8 @@ class LLMResponse:
     tokens_out: int
     cost_usd: float
     duration_ms: int
+    reasoning: str = ""
+    provider: str = ""
 
 
 class LLMProvider:
@@ -362,3 +437,455 @@ class DeterministicRuleProvider(LLMProvider):
     @staticmethod
     def _worker_response(payload: dict[str, Any]) -> dict[str, Any]:
         return {"strategy": payload.get("action_kind", "web_recon"), "ready": True}
+
+
+class ProfileLLMProvider(LLMProvider):
+    """LLM provider backed by an operator-configured Web Console ``llm_profiles`` row.
+
+    This is the bridge that makes "LLM 配置" actually land in the runtime: the
+    active DB profile (format / model / base URL / API key / proxy / rate limits /
+    thinking mode) directly configures the HTTP client used by GoalAgent,
+    PlannerAgent and the NativeHarness ReAct loop.
+    """
+
+    TIER_COST_PER_1K = {
+        ModelTier.FAST: 0.0005,
+        ModelTier.STANDARD: 0.002,
+        ModelTier.STRONG: 0.01,
+    }
+
+    EFFORT_BUDGET = {"low": 1024, "medium": 4096, "high": 8192}
+
+    def __init__(
+        self,
+        profile: dict[str, Any],
+        api_key: str,
+        *,
+        key_source: str = "profile",
+        timeout_sec: float = 90.0,
+    ) -> None:
+        self.profile = dict(profile or {})
+        self.profile_id = str(self.profile.get("profile_id") or "")
+        self.profile_name = str(self.profile.get("name") or self.profile_id or "LLM Profile")
+        self.provider_format = normalize_provider_format(self.profile.get("provider_format"))
+        self.model_id = str(self.profile.get("model_id") or "").strip()
+        self.api_key = (api_key or "").strip()
+        self.key_source = key_source
+        default_base = {
+            PROVIDER_FORMAT_ANTHROPIC: "https://api.anthropic.com",
+            PROVIDER_FORMAT_OPENAI_RESPONSES: "https://api.openai.com/v1",
+            PROVIDER_FORMAT_OPENAI: "https://api.openai.com/v1",
+        }[self.provider_format]
+        self.api_base = (str(self.profile.get("base_url") or "").strip() or default_base).rstrip("/")
+        self.proxy_url = str(self.profile.get("proxy_url") or "").strip()
+        self.rate_limit_rps = max(0, int(self.profile.get("rate_limit_rps") or 0))
+        self.rate_limit_rpm = max(0, int(self.profile.get("rate_limit_rpm") or 0))
+        self.context_window_k = max(0, int(self.profile.get("context_window_k") or 0))
+        self.thinking_mode = str(self.profile.get("thinking_mode") or "enabled").strip().lower()
+        self.thinking_effort = str(self.profile.get("thinking_effort") or "medium").strip().lower()
+        self.timeout_sec = float(timeout_sec)
+        self.tier_models = {tier: self.model_id for tier in ModelTier}
+
+        self._lock = threading.Lock()
+        self._last_call_mono = 0.0
+        self._rpm_window: deque[float] = deque()
+        self._opener = self._build_opener()
+
+    # ------------------------------------------------------------------ setup
+    def _build_opener(self) -> urllib.request.OpenerDirector | None:
+        if not self.proxy_url:
+            return None
+        if self.proxy_url.lower().startswith("socks"):
+            # stdlib urllib has no SOCKS support; surface it in describe() instead of
+            # silently ignoring the operator's setting.
+            self.proxy_unsupported = True
+            return None
+        self.proxy_unsupported = False
+        handler = urllib.request.ProxyHandler(
+            {"http": self.proxy_url, "https": self.proxy_url}
+        )
+        return urllib.request.build_opener(handler)
+
+    def is_configured(self) -> bool:
+        if not self.api_key or not self.model_id:
+            return False
+        if self.provider_format == PROVIDER_FORMAT_ANTHROPIC:
+            return True
+        return bool(self.api_base)
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "profile_id": self.profile_id,
+            "profile_name": self.profile_name,
+            "provider_format": self.provider_format,
+            "provider_format_label": provider_format_label(self.provider_format),
+            "model_id": self.model_id,
+            "api_base": self.api_base,
+            "has_api_key": bool(self.api_key),
+            "key_source": self.key_source,
+            "proxy_url": self.proxy_url,
+            "proxy_applied": bool(self.proxy_url) and not getattr(self, "proxy_unsupported", False),
+            "proxy_unsupported": bool(getattr(self, "proxy_unsupported", False)),
+            "rate_limit_rps": self.rate_limit_rps,
+            "rate_limit_rpm": self.rate_limit_rpm,
+            "context_window_k": self.context_window_k,
+            "thinking_mode": self.thinking_mode,
+            "thinking_effort": self.thinking_effort,
+        }
+
+    # -------------------------------------------------------------- transport
+    def _throttle(self) -> None:
+        if not self.rate_limit_rps and not self.rate_limit_rpm:
+            return
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                wait = 0.0
+                if self.rate_limit_rps:
+                    min_interval = 1.0 / float(self.rate_limit_rps)
+                    wait = max(wait, self._last_call_mono + min_interval - now)
+                if self.rate_limit_rpm:
+                    while self._rpm_window and now - self._rpm_window[0] >= 60.0:
+                        self._rpm_window.popleft()
+                    if len(self._rpm_window) >= self.rate_limit_rpm:
+                        wait = max(wait, 60.0 - (now - self._rpm_window[0]))
+                if wait <= 0:
+                    self._last_call_mono = now
+                    if self.rate_limit_rpm:
+                        self._rpm_window.append(now)
+                    return
+            time.sleep(min(wait, 5.0))
+
+    def _post_json(
+        self,
+        url: str,
+        body: dict[str, Any],
+        headers: dict[str, str],
+    ) -> dict[str, Any]:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        try:
+            opener = self._opener
+            if opener is not None:
+                with opener.open(req, timeout=self.timeout_sec) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+            else:
+                with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", errors="replace")[:600]
+            except Exception:
+                pass
+            raise RuntimeError(
+                f"LLM HTTP {exc.code} from {urllib.parse.urlsplit(url).netloc}: {detail or exc.reason}"
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(
+                f"LLM connection failed to {urllib.parse.urlsplit(url).netloc}: {exc.reason}"
+            ) from exc
+        except TimeoutError as exc:
+            raise RuntimeError(f"LLM request timed out after {self.timeout_sec:.0f}s.") from exc
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"LLM returned non-JSON body: {raw[:300]}") from exc
+        if not isinstance(parsed, dict):
+            raise RuntimeError(f"LLM returned unexpected body: {raw[:300]}")
+        return parsed
+
+    @staticmethod
+    def _default_headers() -> dict[str, str]:
+        return {"Content-Type": "application/json"}
+
+    def _maybe_strip_optional(self, body: dict[str, Any], error: RuntimeError) -> bool:
+        """Retry-once support for OpenAI-compatible servers rejecting optional fields."""
+        text = str(error).lower()
+        if "http 400" not in text and "http 422" not in text:
+            return False
+        stripped = False
+        for key in ("reasoning_effort", "response_format", "reasoning", "text"):
+            if key in text and key in body:
+                body.pop(key, None)
+                stripped = True
+        if not stripped and ("unsupported" in text or "unknown" in text or "unrecognized" in text):
+            for key in ("reasoning_effort", "response_format"):
+                if key in body:
+                    body.pop(key)
+                    stripped = True
+        return stripped
+
+    # --------------------------------------------------------------- requests
+    def complete_json(
+        self,
+        role: str,
+        system_prompt: str,
+        user_payload: dict[str, Any],
+        tier: ModelTier = ModelTier.STANDARD,
+    ) -> LLMResponse:
+        if not self.is_configured():
+            raise RuntimeError(
+                f"LLM profile '{self.profile_name}' is not runnable "
+                "(missing API key, model id, or base URL)."
+            )
+        self._throttle()
+        if self.provider_format == PROVIDER_FORMAT_ANTHROPIC:
+            return self._complete_anthropic(role, system_prompt, user_payload, tier)
+        if self.provider_format == PROVIDER_FORMAT_OPENAI_RESPONSES:
+            return self._complete_openai_responses(role, system_prompt, user_payload, tier)
+        return self._complete_openai_chat(role, system_prompt, user_payload, tier)
+
+    def _complete_openai_chat(
+        self,
+        role: str,
+        system_prompt: str,
+        user_payload: dict[str, Any],
+        tier: ModelTier,
+        *,
+        max_tokens: int | None = None,
+    ) -> LLMResponse:
+        url = f"{self.api_base}/chat/completions"
+        body: dict[str, Any] = {
+            "model": self.model_id,
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": system_prompt + "\nRespond strictly with a single valid JSON object.",
+                },
+                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+            ],
+        }
+        if max_tokens:
+            body["max_tokens"] = int(max_tokens)
+        if self.thinking_mode == "enabled":
+            # Accepted by ZenMux / OpenAI o-series style endpoints; stripped on 400.
+            body["reasoning_effort"] = self.thinking_effort
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+        }
+        t0 = time.monotonic()
+        try:
+            data = self._post_json(url, body, headers)
+        except RuntimeError as exc:
+            if not self._maybe_strip_optional(body, exc):
+                raise
+            data = self._post_json(url, body, headers)
+        elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
+        choice = (data.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
+        content = message.get("content") or ""
+        reasoning = str(message.get("reasoning") or message.get("reasoning_content") or "")
+        usage = data.get("usage") or {}
+        tokens_in = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+        tokens_out = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+        return LLMResponse(
+            content=content if isinstance(content, str) else json.dumps(content, ensure_ascii=False),
+            parsed_json=_extract_json_object(content if isinstance(content, str) else ""),
+            model_name=str(data.get("model") or self.model_id),
+            tier=tier,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=self._cost(usage, tokens_in, tokens_out, tier),
+            duration_ms=elapsed_ms,
+            reasoning=reasoning,
+            provider=f"profile:{self.provider_format}",
+        )
+
+    def _complete_openai_responses(
+        self,
+        role: str,
+        system_prompt: str,
+        user_payload: dict[str, Any],
+        tier: ModelTier,
+    ) -> LLMResponse:
+        url = f"{self.api_base}/responses"
+        body: dict[str, Any] = {
+            "model": self.model_id,
+            "input": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+            ],
+            "text": {"format": {"type": "json_object"}},
+        }
+        if self.thinking_mode == "enabled":
+            body["reasoning"] = {"effort": self.thinking_effort}
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+        }
+        t0 = time.monotonic()
+        try:
+            data = self._post_json(url, body, headers)
+        except RuntimeError as exc:
+            if not self._maybe_strip_optional(body, exc):
+                raise
+            data = self._post_json(url, body, headers)
+        elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
+        content = str(data.get("output_text") or "")
+        reasoning = ""
+        if not content:
+            parts: list[str] = []
+            for item in data.get("output") or []:
+                if not isinstance(item, dict):
+                    continue
+                for chunk in item.get("content") or []:
+                    if isinstance(chunk, dict):
+                        if chunk.get("type") == "output_text":
+                            parts.append(str(chunk.get("text") or ""))
+                        elif chunk.get("type") == "reasoning_text":
+                            reasoning += str(chunk.get("text") or "")
+            content = "\n".join(p for p in parts if p)
+        usage = data.get("usage") or {}
+        tokens_in = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+        tokens_out = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+        return LLMResponse(
+            content=content,
+            parsed_json=_extract_json_object(content),
+            model_name=str(data.get("model") or self.model_id),
+            tier=tier,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=self._cost(usage, tokens_in, tokens_out, tier),
+            duration_ms=elapsed_ms,
+            reasoning=reasoning,
+            provider=f"profile:{self.provider_format}",
+        )
+
+    def _complete_anthropic(
+        self,
+        role: str,
+        system_prompt: str,
+        user_payload: dict[str, Any],
+        tier: ModelTier,
+    ) -> LLMResponse:
+        url = f"{self.api_base}/v1/messages"
+        body: dict[str, Any] = {
+            "model": self.model_id,
+            "max_tokens": 4096,
+            "system": f"{system_prompt}\nRespond strictly with a single valid JSON object.",
+            "messages": [
+                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)}
+            ],
+        }
+        if self.thinking_mode == "enabled":
+            body["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": self.EFFORT_BUDGET.get(self.thinking_effort, 4096),
+            }
+            body["temperature"] = 1.0
+        else:
+            body["temperature"] = 0.1
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+        }
+        t0 = time.monotonic()
+        try:
+            data = self._post_json(url, body, headers)
+        except RuntimeError as exc:
+            if not self._maybe_strip_optional(body, exc):
+                raise
+            data = self._post_json(url, body, headers)
+        elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
+        text_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        for block in data.get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "text":
+                text_parts.append(str(block.get("text") or ""))
+            elif block.get("type") == "thinking":
+                reasoning_parts.append(str(block.get("thinking") or ""))
+        content = "\n".join(p for p in text_parts if p).strip()
+        usage = data.get("usage") or {}
+        tokens_in = int(usage.get("input_tokens") or 0)
+        tokens_out = int(usage.get("output_tokens") or 0)
+        return LLMResponse(
+            content=content,
+            parsed_json=_extract_json_object(content),
+            model_name=str(data.get("model") or self.model_id),
+            tier=tier,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=self._cost(usage, tokens_in, tokens_out, tier),
+            duration_ms=elapsed_ms,
+            reasoning="\n".join(reasoning_parts),
+            provider=f"profile:{self.provider_format}",
+        )
+
+    def _cost(
+        self,
+        usage: dict[str, Any],
+        tokens_in: int,
+        tokens_out: int,
+        tier: ModelTier,
+    ) -> float:
+        reported = usage.get("cost")
+        if reported is not None:
+            try:
+                return round(float(reported), 8)
+            except (TypeError, ValueError):
+                pass
+        return round(((tokens_in + tokens_out) / 1000.0) * self.TIER_COST_PER_1K[tier], 6)
+
+    # ------------------------------------------------------------ self-test
+    def test_connection(self) -> dict[str, Any]:
+        """Issue one cheap real request through the configured wire format."""
+        base = {
+            "profile_id": self.profile_id,
+            "profile_name": self.profile_name,
+            "provider_format": self.provider_format,
+            "model_id": self.model_id,
+            "api_base": self.api_base,
+            "key_source": self.key_source,
+            "proxy_applied": bool(self.proxy_url) and not getattr(self, "proxy_unsupported", False),
+        }
+        if not self.is_configured():
+            return {**base, "ok": False, "error": "Profile 缺少可用的 API Key / 模型 / Base URL。"}
+        t0 = time.monotonic()
+        try:
+            if self.provider_format == PROVIDER_FORMAT_ANTHROPIC:
+                resp = self._complete_anthropic(
+                    "connectivity_test",
+                    "You are a connectivity probe. Reply with a JSON object containing ok=true.",
+                    {"ping": "xterfusion connectivity test", "require_json": {"ok": True}},
+                    ModelTier.FAST,
+                )
+            elif self.provider_format == PROVIDER_FORMAT_OPENAI_RESPONSES:
+                resp = self._complete_openai_responses(
+                    "connectivity_test",
+                    "You are a connectivity probe. Reply with a JSON object containing ok=true.",
+                    {"ping": "xterfusion connectivity test"},
+                    ModelTier.FAST,
+                )
+            else:
+                resp = self._complete_openai_chat(
+                    "connectivity_test",
+                    "You are a connectivity probe. Reply with a JSON object containing ok=true.",
+                    {"ping": "xterfusion connectivity test"},
+                    ModelTier.FAST,
+                    max_tokens=512,
+                )
+        except Exception as exc:  # noqa: BLE001 - surface every failure to the UI
+            return {
+                **base,
+                "ok": False,
+                "latency_ms": max(1, int((time.monotonic() - t0) * 1000)),
+                "error": str(exc)[:800],
+            }
+        return {
+            **base,
+            "ok": True,
+            "latency_ms": resp.duration_ms,
+            "model_name": resp.model_name,
+            "tokens_in": resp.tokens_in,
+            "tokens_out": resp.tokens_out,
+            "cost_usd": resp.cost_usd,
+            "response_preview": resp.content[:200],
+            "reasoning_preview": resp.reasoning[:160],
+        }
