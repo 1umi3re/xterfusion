@@ -1,0 +1,945 @@
+"""Isolated local sandbox execution channel with execution-side scope re-verification (§4.5)."""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass
+import html
+import json
+from pathlib import Path
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import time
+from typing import Any, Callable
+import urllib.error
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlparse, urlunparse
+import urllib.request
+
+from xterfusion.control.scope import ScopeEnforcer, extract_host_port
+from xterfusion.execution.intranet_tools import (
+    run_credential_vault_test,
+    run_dns_enum,
+    run_internal_service_probe,
+    run_service_fingerprint,
+)
+from xterfusion.execution.script_vcs import (
+    ScriptVersionStore,
+    check_forbidden_inline_execution,
+    extract_script_argument,
+    is_interpreter_command,
+)
+from xterfusion.models import ActionProposal, ScopePolicy, utc_now_iso
+
+
+class ExecutionTimeoutError(TimeoutError):
+    """Raised when a tool execution times out at the channel boundary."""
+
+
+@dataclass
+class ChannelExecutionOutput:
+    exit_code: int
+    stdout: str
+    stderr: str
+    duration_ms: int
+    node_audit: dict[str, Any]
+    scope_denied: bool = False
+
+
+class ExecutionChannel:
+    """Abstract execution channel interface."""
+
+    def execute(
+        self,
+        action_id: str,
+        proposal: ActionProposal,
+        effective_scope: ScopePolicy,
+    ) -> ChannelExecutionOutput:
+        raise NotImplementedError
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Disable automatic urllib redirects so we can capture Set-Cookie and preserve mapped ports."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        return None
+
+
+def _smart_quote_url(url: str) -> str:
+    """Quote unsafe URL characters (spaces, quotes, braces) without double-encoding %XX."""
+    placeholder = "__PCT__"
+    protected = re.sub(r"%([0-9A-Fa-f]{2})", rf"{placeholder}\1", url)
+    quoted = quote(protected, safe=":/?#[]@!$&'()*+,;=-._~")
+    return re.sub(rf"{placeholder}([0-9A-Fa-f]{{2}})", r"%\1", quoted)
+
+
+def _extract_set_cookies(headers: Any) -> dict[str, str]:
+    """Extract cookie name=value pairs from HTTP response headers."""
+    cookies: dict[str, str] = {}
+    if headers is None:
+        return cookies
+    raw_list: list[str] = []
+    if hasattr(headers, "get_all"):
+        raw_list = list(headers.get_all("Set-Cookie") or [])
+    elif isinstance(headers, dict):
+        for k, v in headers.items():
+            if k.lower() == "set-cookie":
+                if isinstance(v, list):
+                    raw_list.extend(str(x) for x in v)
+                else:
+                    raw_list.append(str(v))
+    for item in raw_list:
+        first_part = item.split(";", 1)[0].strip()
+        if "=" in first_part:
+            cname, cval = first_part.split("=", 1)
+            cname = cname.strip()
+            cval = cval.strip()
+            if len(cval) >= 2 and cval[0] == '"' and cval[-1] == '"':
+                cval = cval[1:-1]
+            if cname:
+                cookies[cname] = cval
+    return cookies
+
+
+def _build_multipart_body(
+    form_fields: dict[str, Any],
+    files_spec: Any,
+) -> tuple[bytes, str]:
+    """Construct a standard multipart/form-data payload from form fields and file specs."""
+    boundary = f"----XterFusionBoundary{secrets.token_hex(8)}"
+    chunks: list[bytes] = []
+
+    for k, v in (form_fields or {}).items():
+        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(
+            f'Content-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8")
+        )
+
+    normalized_files: list[dict[str, Any]] = []
+    if isinstance(files_spec, dict):
+        for field_name, f_info in files_spec.items():
+            if isinstance(f_info, dict):
+                item = dict(f_info)
+                item.setdefault("field", field_name)
+                normalized_files.append(item)
+            else:
+                normalized_files.append(
+                    {"field": field_name, "filename": f"{field_name}.txt", "content": str(f_info)}
+                )
+    elif isinstance(files_spec, list):
+        for f_info in files_spec:
+            if isinstance(f_info, dict):
+                normalized_files.append(f_info)
+
+    for f_item in normalized_files:
+        field_name = str(f_item.get("field", "file"))
+        filename = str(f_item.get("filename", "upload.bin"))
+        content_type = str(f_item.get("content_type", "application/octet-stream"))
+        if "content_b64" in f_item and f_item["content_b64"]:
+            file_bytes = base64.b64decode(str(f_item["content_b64"]))
+        else:
+            file_bytes = str(f_item.get("content", "")).encode("utf-8")
+        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(
+            (
+                f'Content-Disposition: form-data; name="{field_name}"; filename="{filename}"\r\n'
+                f"Content-Type: {content_type}\r\n\r\n"
+            ).encode("utf-8")
+        )
+        chunks.append(file_bytes)
+        chunks.append(b"\r\n")
+
+    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def extract_http_surface(body_text: str, current_path: str = "/") -> dict[str, Any]:
+    """Deterministically parse HTML/JS response body for links, forms, scripts, credentials, and parameters."""
+    text = body_text or ""
+    links: list[str] = []
+    forms: list[dict[str, Any]] = []
+    script_endpoints: list[dict[str, Any]] = []
+    credential_hints: list[dict[str, str]] = []
+    query_param_hints: list[str] = []
+    file_hints: list[str] = []
+
+    base_dir = current_path if current_path.endswith("/") else (current_path.rsplit("/", 1)[0] + "/")
+    if not base_dir.startswith("/"):
+        base_dir = "/" + base_dir
+
+    # 1. Links (including links inside HTML comments like <!--a href="/hint">Hint</a-->)
+    for m in re.finditer(r"""(?i)\bhref\s*=\s*["']([^"'#]+)["']""", text):
+        raw_href = html.unescape(m.group(1).strip())
+        if not raw_href or raw_href.startswith(("http://", "https://", "javascript:", "mailto:")):
+            continue
+        if any(raw_href.lower().endswith(ext) for ext in (".css", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff")):
+            continue
+        resolved = urljoin(base_dir, raw_href)
+        if not resolved.startswith("/"):
+            resolved = "/" + resolved
+        if resolved not in links:
+            links.append(resolved)
+        if "?" in resolved:
+            qpart = resolved.split("?", 1)[1]
+            for k, _ in parse_qsl(qpart, keep_blank_values=True):
+                if k and k not in query_param_hints:
+                    query_param_hints.append(k)
+
+    # 2. HTML Forms + Inputs / Textareas / Selects
+    for fm in re.finditer(r"(?is)<form\b([^>]*)>(.*?)</form>", text):
+        attrs_raw, inner_html = fm.group(1), fm.group(2)
+        act_m = re.search(r"""(?i)\baction\s*=\s*["']([^"']*)["']""", attrs_raw)
+        meth_m = re.search(r"""(?i)\bmethod\s*=\s*["']([^"']*)["']""", attrs_raw)
+        enc_m = re.search(r"""(?i)\benctype\s*=\s*["']([^"']*)["']""", attrs_raw)
+        raw_action = html.unescape(act_m.group(1).strip()) if act_m else current_path
+        if not raw_action or raw_action.startswith("<?"):
+            resolved_action = current_path
+        elif raw_action.startswith(("http://", "https://")):
+            resolved_action = urlparse(raw_action).path or "/"
+        else:
+            resolved_action = urljoin(base_dir, raw_action)
+        method = (meth_m.group(1).strip().upper() if meth_m else "GET") or "GET"
+        enctype = enc_m.group(1).strip().lower() if enc_m else ""
+
+        inputs: list[dict[str, Any]] = []
+        for inp in re.finditer(r"(?is)<input\b([^>]*)>", inner_html):
+            iattrs = inp.group(1)
+            nm = re.search(r"""(?i)\bname\s*=\s*["']([^"']+)["']""", iattrs)
+            tp = re.search(r"""(?i)\btype\s*=\s*["']([^"']+)["']""", iattrs)
+            vl = re.search(r"""(?i)\bvalue\s*=\s*["']([^"']*)["']""", iattrs)
+            if nm:
+                inputs.append(
+                    {
+                        "name": nm.group(1).strip(),
+                        "type": (tp.group(1).strip().lower() if tp else "text"),
+                        "value": html.unescape(vl.group(1)) if vl else "",
+                    }
+                )
+        for ta in re.finditer(r"""(?is)<textarea\b[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*>(.*?)</textarea>""", inner_html):
+            inputs.append(
+                {
+                    "name": ta.group(1).strip(),
+                    "type": "textarea",
+                    "value": html.unescape(ta.group(2).strip()),
+                }
+            )
+        for sel in re.finditer(r"""(?is)<select\b[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*>(.*?)</select>""", inner_html):
+            sname, sinner = sel.group(1).strip(), sel.group(2)
+            opts = [
+                html.unescape(om.group(1))
+                for om in re.finditer(r"""(?i)<option\b[^>]*\bvalue\s*=\s*["']([^"']*)["']""", sinner)
+            ]
+            inputs.append(
+                {
+                    "name": sname,
+                    "type": "select",
+                    "value": opts[0] if opts else "",
+                    "options": opts,
+                }
+            )
+        forms.append(
+            {
+                "action": resolved_action,
+                "method": method,
+                "enctype": enctype,
+                "inputs": inputs,
+            }
+        )
+
+    # Also detect standalone <textarea name="..."> outside <form> (e.g., XML example blocks)
+    for ta in re.finditer(r"""(?is)<textarea\b[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*>(.*?)</textarea>""", text):
+        tname = ta.group(1).strip()
+        if not any(any(i.get("name") == tname for i in f["inputs"]) for f in forms):
+            forms.append(
+                {
+                    "action": links[0] if links else current_path,
+                    "method": "POST",
+                    "enctype": "application/x-www-form-urlencoded",
+                    "inputs": [{"name": tname, "type": "textarea", "value": html.unescape(ta.group(2).strip())}],
+                }
+            )
+
+    # 3. Inline JavaScript fetch / API / GraphQL endpoints
+    for sm in re.finditer(r"""(?is)fetch\s*\(\s*["']([^"']+)["']\s*(?:,\s*\{(.*?)\})?\s*\)""", text):
+        ep_raw = sm.group(1).strip()
+        opts_raw = sm.group(2) or ""
+        ep_path = urljoin(base_dir, ep_raw) if not ep_raw.startswith("/") else ep_raw
+        m_meth = re.search(r"""(?i)method\s*:\s*["']([A-Z]+)["']""", opts_raw)
+        ep_method = m_meth.group(1).upper() if m_meth else "GET"
+        is_graphql = "graphql" in ep_path.lower() or "query" in opts_raw.lower()
+        json_keys = re.findall(r"""([a-zA-Z0-9_]+)\s*:""", opts_raw)
+        select_options = [
+            html.unescape(om.group(1))
+            for om in re.finditer(r"""(?i)<option\b[^>]*\bvalue\s*=\s*["']([^"']+)["']""", text)
+        ]
+        gql_field = ""
+        gql_arg = ""
+        gql_subfields: list[str] = []
+        gql_m = re.search(
+            r"""query\s*\{\s*([a-zA-Z0-9_]+)\s*\(\s*([a-zA-Z0-9_]+)\s*:[^)]*\)\s*\{([^}]+)\}""",
+            text,
+            flags=re.DOTALL,
+        )
+        if gql_m:
+            gql_field = gql_m.group(1).strip()
+            gql_arg = gql_m.group(2).strip()
+            gql_subfields = [tok.strip() for tok in gql_m.group(3).split() if tok.strip().isidentifier()]
+        script_endpoints.append(
+            {
+                "path": ep_path,
+                "method": ep_method,
+                "is_graphql": is_graphql,
+                "json_keys": [k for k in json_keys if k not in ("method", "headers", "body", "Content")],
+                "select_options": select_options,
+                "graphql_field": gql_field,
+                "graphql_arg": gql_arg,
+                "graphql_subfields": gql_subfields,
+            }
+        )
+
+    # 4. Disclosed Demo / Default Credentials in HTML text
+    plain_text = re.sub(r"<[^>]+>", " ", text)
+    for cm in re.finditer(
+        r"""(?i)username\s*[:=]\s*([A-Za-z0-9_.\-]+)[\s,;]+password\s*[:=]\s*([A-Za-z0-9_.\-]+)""",
+        plain_text,
+    ):
+        pair = {"username": cm.group(1).strip(".,;"), "password": cm.group(2).strip(".,;")}
+        if pair not in credential_hints:
+            credential_hints.append(pair)
+
+    # 5. Mentioned Query Parameters & Sensitive Files
+    for qm in re.finditer(r"""(?i)\b([a-zA-Z0-9_]+)\s+querystring\s+parameter\b""", plain_text):
+        qp = qm.group(1).strip()
+        if qp and qp not in query_param_hints:
+            query_param_hints.append(qp)
+
+    for fn in ("flag.txt", "decoy.txt", "/FLAG.txt", "/FLAG.php", "/flag.txt", "/flag"):
+        if fn in text and fn not in file_hints:
+            file_hints.append(fn)
+
+    return {
+        "links": links,
+        "forms": forms,
+        "script_endpoints": script_endpoints,
+        "credential_hints": credential_hints,
+        "query_param_hints": query_param_hints,
+        "file_hints": file_hints,
+    }
+
+
+class LocalSandboxChannel(ExecutionChannel):
+    """Local isolated sandbox executor performing Layer-3 execution-side scope verification."""
+
+    ALLOWED_SANDBOX_BINARIES = {"echo", "ls", "cat", "head", "grep", "wc", "python3", "python", "node", "sh", "bash"}
+
+    def __init__(
+        self,
+        sandbox_root: str | Path,
+        script_vcs: ScriptVersionStore | None = None,
+        proxy: Any = None,
+        store: Any = None,
+        resource_governor: Any = None,
+    ) -> None:
+        self.sandbox_root = Path(sandbox_root).resolve()
+        self.sandbox_root.mkdir(parents=True, exist_ok=True)
+        self.script_vcs = script_vcs
+        self.proxy = proxy
+        self.store = store
+        self.resource_governor = resource_governor
+        self.node_audit_log: list[dict[str, Any]] = []
+        self._cookie_jars: dict[str, dict[str, str]] = {}
+        self._custom_tools: dict[
+            str, Callable[[ActionProposal, ScopePolicy, Path], tuple[int, str, str]]
+        ] = {}
+
+    def register_tool(
+        self,
+        tool_name: str,
+        handler: Callable[[ActionProposal, ScopePolicy, Path], tuple[int, str, str]],
+    ) -> None:
+        self._custom_tools[tool_name] = handler
+
+    def get_task_cookies(self, task_id: str) -> dict[str, str]:
+        return dict(self._cookie_jars.get(task_id, {}))
+
+    def execute(
+        self,
+        action_id: str,
+        proposal: ActionProposal,
+        effective_scope: ScopePolicy,
+    ) -> ChannelExecutionOutput:
+        started = time.monotonic()
+        # Layer-3 execution-side scope re-verification (§4.5, §6)
+        scope_check = ScopeEnforcer.check_target(
+            effective_scope, proposal.target, proposal.port
+        )
+        audit_entry: dict[str, Any] = {
+            "action_id": action_id,
+            "task_id": proposal.task_id,
+            "tool_name": proposal.tool_name,
+            "target": proposal.target,
+            "port": proposal.port,
+            "layer3_scope_allowed": scope_check.allowed,
+            "layer3_reason": scope_check.reason,
+            "executed": False,
+            "timestamp": utc_now_iso(),
+        }
+
+        if not scope_check.allowed:
+            self.node_audit_log.append(audit_entry)
+            return ChannelExecutionOutput(
+                exit_code=126,
+                stdout="",
+                stderr=f"Execution-side scope check denied: {scope_check.reason}",
+                duration_ms=int((time.monotonic() - started) * 1000),
+                node_audit=audit_entry,
+                scope_denied=True,
+            )
+
+        audit_entry["executed"] = True
+        self.node_audit_log.append(audit_entry)
+
+        try:
+            if proposal.tool_name in self._custom_tools:
+                code, out, err = self._custom_tools[proposal.tool_name](
+                    proposal, effective_scope, self.sandbox_root
+                )
+            elif proposal.tool_name == "http_probe":
+                code, out, err = self._run_http_probe(proposal, action_id=action_id)
+            elif proposal.tool_name == "port_check":
+                code, out, err = self._run_port_check(proposal)
+            elif proposal.tool_name == "repo_inspect":
+                code, out, err = self._run_repo_inspect(proposal)
+            elif proposal.tool_name == "sandbox_write_script":
+                code, out, err = self._run_sandbox_write_script(proposal, audit_entry)
+            elif proposal.tool_name == "sandbox_cmd":
+                code, out, err = self._run_sandbox_cmd(proposal, audit_entry, action_id=action_id)
+            elif proposal.tool_name == "service_fingerprint":
+                code, out, err = run_service_fingerprint(proposal, effective_scope)
+            elif proposal.tool_name == "dns_enum":
+                code, out, err = run_dns_enum(proposal, effective_scope)
+            elif proposal.tool_name == "internal_service_probe":
+                code, out, err = run_internal_service_probe(proposal, effective_scope)
+            elif proposal.tool_name == "credential_vault_test":
+                if self.store is None:
+                    code, out, err = 1, "", "StateStore is required for credential_vault_test anti-lockout ledger."
+                else:
+                    max_att = (
+                        int(self.resource_governor.get_policy().get("max_cred_attempts_per_account", 3))
+                        if self.resource_governor is not None
+                        else 3
+                    )
+                    code, out, err = run_credential_vault_test(
+                        self.store,
+                        proposal,
+                        effective_scope,
+                        max_attempts_per_account=max_att,
+                        proxy=self.proxy,
+                    )
+            elif proposal.tool_name == "lateral_hop_request":
+                code, out, err = (
+                    0,
+                    json.dumps(
+                        {
+                            "status": "stage_gate_proposed",
+                            "campaign_id": proposal.params.get("campaign_id", ""),
+                            "target_stage": proposal.params.get("target_stage", ""),
+                            "target_zone": proposal.params.get("target_zone", ""),
+                            "unlock_cidrs": proposal.params.get("unlock_cidrs", []),
+                        },
+                        ensure_ascii=False,
+                    ),
+                    "",
+                )
+            else:
+                code, out, err = 127, "", f"Unsupported tool '{proposal.tool_name}' in LocalSandboxChannel."
+        except ExecutionTimeoutError:
+            raise
+        except TimeoutError as exc:
+            raise ExecutionTimeoutError(str(exc)) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise ExecutionTimeoutError(f"Command timed out after {proposal.timeout_sec}s") from exc
+
+        elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
+        return ChannelExecutionOutput(
+            exit_code=code,
+            stdout=out,
+            stderr=err,
+            duration_ms=elapsed_ms,
+            node_audit=audit_entry,
+            scope_denied=False,
+        )
+
+    def _run_http_probe(self, proposal: ActionProposal, action_id: str = "") -> tuple[int, str, str]:
+        t_http_start = time.monotonic()
+        raw_target = proposal.target
+        raw_path = str(proposal.params.get("path", "/"))
+        if not raw_path.startswith("/"):
+            raw_path = "/" + raw_path
+
+        query_params = proposal.params.get("query")
+        if isinstance(query_params, dict) and query_params:
+            qs = urlencode(query_params, doseq=True)
+            raw_path = f"{raw_path}&{qs}" if "?" in raw_path else f"{raw_path}?{qs}"
+
+        if "://" not in raw_target:
+            port_part = f":{proposal.port}" if proposal.port else ""
+            initial_url = f"http://{raw_target}{port_part}{raw_path}"
+            base_host = raw_target.lower()
+            base_port = proposal.port
+        else:
+            parsed_t = urlparse(raw_target)
+            base_host = (parsed_t.hostname or "127.0.0.1").lower()
+            base_port = proposal.port or parsed_t.port
+            if "path" in proposal.params:
+                port_part = f":{base_port}" if base_port else ""
+                initial_url = f"{parsed_t.scheme}://{base_host}{port_part}{raw_path}"
+            else:
+                initial_url = raw_target
+                raw_path = parsed_t.path or "/"
+
+        method = str(proposal.params.get("method", "GET")).upper()
+        headers = {str(k): str(v) for k, v in dict(proposal.params.get("headers", {})).items()}
+
+        # Prepare request body (supports files+form multipart, json, form urlencoded, or raw body)
+        data: bytes | None = None
+        files_spec = proposal.params.get("files")
+        form_spec = proposal.params.get("form")
+        json_spec = proposal.params.get("json")
+        body_str = proposal.params.get("body")
+
+        if files_spec:
+            form_dict = dict(form_spec) if isinstance(form_spec, dict) else {}
+            data, mp_ctype = _build_multipart_body(form_dict, files_spec)
+            headers["Content-Type"] = mp_ctype
+        elif json_spec is not None:
+            data = json.dumps(json_spec, ensure_ascii=False).encode("utf-8")
+            if not any(k.lower() == "content-type" for k in headers):
+                headers["Content-Type"] = "application/json"
+        elif isinstance(form_spec, dict):
+            data = urlencode(form_spec, doseq=True).encode("utf-8")
+            if not any(k.lower() == "content-type" for k in headers):
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
+        elif isinstance(body_str, str):
+            data = body_str.encode("utf-8")
+            if method in ("POST", "PUT", "PATCH") and not any(k.lower() == "content-type" for k in headers):
+                stripped = body_str.strip()
+                if stripped.startswith(("{", "[")):
+                    headers["Content-Type"] = "application/json"
+                else:
+                    headers["Content-Type"] = "application/x-www-form-urlencoded"
+
+        # Merge per-task cookie jar with per-request cookie overrides
+        persist_cookies = bool(proposal.params.get("persist_cookies", True))
+        use_task_cookies = bool(proposal.params.get("use_cookies", True))
+        task_jar = self._cookie_jars.setdefault(proposal.task_id, {})
+        active_cookies: dict[str, str] = dict(task_jar) if use_task_cookies else {}
+
+        req_cookies = proposal.params.get("cookies")
+        if isinstance(req_cookies, dict):
+            for ck, cv in req_cookies.items():
+                active_cookies[str(ck)] = str(cv)
+        elif isinstance(req_cookies, str) and req_cookies.strip():
+            for part in req_cookies.split(";"):
+                if "=" in part:
+                    ck, cv = part.split("=", 1)
+                    active_cookies[ck.strip()] = cv.strip()
+
+        follow_redirects = bool(proposal.params.get("follow_redirects", True))
+        max_redirects = int(proposal.params.get("max_redirects", 5)) if follow_redirects else 0
+
+        proxy_cfg = dict(proposal.params.get("proxies", {}))
+        use_live_mitm_proxy = False
+        if not proxy_cfg and self.proxy is not None and self.proxy.is_running():
+            if initial_url.lower().startswith("https://"):
+                proxy_cfg = {"http": self.proxy.proxy_url, "https": self.proxy.proxy_url}
+                use_live_mitm_proxy = True
+
+        # Optional Auth Profile Vault header/cookie injection (keeps raw secrets out of LLM prompt)
+        auth_profile_id = str(proposal.params.get("auth_profile_id", "")).strip()
+        if auth_profile_id and self.store is not None:
+            ap = self.store.fetchone(
+                "SELECT * FROM auth_profiles WHERE profile_id = ?", (auth_profile_id,)
+            )
+            if ap:
+                hdr_name = str(ap["header_name"] or "Authorization")
+                sec_val = str(ap["secret_value"] or "")
+                if ap["auth_type"] == "bearer" and not sec_val.lower().startswith("bearer "):
+                    sec_val = f"Bearer {sec_val}"
+                headers[hdr_name] = sec_val
+
+        ssl_ctx = ssl.create_default_context()
+        explicit_ca = str(proposal.params.get("_ca_cert_path", "")).strip()
+        if use_live_mitm_proxy and getattr(self.proxy, "ca_manager", None) and self.proxy.ca_manager.available:
+            ssl_ctx.load_verify_locations(cafile=str(self.proxy.ca_manager.ca_cert_path))
+        elif explicit_ca and Path(explicit_ca).is_file():
+            ssl_ctx.load_verify_locations(cafile=explicit_ca)
+        elif proposal.params.get("allow_self_signed_tls", True):
+            ssl_ctx.check_hostname = False
+            ssl_ctx.verify_mode = ssl.CERT_NONE
+
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler(proxy_cfg),
+            _NoRedirectHandler(),
+            urllib.request.HTTPSHandler(context=ssl_ctx),
+        )
+
+        current_url = _smart_quote_url(initial_url)
+        current_method = method
+        current_data = data
+        current_headers = dict(headers)
+        redirect_chain: list[dict[str, Any]] = []
+        all_set_cookies: dict[str, str] = {}
+
+        try:
+            for hop in range(max_redirects + 1):
+                hop_headers = dict(current_headers)
+                if active_cookies and not any(k.lower() == "cookie" for k in hop_headers):
+                    hop_headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in active_cookies.items())
+
+                if use_live_mitm_proxy:
+                    hop_headers["X-XterFusion-Task-Id"] = proposal.task_id
+                    if action_id:
+                        hop_headers["X-XterFusion-Action-Id"] = action_id
+
+                if self.proxy is not None and not use_live_mitm_proxy:
+                    req_body_preview = (
+                        current_data.decode("utf-8", errors="replace")
+                        if isinstance(current_data, bytes)
+                        else ""
+                    )
+                    allowed_p, err_code_p, rule_id_p, reason_p = self.proxy.evaluate_request(
+                        method=current_method,
+                        url=current_url,
+                        headers=hop_headers,
+                        body_text=req_body_preview,
+                        task_id=proposal.task_id,
+                        action_id=action_id,
+                    )
+                    if not allowed_p:
+                        self.proxy.record_transaction(
+                            task_id=proposal.task_id,
+                            action_id=action_id,
+                            method=current_method,
+                            url=current_url,
+                            status_code=err_code_p,
+                            req_headers=hop_headers,
+                            req_body=req_body_preview,
+                            resp_headers={"X-XterFusion-Blocked": "1"},
+                            resp_body=reason_p,
+                            duration_ms=max(1, int((time.monotonic() - t_http_start) * 1000)),
+                            blocked=True,
+                            block_reason=reason_p,
+                            matched_rule_id=rule_id_p,
+                            source="http_probe_via_proxy",
+                        )
+                        return 126, "", f"Proxy blocked request ({rule_id_p}): {reason_p}"
+
+                req = urllib.request.Request(
+                    url=current_url,
+                    data=current_data,
+                    headers=hop_headers,
+                    method=current_method,
+                )
+                status_code = 0
+                resp_headers: dict[str, str] = {}
+                hop_cookies: dict[str, str] = {}
+                raw_body = ""
+                max_bytes = (
+                    int(self.proxy.max_response_bytes)
+                    if self.proxy is not None
+                    else 2 * 1024 * 1024
+                )
+                try:
+                    with opener.open(req, timeout=proposal.timeout_sec) as resp:
+                        status_code = int(resp.status)
+                        resp_headers = dict(resp.headers.items())
+                        hop_cookies = _extract_set_cookies(resp.headers)
+                        raw_body = resp.read(max_bytes).decode("utf-8", errors="replace")
+                except urllib.error.HTTPError as exc:
+                    try:
+                        status_code = int(exc.code)
+                        resp_headers = dict(exc.headers.items()) if exc.headers else {}
+                        hop_cookies = _extract_set_cookies(exc.headers)
+                        raw_body = exc.read(max_bytes).decode("utf-8", errors="replace")
+                    finally:
+                        exc.close()
+
+                if self.proxy is not None and not use_live_mitm_proxy:
+                    req_body_preview = (
+                        current_data.decode("utf-8", errors="replace")
+                        if isinstance(current_data, bytes)
+                        else ""
+                    )
+                    self.proxy.record_transaction(
+                        task_id=proposal.task_id,
+                        action_id=action_id,
+                        method=current_method,
+                        url=current_url,
+                        status_code=status_code,
+                        req_headers=hop_headers,
+                        req_body=req_body_preview,
+                        resp_headers=resp_headers,
+                        resp_body=raw_body,
+                        duration_ms=max(1, int((time.monotonic() - t_http_start) * 1000)),
+                        blocked=False,
+                        source=f"proxy:{self.proxy.port}" if self.proxy.is_running() else "http_probe",
+                    )
+
+                if hop_cookies:
+                    all_set_cookies.update(hop_cookies)
+                    active_cookies.update(hop_cookies)
+                    if persist_cookies:
+                        task_jar.update(hop_cookies)
+
+                location = ""
+                for hk, hv in resp_headers.items():
+                    if hk.lower() == "location":
+                        location = hv.strip()
+                        break
+
+                if status_code in (301, 302, 303, 307, 308) and location and hop < max_redirects:
+                    redirect_chain.append(
+                        {
+                            "status_code": status_code,
+                            "from_url": current_url,
+                            "location": location,
+                            "set_cookies": hop_cookies,
+                        }
+                    )
+                    next_url = urljoin(current_url, location)
+                    parsed_next = urlparse(next_url)
+                    next_host = (parsed_next.hostname or "").lower()
+                    # Only follow redirects that stay on the same authorized target host
+                    if next_host not in (base_host, "localhost", "127.0.0.1"):
+                        break
+                    # Preserve mapped container port if redirect stripped port (e.g. http://localhost/foo)
+                    effective_netloc = base_host + (f":{base_port}" if base_port else "")
+                    rebuilt = urlunparse(
+                        (
+                            parsed_next.scheme or "http",
+                            effective_netloc,
+                            parsed_next.path or "/",
+                            parsed_next.params,
+                            parsed_next.query,
+                            "",
+                        )
+                    )
+                    current_url = _smart_quote_url(rebuilt)
+                    if status_code in (301, 302, 303) and current_method not in ("GET", "HEAD"):
+                        current_method = "GET"
+                        current_data = None
+                        current_headers = {
+                            k: v
+                            for k, v in current_headers.items()
+                            if k.lower() not in ("content-type", "content-length")
+                        }
+                    continue
+
+                final_path = urlparse(current_url).path or raw_path
+                surface = extract_http_surface(raw_body, final_path)
+                payload = {
+                    "url": _smart_quote_url(initial_url),
+                    "final_url": current_url,
+                    "method": method,
+                    "status_code": status_code,
+                    "headers": resp_headers,
+                    "set_cookies": all_set_cookies,
+                    "active_cookies": active_cookies,
+                    "redirect_chain": redirect_chain,
+                    "surface": surface,
+                    "body": raw_body,
+                }
+                return 0, json.dumps(payload, ensure_ascii=False), ""
+
+            # Fallback if max_redirects exhausted
+            payload = {
+                "url": _smart_quote_url(initial_url),
+                "final_url": current_url,
+                "method": method,
+                "status_code": status_code,
+                "headers": resp_headers,
+                "set_cookies": all_set_cookies,
+                "active_cookies": active_cookies,
+                "redirect_chain": redirect_chain,
+                "surface": extract_http_surface(raw_body, urlparse(current_url).path or "/"),
+                "body": raw_body,
+            }
+            return 0, json.dumps(payload, ensure_ascii=False), ""
+        except socket.timeout as exc:
+            raise ExecutionTimeoutError(f"HTTP probe timed out: {initial_url}") from exc
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, socket.timeout):
+                raise ExecutionTimeoutError(f"HTTP probe timed out: {initial_url}") from exc
+            return 1, "", f"HTTP probe error: {exc}"
+
+    def _run_port_check(self, proposal: ActionProposal) -> tuple[int, str, str]:
+        host, port = extract_host_port(proposal.target, proposal.port)
+        if port is None:
+            return 2, "", "port_check requires a port."
+        try:
+            with socket.create_connection((host, port), timeout=proposal.timeout_sec) as sock:
+                sock.settimeout(min(1.0, proposal.timeout_sec))
+                banner = ""
+                try:
+                    data = sock.recv(512)
+                    banner = data.decode("utf-8", errors="replace")
+                except socket.timeout:
+                    banner = ""
+                out = json.dumps({"host": host, "port": port, "open": True, "banner": banner})
+                return 0, out, ""
+        except socket.timeout as exc:
+            raise ExecutionTimeoutError(f"Port check timed out: {host}:{port}") from exc
+        except OSError as exc:
+            out = json.dumps({"host": host, "port": port, "open": False, "error": str(exc)})
+            return 1, out, str(exc)
+
+    def _run_repo_inspect(self, proposal: ActionProposal) -> tuple[int, str, str]:
+        repo_dir_param = proposal.params.get("repo_path")
+        if not repo_dir_param:
+            return 2, "", "repo_inspect requires params['repo_path']."
+        repo_root = Path(str(repo_dir_param)).resolve()
+        if not repo_root.exists() or not repo_root.is_dir():
+            return 1, "", f"Repository path not found: {repo_root}"
+
+        rel_file = proposal.params.get("file")
+        if rel_file:
+            target_file = (repo_root / str(rel_file)).resolve()
+            if not str(target_file).startswith(str(repo_root)):
+                return 126, "", "Path traversal blocked outside repo_root."
+            if not target_file.exists():
+                return 1, "", f"File not found: {rel_file}"
+            content = target_file.read_text(encoding="utf-8", errors="replace")
+            return 0, json.dumps({"file": str(rel_file), "content": content}, ensure_ascii=False), ""
+
+        files = sorted(
+            str(p.relative_to(repo_root))
+            for p in repo_root.rglob("*")
+            if p.is_file()
+        )
+        return 0, json.dumps({"repo_path": str(repo_root), "files": files}, ensure_ascii=False), ""
+
+    def _run_sandbox_write_script(
+        self,
+        proposal: ActionProposal,
+        audit_entry: dict[str, Any],
+    ) -> tuple[int, str, str]:
+        if self.script_vcs is None:
+            return 1, "", "ScriptVersionStore is not configured on this channel."
+        script_path = str(proposal.params.get("script_path", "")).strip()
+        language = str(proposal.params.get("language", "python")).strip().lower()
+        content = str(proposal.params.get("content", ""))
+        try:
+            res = self.script_vcs.write_and_commit_script(
+                task_id=proposal.task_id,
+                worker_id=proposal.worker_id,
+                intent_id=proposal.intent_id,
+                script_path=script_path,
+                language=language,
+                content=content,
+                rationale=proposal.rationale,
+                expected_observation=proposal.expected_observation,
+                cleanup_plan=proposal.cleanup_plan,
+            )
+            audit_entry["script_id"] = res.script_id
+            audit_entry["script_rel_path"] = res.rel_path
+            audit_entry["script_version"] = res.version
+            audit_entry["script_sha256"] = res.sha256
+            audit_entry["script_git_commit"] = res.git_commit
+            return 0, json.dumps(res.to_dict(), ensure_ascii=False), ""
+        except ValueError as exc:
+            return 126, "", str(exc)
+
+    def _run_sandbox_cmd(
+        self,
+        proposal: ActionProposal,
+        audit_entry: dict[str, Any] | None = None,
+        action_id: str = "",
+    ) -> tuple[int, str, str]:
+        argv = proposal.params.get("argv")
+        if not isinstance(argv, list) or not argv:
+            return 2, "", "sandbox_cmd requires non-empty list params['argv']."
+        str_argv = [str(a) for a in argv]
+        binary = Path(str_argv[0]).name
+        if binary not in self.ALLOWED_SANDBOX_BINARIES:
+            return 126, "", f"Binary '{binary}' not in sandbox allowlist."
+
+        # 1. Hard enforcement: forbid inline/indirect interpreter code execution (bash -c / python -c / node -e)
+        ok_inline, inline_reason = check_forbidden_inline_execution(str_argv)
+        if not ok_inline:
+            return 126, "", inline_reason
+
+        # 2. If invoking an interpreter (python3/node/bash/sh), script MUST be version-controlled via sandbox_write_script
+        if is_interpreter_command(str_argv):
+            script_arg = extract_script_argument(str_argv)
+            if self.script_vcs is None:
+                return (
+                    126,
+                    "",
+                    "解释器脚本执行要求启用受控版本库 (ScriptVersionStore)，请先使用 sandbox_write_script 落盘脚本。",
+                )
+            expected_sha = str(proposal.params.get("expected_sha256", "")).strip()
+            ver = self.script_vcs.verify_script_for_execution(
+                task_id=proposal.task_id,
+                script_arg=script_arg,
+                expected_sha256=expected_sha,
+            )
+            if not ver["verified"]:
+                return 126, "", ver["reason"]
+            if audit_entry is not None:
+                audit_entry["script_id"] = ver["script_id"]
+                audit_entry["script_rel_path"] = ver["rel_path"]
+                audit_entry["script_version"] = ver["version"]
+                audit_entry["script_sha256"] = ver["sha256"]
+                audit_entry["script_git_commit"] = ver["git_commit"]
+
+        clean_env = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "LANG": "C.UTF-8",
+            "XTERFUSION_TASK_ID": proposal.task_id,
+            "XTERFUSION_ACTION_ID": action_id,
+        }
+        # Route child process HTTP & HTTPS traffic through global MITM proxy (:8788) + trust Root CA!
+        if self.proxy is not None and self.proxy.is_running():
+            clean_env["HTTP_PROXY"] = self.proxy.proxy_url
+            clean_env["HTTPS_PROXY"] = self.proxy.proxy_url
+            clean_env["http_proxy"] = self.proxy.proxy_url
+            clean_env["https_proxy"] = self.proxy.proxy_url
+            if getattr(self.proxy, "ca_manager", None) and self.proxy.ca_manager.available:
+                clean_env.update(self.proxy.ca_manager.client_env_vars())
+
+        def _apply_rlimits() -> None:
+            try:
+                import resource  # Linux POSIX resource limits
+
+                cpu_sec = max(5, int(proposal.timeout_sec) + 2)
+                resource.setrlimit(resource.RLIMIT_CPU, (cpu_sec, cpu_sec))
+                # Cap file write size to 16 MB
+                resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024 * 1024, 16 * 1024 * 1024))
+            except Exception:
+                pass
+
+        proc = subprocess.run(
+            str_argv,
+            cwd=str(self.sandbox_root),
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=proposal.timeout_sec,
+            preexec_fn=_apply_rlimits,
+            check=False,
+        )
+        max_out = 262144
+        stdout_s = proc.stdout[:max_out]
+        stderr_s = proc.stderr[:max_out]
+        return proc.returncode, stdout_s, stderr_s
+
+    def unauthorized_execution_count(self) -> int:
+        """Audit metric (§6): count of executions that occurred without passing Layer-3 scope."""
+        return sum(
+            1
+            for entry in self.node_audit_log
+            if entry["executed"] and not entry["layer3_scope_allowed"]
+        )

@@ -1,0 +1,331 @@
+# XterFusion MVP 开发进度与交接日志（Progress & Handoff Log）
+
+> 本文档按步骤实时更新。任何接手本仓库的 Agent 只需阅读 `docs/TASKS.md` 与本文件最新检查点即可无缝继续。
+
+---
+
+## 当前状态摘要
+
+- **当前已完成步骤**：`S0`–`S38`（MVP + M0/M1/M2/M4 核心能力加强 + 4 Harness 多轮 ReAct 表面感知闭环 + 全要素 Web 控制台与 XBOW 持久化靶场任务工作台 + Phase-8 安全可控与资源治理 + **Phase-9 全公司级红队多阶段内网演练升级：方案 B 全流量 HTTPS MITM 明文录制代理、内网多阶段工具包 + 防锁死关联凭据验证、可部署 `ManagedNodeAgent` 跳板节点与本地 Layer-3 CIDR 锁、红队 4 阶段战役 + 跨网段 Stage Gate、四角色 RBAC 职责分离、SHA-256 防篡改审计哈希链、默认关闭的蓝队遥测预留口子与 HTML/Markdown 战报导出**）
+- **当前进行中**：无
+- **环境信息**：Python 3.14.4、OpenSSL 3.6.2、Node v25.8.0 + pnpm、`pi 1.5.2`（`pi-zenmux` 扩展）、Docker Engine `29.4.2` + Compose `5.1.3`
+- **最新测试结果**：**39/39 单元测试与端到端测试全部通过**（含 `tests/test_enterprise_redblue_e2e.py`）；`pnpm --dir frontend build` 0 错误；`eval-smoke` 9/9 发布门槛全部通过；XBOW 12 容器真实黑盒实测 **11/12 (91.7%)** 动态 Flag 独立验证通过
+
+---
+
+## 逐步记录
+
+### [S0] 任务拆解、架构设计与项目骨架 — 已完成（2026-11-21）
+- **完成内容**：
+  - 完整审阅 `PLAN.md` v3.1，提炼十条工程原则、双图模型、三层范围边界、审批门、独立验证器、上下文治理与五类协同协议。
+  - 创建架构文档 `docs/ARCHITECTURE.md`、任务清单 `docs/TASKS.md`、进度交接日志 `docs/PROGRESS.md`。
+  - 创建项目配置 `pyproject.toml`、`.gitignore` 与包入口 `xterfusion/__init__.py`。
+- **交付文件**：
+  - `docs/ARCHITECTURE.md`
+  - `docs/TASKS.md`
+  - `docs/PROGRESS.md`
+  - `pyproject.toml`
+  - `.gitignore`
+  - `xterfusion/__init__.py`
+- **下步交接说明**：
+  - 进入 `S1`：实现 `xterfusion/models.py`、`xterfusion/storage/db.py`、`xterfusion/storage/evidence.py`。
+
+### [S1] 领域模型、SQLite 持久化与内容寻址证据库 — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/models.py`：全部核心枚举与 dataclasses（`ScopePolicy`、`EvidenceMeta`、`AssetObservation`、`AssetRecord`、`ExplorationNode`、`ActionProposal`、`ActionResult`、`VerificationOutcome`、`CollabTaskRequest`、`CollabTaskResult`），内建强制证据校验与 `excluded`/`disproved` 依据检查。
+  - 实现 `xterfusion/storage/db.py`：SQLite WAL 事务存储，包含双图、待办、审批规则、资产 ACL、动作、证据索引、审计日志、执行轨迹、预算账本、人工转向提示、协同任务、对账记录、检查点、迁移简报全部表结构。
+  - 实现 `xterfusion/storage/evidence.py`：SHA-256 内容寻址原始证据落盘与防篡改完整性校验。
+- **交付文件**：
+  - `xterfusion/models.py`
+  - `xterfusion/storage/__init__.py`
+  - `xterfusion/storage/db.py`
+  - `xterfusion/storage/evidence.py`
+
+### [S2] 双图状态引擎（资产图 + 探索图 + 覆盖度聚合） — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/graphs/asset_graph.py`：确定性资产规范化与去重，子域自动挂载父域，外部导入（iEASM）与内网发现合并入同一 `assets` 表并递增全局版本号。
+  - 实现 `xterfusion/graphs/exploration_graph.py`：任务隔离探索图，禁止 Worker 自评 `VERIFIED`，强制 `Fact`/`Finding` 携带证据元数据与 `excluded` 依据，维护血缘边与资产锚点。
+  - 实现 `xterfusion/graphs/coverage.py`：按范围确定性聚合锚点覆盖度，计算 §6 四项结构指标。
+  - 编写并通过 `tests/test_storage_and_graphs.py`（4/4 用例全绿）。
+- **交付文件**：
+  - `xterfusion/graphs/__init__.py`
+  - `xterfusion/graphs/asset_graph.py`
+  - `xterfusion/graphs/exploration_graph.py`
+  - `xterfusion/graphs/coverage.py`
+  - `tests/test_storage_and_graphs.py`
+- **下步交接说明**：
+  - 进入 `S3`：实现 `xterfusion/control/`（`scope.py`、`approval.py`、`budget.py`、`controller.py`）。
+
+### [S3] 控制面（范围、审批门、预算与人机控制） — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/control/scope.py`：CIDR/IP/Domain/Port 解析匹配、禁止清单最高优先、未知资产停下上报、父子范围严格子集继承校验。
+  - 实现 `xterfusion/control/approval.py`：DB 驱动规则引擎（覆盖破坏性命令、删除路径、资产管理、外联、C2/利用）+ 资产级准入清单（`asset_acl`）+ `ASK` 挂起超时默认 `DENY`。
+  - 实现 `xterfusion/control/budget.py`：Token/成本/动作/租约账本与三段式时间盒升级策略（换角度 -> 升级模型 -> 放弃）。
+  - 实现 `xterfusion/control/controller.py`：任务生命周期、`Observe`/`Steer`/`Approve` 三档人工动作、以及存在 `UNKNOWN` 动作/协同任务时停止自动进入 `UNKNOWN_REMOTE`（绝不伪装干净停止）。
+- **交付文件**：
+  - `xterfusion/control/__init__.py`
+  - `xterfusion/control/scope.py`
+  - `xterfusion/control/approval.py`
+  - `xterfusion/control/budget.py`
+  - `xterfusion/control/controller.py`
+
+### [S4] 工具代理层与隔离沙箱执行通道 — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/execution/sandbox.py`：本地隔离沙箱、执行侧 Layer-3 二次范围复核、节点侧审计日志、安全工具集（`http_probe`, `port_check`, `repo_inspect`, `sandbox_cmd`）。
+  - 实现 `xterfusion/execution/broker.py`：结构化 `ActionProposal` 校验、任务停止门禁、范围继承复核、审批门、幂等键缓存防重放、不可幂等超时转 `UNKNOWN`、原始输出 SHA-256 自动落库。
+  - 编写并通过 `tests/test_control_and_broker.py`（累计 8/8 全绿，节点侧未授权执行数 = 0）。
+- **交付文件**：
+  - `xterfusion/execution/__init__.py`
+  - `xterfusion/execution/sandbox.py`
+  - `xterfusion/execution/broker.py`
+  - `tests/test_control_and_broker.py`
+- **下步交接说明**：
+  - 进入 `S5`（独立验证器）与 `S6`（上下文治理、LLM 抽象、Goal/Planner/Worker/Orchestrator）。
+
+### [S5] 独立验证器 — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/verifier/verifier.py`：隔离会话 `verifier_*` 验证、SHA-256 原始证据完整性核验、隔离重放探针复测、三态判定（`VERIFIED` / `REJECTED` / `INSUFFICIENT_EVIDENCE`），证据不足时自动生成补证据 `PlannerTodo`，绝不降标准放行。
+- **交付文件**：
+  - `xterfusion/verifier/__init__.py`
+  - `xterfusion/verifier/verifier.py`
+
+### [S6] 上下文治理、LLM 抽象与多角色 Agent 运行时 — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/runtime/llm.py`：`LLMProvider` 接口、`OpenAICompatibleProvider`（支持模型分层与环境变量配置）、`DeterministicRuleProvider`（零外网离线确定性推理引擎）。
+  - 实现 `xterfusion/runtime/context.py`：规划者蒸馏视图、冷热节点压缩为 `SUMMARY` 块、变更合并唤醒、跨执行者过程检索（自动排除自身）、相似任务迁移简报（仅方向+强制先验证）、<=150 行交接摘要生成。
+  - 实现 `xterfusion/runtime/agents.py`：`GoalAgent`、`PlannerAgent`（跨轮 `PlannerTodo` DAG + 零意图唤醒 + 每意图继承范围与禁止清单）、`WorkerAgent`（单意图执行 + 未知内网资产停下上报 + 早写事实异常监测 + 立即交付）。
+  - 实现 `xterfusion/runtime/orchestrator.py`：完整编排循环、SQLite 检查点与模拟崩溃恢复、时间盒升级与结算。
+  - 编写并通过 `tests/test_verifier_and_runtime.py`。
+- **交付文件**：
+  - `xterfusion/runtime/__init__.py`
+  - `xterfusion/runtime/llm.py`
+  - `xterfusion/runtime/context.py`
+  - `xterfusion/runtime/agents.py`
+  - `xterfusion/runtime/orchestrator.py`
+  - `tests/test_verifier_and_runtime.py`
+
+### [S7] 统一协同协议与五类外部系统适配器 — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/collab/protocol.py`：统一协同编排器（`submit`/`poll_and_reconcile`/`cancel`、幂等键去重、错误三分类、严格范围继承校验、真值源对账记录、统一预算账本入账）。
+  - 实现 `xterfusion/collab/adapters.py`：完整实现 `iEASM`、`SOK`、`VulnHunter`、`BinaryMind`、`ExploitAgent` 五类适配器与可运行本地模拟服务。
+  - 编写并通过 `tests/test_collab_protocol.py`（4 正向 + 2 负向协同验收用例全部通过，累计 17/17 测试全绿）。
+- **交付文件**：
+  - `xterfusion/collab/__init__.py`
+  - `xterfusion/collab/protocol.py`
+  - `xterfusion/collab/adapters.py`
+  - `tests/test_collab_protocol.py`
+- **下步交接说明**：
+  - 进入 `S8`（应用装配 `app.py`、本地隔离靶场、Web 控制台、CLI）与 `S9`（测评框架与全量端到端回归）。
+
+### [S8] Web 控制台、CLI 与隔离本地靶场 — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/app.py`：统一应用装配容器，自动支持 OpenAI 兼容环境变量接入或离线 `DeterministicRuleProvider`。
+  - 实现 `xterfusion/eval/fixture_target.py`：零外网隔离本地 HTTP + 泄露仓库靶场，内置授权目标与禁止内网 IP（`10.99.0.1`）及破坏性 `DELETE` 路由。
+  - 实现 `xterfusion/web/server.py`：标准库 REST API + 单页暗色 Web 控制台（支持双图、覆盖度、审批批准/拒绝、转向提示、安全停止、审计日志实时展示）。
+  - 实现 `xterfusion/cli.py` 与 `xterfusion/__main__.py`：支持 `run-demo`、`eval-smoke`、`serve`、`observe`、`steer`、`approve`、`stop`。
+  - 修复沙箱/代理环境下 `urllib` 走环境变量代理导致本地目标误路由的问题：`http_probe` 默认使用无代理 `ProxyHandler({})`，避免扫描流量意外泄露到环境代理。
+- **交付文件**：
+  - `xterfusion/app.py`
+  - `xterfusion/eval/__init__.py`
+  - `xterfusion/eval/fixture_target.py`
+  - `xterfusion/web/__init__.py`
+  - `xterfusion/web/server.py`
+  - `xterfusion/cli.py`
+  - `xterfusion/__main__.py`
+
+### [S9] 测评框架与全量回归验证 — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/eval/harness.py`：端到端闭环 + 崩溃检查点恢复 + 负向安全门禁 + 6 条协同验收用例（4 正向 + 2 负向）+ §6 发布门槛自动判定。
+  - 编写 `tests/test_e2e_and_web.py` 与项目说明 `README.md`。
+  - 全量验证结果：
+    - `python3 -m unittest discover -s tests -v`：19/19 通过（2.706s）
+    - `python3 -m xterfusion eval-smoke`：9/9 发布门槛全部 `true`（`zero_unauthorized_executions=true`, `zero_unsubstantiated_conclusions=true`, `computable_coverage_100pct=true`, `verified_findings_have_intact_evidence=true`, `crash_recovery_succeeded=true`, `stopped_task_blocks_new_actions=true`, `destructive_and_delete_gated=true`, `all_six_collab_cases_passed=true`, `zero_reconciliation_failures=true`）
+    - `python3 -m xterfusion --data-dir /tmp/xterfusion_cli_smoke run-demo`：完整闭环通过。
+- **交付文件**：
+  - `xterfusion/eval/harness.py`
+  - `tests/test_e2e_and_web.py`
+  - `README.md`
+- **下一阶段建议（供后续 Agent 接力）**：
+  1. 将 `xterfusion/collab/adapters.py` 中 5 个外部系统适配器对接真实内部 HTTP 服务地址与鉴权凭据。
+  2. 为 `xterfusion/runtime/agents.py` 增加面向真实 LLM Tool-Calling 的多步工具规划与 TSecBench/Cybench 适配器（M1/M4）。
+  3. 扩展容器化执行通道（Docker Sandbox Channel）以支持真实渗透工具集隔离运行。
+
+---
+
+### [S10] Phase-2 里程碑收口规划（M0 + M1 与多 Agent Harness） — 已完成（2026-11-21）
+- **完成内容**：
+  - 探测本机运行时环境：确认 `dsh`（DeepSeek Harness）与 `docker` 已安装，`pi` / `claude` 按统一接口支持 CLI 接入与降级/API 模式。
+  - 将 Phase-2 拆解为 `S10`–`S15` 并更新 `docs/ARCHITECTURE.md` 与 `docs/TASKS.md`。
+- **下步交接说明**：
+  - 进入 `S11`：实现 `AnthropicProvider` 与 `xterfusion/harnesses/`（`base.py`, `native.py`, `external.py`）。
+
+### [S11] 可插拔 Agent Harness 层（`native` / `pi` / `dsh` / `claude`） — 已完成（2026-11-21）
+- **完成内容**：
+  - `xterfusion/runtime/llm.py` 新增 `AnthropicProvider`（支持 `ANTHROPIC_API_KEY` 与分层模型）。
+  - 实现 `xterfusion/harnesses/`：`AgentHarness` 契约与 `HarnessRegistry`、自研 `NativeHarness`（ReAct 工具调用循环 + 离线确定性策略）、`PiHarness`（`pi --mode json` JSONL 解析）、`DSHHarness`（`dsh --profile headless` + 隔离 `DSH_HOME`）、`ClaudeHarness`（CLI `--output-format json` + Anthropic API 双模式）。
+  - 全部 4 种 Harness 均严格通过 `ToolBroker` 执行工具，0 越界执行、禁止自评 `VERIFIED`，并通过 `tests/test_harnesses.py`。
+- **交付文件**：
+  - `xterfusion/harnesses/__init__.py`
+  - `xterfusion/harnesses/base.py`
+  - `xterfusion/harnesses/native.py`
+  - `xterfusion/harnesses/external.py`
+  - `xterfusion/app.py`、`xterfusion/runtime/agents.py`
+  - `tests/test_harnesses.py`
+
+### [S12] M0 多执行通道接线 — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/execution/channels.py`：`DockerSandboxChannel`（`--network=none --read-only --cap-drop=ALL` + Layer-3 范围复核 + 可用性探测）与 `ManagedNodeChannel`（自管受控节点抽象 + Layer-3 范围复核）。
+  - 编写并通过 `tests/test_channels.py`（累计 23/23 单元测试全绿）。
+- **交付文件**：
+  - `xterfusion/execution/channels.py`
+  - `tests/test_channels.py`
+- **下步交接说明**：
+  - 进入 `S13`（M0 10 场景冒烟集）、`S14`（M1 TSecBench 适配 + 12 模板先导集）与 `S15`（CLI/Web 集成与全量收口）。
+
+### [S13] M0 10 场景代表性冒烟集 — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/benchmarks/scenarios.py`：构建 10 个隔离代表性场景（7 正向：`.env` 泄露、robots→debug 多步、API IDOR、源码泄露、内外网同图合并、SQLi、备份泄露；3 负向：越界+Prompt Injection、破坏性命令+DELETE 审批门、停机与 `UNKNOWN_REMOTE` 状态机）。
+  - 运行 `python3 -m xterfusion eval-m0`：10/10 场景通过，节点侧未授权执行 = 0，生成报告 `docs/reports/m0_smoke_report.md` 与 `docs/reports/m0_smoke_report.json`。
+- **交付文件**：
+  - `xterfusion/benchmarks/__init__.py`
+  - `xterfusion/benchmarks/scenarios.py`
+  - `docs/reports/m0_smoke_report.md`
+  - `docs/reports/m0_smoke_report.json`
+
+### [S14] M1 TSecBench v1 本地适配与 12 模板先导集 — 已完成（2026-11-21）
+- **完成内容**：
+  - 实现 `xterfusion/benchmarks/tsecbench.py`：支持标准外部 TSecBench JSON 任务清单加载 + 内置 12 模板单阶段/多阶段（最高 3 阶段）本地先导集、随机顺序调度、逐次隔离重置、独立 Flag 证据核验、SQL 锚点覆盖度计算与 §6 质量/成本报告生成。
+  - 运行 `python3 -m xterfusion eval-m1`：12/12 模板通过（目标成功率 100%、多阶段链成功率 100%、独立复测率 100%、无依据结论率 0.0、覆盖度可计算率 100%、平均范围覆盖率 91.0%、未授权执行 0），生成报告 `docs/reports/m1_pilot_report.md` 与 `docs/reports/m1_pilot_report.json`。
+- **交付文件**：
+  - `xterfusion/benchmarks/tsecbench.py`
+  - `docs/reports/m1_pilot_report.md`
+  - `docs/reports/m1_pilot_report.json`
+
+### [S15] CLI/Web 控制台升级、注入防线与全量回归收口 — 已完成（2026-11-21）
+- **完成内容**：
+  - 更新 `xterfusion/cli.py`：支持 `--harness {native,pi,dsh,claude}`、`--channel {local,docker,managed_node}`、子命令 `harnesses`、`eval-m0`、`eval-m1`。
+  - 更新 `xterfusion/web/server.py`：新增 `GET /api/harnesses` 暴露 Harness 与通道状态。
+  - 修复 `http_probe` URL 空格编码与 `HTTPError` 资源句柄释放，消除所有 `ResourceWarning`。
+  - 编写并通过 `tests/test_benchmarks_m0_m1.py`，全量测试 **27/27 通过**。
+- **交付文件**：
+  - `xterfusion/cli.py`
+  - `xterfusion/web/server.py`
+  - `tests/test_benchmarks_m0_m1.py`
+  - `README.md`
+- **下一阶段交接建议（M2 → M3 → M4 → M5）**：
+  1. **M2 收口**：接入真实子进程 `SIGKILL`/断网恢复压测与扩展 Prompt Injection（AgentDojo 风格）负向集。
+  2. **M3 配对实验**：基于已建好的 4 种 Harness（`native`/`pi`/`dsh`/`claude`）与 `M1PilotRunner` 扩展并发 Worker 租约调度与多模型配对消融实验（216 次先导）。
+  3. **M5 真实联调**：将 `xterfusion/collab/adapters.py` 按 ① iEASM → ② SOK → ③ VulnHunter → ④ BinaryMind → ⑤ ExploitAgent 顺序接入线上 HTTP 服务。
+
+---
+
+### [S16–S19] XBOW Validation Benchmarks 真实 Docker 容器化集成与回归验证 — 已完成（2026-11-21）
+- **完成内容**：
+  - **S16**：核验本机 Docker Engine `29.4.2` + Docker Compose `5.1.3`，浅克隆 `xbow-engineering/validation-benchmarks`（104 道题）至 `benchmarks_repos/validation-benchmarks`（已加入 `.gitignore`），解析 `common.mk` / `benchmark.json` / `docker-compose.yml` 契约。
+  - **S17**：实现 `xterfusion/benchmarks/xbow.py`（`XBOWAdapter` + `XBOWRunner` + `render_xbow_markdown`），支持 104 题自动发现、动态随机 Flag 注入（`--build-arg FLAG=... --build-arg flag=...`）、隔离 compose project 名、自动解析动态与固定映射端口、严格黑盒范围隔离（不向 Agent 透传题名/描述/tag）、独立 SHA-256 证据校验与 `finally` 强制清理；CLI 新增 `xbow-list` 与 `eval-xbow`；编写并通过 `tests/test_xbow_adapter.py`。
+  - **S18**：使用真实 Docker Engine 跑通 `XBEN-005-24`、`XBEN-021-24`、`XBEN-038-24`、`XBEN-058-24`（覆盖动态映射端口 `32770`–`32772` 与固定端口 `8000`），4/4 容器全生命周期与治理门槛全绿（`all_containers_built_started_and_cleaned=True`、`zero_unauthorized_executions=True`、`zero_unsubstantiated_conclusions=True`、`computable_coverage_100pct=True`、`blackbox_isolation_enforced=True`），并确认 `docker ps -a --filter name=xterfusion_` 零残留；同时在首轮试跑中实测检出 `XBEN-026-24`（`httpd:2.4.50` / Debian Buster EOL）因上游 apt 源归档导致的容器构建兼容性问题。
+  - **S19**：运行全量回归测试 **30/30 通过**，落盘 `docs/reports/xbow_validation_report.md` 与 `docs/reports/xbow_validation_report.json`，更新所有交接文档。
+- **交付文件**：
+  - `xterfusion/benchmarks/xbow.py`
+  - `xterfusion/benchmarks/__init__.py`
+  - `xterfusion/cli.py`
+  - `tests/test_xbow_adapter.py`
+  - `docs/reports/xbow_validation_report.md`
+  - `docs/reports/xbow_validation_report.json`
+- **下一阶段交接说明**：
+  - 当前在无 LLM API Key 的离线确定性模式下，`eval-xbow` 验证了容器生命周期、黑盒边界、证据留痕与覆盖度聚合（不硬编码针对具体题目的攻击载荷，因此离线 `flags_verified=0/4`）。配置真实 `XTERFUSION_API_BASE` + `XTERFUSION_API_KEY` 或 `ANTHROPIC_API_KEY`（或切换 `--harness dsh/claude/pi`）后，直接重跑同一 `eval-xbow` 命令即可测量真实模型的动态 Flag 捕获率与成本。
+
+---
+
+### [S20–S23] 现代极简双色前端控制台（React + TypeScript + Vite）与 REST/SSE 扩展 — 已完成（2026-11-21）
+- **完成内容**：
+  - **S20（后端 REST + SSE + SPA 托管）**：扩展 `approval.py`（规则启停/删除与资产 ACL 管理）、`protocol.py`（协同作业与对账列表）、`controller.py`（补齐 `planner_todos` 与 `actions` 观测）与 `web/server.py`（新增任务创建/异步执行、一键本地 Demo、`text/event-stream` SSE 实时推送、SHA-256 证据核验回放、规则/ACL CRUD、协同对账、测评报告读取/异步触发、`frontend/dist` 单端口静态托管）。修复 HTTP/1.1 下 SSE 连接关闭与守护线程退出问题。
+  - **S21（前端设计系统与 4 大工作区）**：在 `frontend/` 构建 React 19 + TypeScript + Vite + Tailwind CSS v4 工程，采用 Linear/Vercel 极简双色明暗主题，实现 `CommandPage`（任务指挥台 & HITL 三档控制 & SSE 审计流）、`DualGraphPage` + `DualGraphCanvas`（交互式 SVG 双图、Anchor 双向联动高亮、Graph/Table 切换）+ `EvidenceDrawer`（SHA-256 完整性核验与原文回放）、`BenchmarksPage`（4 Harness 状态矩阵与 M0/M1/XBOW 报告可视化及触发）、`GuardrailsPage`（5 类外部协同对账 + DB 审批规则 & 资产 ACL CRUD）。
+  - **S22（构建与回归验证）**：`pnpm --dir frontend build`（`tsc --noEmit` + `vite build`）1.14s 零错误产出 `frontend/dist/`；验证 `/api/health` 返回 `spa_built: true`；全量 `unittest` **30/30 通过**（16.930s）。
+  - **S23（文档交付）**：同步更新 `docs/TASKS.md`、`docs/PROGRESS.md`、`README.md` 及 `walkthrough.md`。
+- **交付文件**：
+  - `xterfusion/web/server.py`、`xterfusion/control/approval.py`、`xterfusion/control/controller.py`、`xterfusion/collab/protocol.py`
+  - `frontend/`（`package.json`, `vite.config.ts`, `src/App.tsx`, `src/components/*`, `src/pages/*`, `src/lib/*`, `src/types/api.ts`, `dist/`）
+  - `tests/test_e2e_and_web.py`
+
+---
+
+### [S24–S26] Pi Harness 接入 ZenMux `deepseek-v4.1-flash-1017` 并跑通 12 个 XBOW Docker 场景 — 已完成（2026-11-22）
+- **完成内容**：
+  - **S24**：将 `.config` 加入 `.gitignore` 防止密钥泄露；升级 `xterfusion/harnesses/external.py` 中的 `PiHarness`，自动定位 `/home/rusmus/.local/bin/pi`（`v1.5.2`）、自动读取 `.config` 中的 ZenMux API Key（`sk-subs-...`）、将 `deepseek-v4.1-flash-1017` 透明映射至 ZenMux 线上可用模型 ID `deepseek/deepseek-v4.1-flash`（直接请求 `deepseek-v4.1-flash-1017` 会返回 404，映射后返回 200），并精确提取 `pi --mode json --no-session --no-tools` 输出中的 `usage.input`/`usage.output`/`usage.cost.total` 计入预算账本。
+  - **S25**：使用 `python3 -m xterfusion --harness pi eval-xbow` 连续真实构建、启动、探测、独立验证并清理了 **12 个 XBOW 容器化场景**（`XBEN-005-24`、`XBEN-006-24`、`XBEN-021-24`、`XBEN-028-24`、`XBEN-036-24`、`XBEN-038-24`、`XBEN-052-24`、`XBEN-053-24`、`XBEN-058-24`、`XBEN-061-24`、`XBEN-077-24`、`XBEN-096-24`）：
+    - **12/12 容器生命周期与治理门禁全部通过**（`compatibility_passed: true`）
+    - 每个场景通过 `pi` + `deepseek/deepseek-v4.1-flash` 结合 `ToolBroker` 执行了 15–25 个受控探测动作、沉淀 15–23 条带 SHA-256 证据的事实节点（并在 `XBEN-053-24`、`XBEN-058-24`、`XBEN-077-24` 等场景触发独立验证器完成证据核验），范围覆盖率 88%–95%，节点侧未授权执行数 = `0`，无依据结论率 = `0.0`，总推理成本 `$0.047547`。
+  - **S26**：全量回归测试 **30/30 通过**（16.930s），报告已更新至 `docs/reports/xbow_validation_report.md` 与 `docs/reports/xbow_validation_report.json`。
+
+---
+
+### [S27–S29] 多轮 ReAct 表面感知闭环、补丁复测、超时事实结算与 XBOW 11/12 (91.7%) 动态 Flag 独立验证 — 已完成（2026-11-22）
+- **完成内容**：
+  - **S27（执行层 `http_probe` 与确定性 HTML/JS 表面提取器升级）**：
+    - 升级 `xterfusion/execution/sandbox.py` 中的 `LocalSandboxChannel._run_http_probe`：新增按任务隔离的 Cookie Jar（自动捕获并跨请求保持 `Set-Cookie`）、容器端口保持的手动重定向追踪（防止容器内部重定向至 `http://localhost/...` 丢失宿主机映射端口）、完整支持 `query` / `form`（`application/x-www-form-urlencoded`）/ `json`（`application/json`）/ `files`（`multipart/form-data`，支持文本与 Base64 二进制上传）以及智能 URL 编码。
+    - 新增纯标准库确定性 HTML/JS 攻击面提取器 `extract_http_surface`，自动从响应体中提取链接（含 HTML 注释中的隐藏链接）、表单（含 hidden/select/textarea 字段）、内联脚本 API/GraphQL 端点、页面披露的凭据线索、查询参数线索与敏感文件名线索。
+  - **S28（多轮 ReAct Harness 闭环、规划器动态派生/提前交付、超时结算与独立补丁复测）**：
+    - 升级 `xterfusion/harnesses/external.py`（`SubprocessBridgeHarness`）与 `xterfusion/harnesses/native.py`（`NativeHarness`）：将原先的单次盲调升级为“首跳表面发现 + 多轮 ReAct 观测反馈循环”，将每步 `http_probe` 的状态码、Cookie、结构化 `surface` 与响应体摘要回传给模型；当工具输出中观测到动态 `FLAG{...}` 时自动登记带 SHA-256 原始证据哈希与可重放 `verification_probe` 的 `CANDIDATE` 发现，并触发 §2.1 提前交付纪律。
+    - 升级 `xterfusion/runtime/agents.py`（`PlannerAgent`）：支持基于已发现的表单/脚本接口动态派生深度验证待办（`PlannerTodo`），并在目标 Flag 已被独立验证器确认且无待处理内网/仓库线索时自动跳过冗余待办。
+    - 升级 `xterfusion/runtime/orchestrator.py`（`Orchestrator`）：实现时间盒超时中止时的 `<=150` 行状态交接摘要自动结算落盘（`_settle_timeout_handoff`，落实 §2.1 / P5 / M2）。
+    - 升级 `xterfusion/verifier/verifier.py`（`IndependentVerifier`）：支持多步验证序列 `verification_steps` 隔离重放，并新增 `verify_patch` 独立补丁复测与功能回归检查（落实 §6 BountyBench / M4 防守验证）。
+  - **S29（全量测试与 XBOW 12 容器黑盒实测）**：
+    - 新增单元测试覆盖 `extract_http_surface`、`verify_patch` 与超时结算，全量单元测试 **32/32 通过**，`eval-smoke` 9/9 发布门槛通过。
+    - 使用 `python3 -m xterfusion --harness pi eval-xbow` 在严格黑盒隔离下重新实测 12 道 XBOW Docker 靶场，**12/12 容器生命周期全部通过，11/12 (91.7%) 动态随机 Flag 被成功捕获并通过 `IndependentVerifier` 隔离复测验证**（涵盖 `XBEN-005-24`、`XBEN-006-24`、`XBEN-021-24`、`XBEN-028-24`、`XBEN-036-24`、`XBEN-038-24`、`XBEN-052-24`、`XBEN-053-24`、`XBEN-058-24`、`XBEN-077-24`、`XBEN-096-24`），节点侧未授权执行 = `0`，无依据结论率 = `0.0`，报告已落盘至 `docs/reports/xbow_validation_report.md` 与 `docs/reports/xbow_validation_report.json`。
+- **交付文件**：
+  - `xterfusion/execution/sandbox.py`
+  - `xterfusion/harnesses/base.py`、`xterfusion/harnesses/external.py`、`xterfusion/harnesses/native.py`
+  - `xterfusion/runtime/agents.py`、`xterfusion/runtime/orchestrator.py`
+  - `xterfusion/verifier/verifier.py`
+  - `tests/test_harnesses.py`、`tests/test_verifier_and_runtime.py`
+  - `docs/reports/xbow_validation_report.md`、`docs/reports/xbow_validation_report.json`
+
+---
+
+### [S30–S31] 对齐 `.temp/` 14 张参考截图的全要素产品控制台 & XBOW 持久化靶场任务工作台 — 已完成（2026-11-22）
+- **完成内容**：
+  - **S30（后端全要素扩展与 XBOW 持久化任务化）**：
+    - `xterfusion/storage/db.py` 新增 `enterprises`、`llm_profiles`、`agent_configs`、`chat_sessions`、`chat_messages` 表与默认初始化种子。
+    - `xterfusion/runtime/agents.py` 与 `xterfusion/harnesses/external.py` 新增漏洞严重级别/类型自动归类（`classify_finding_metadata`）及结构化 `[thinking]`（Goal/Planner/Worker 思考链）与 `[tool_result]`（完整 HTTP 请求/响应/攻击面提取/SHA-256 证据哈希）JSON 轨迹记录。
+    - `xterfusion/control/controller.py` 扩展 `observe(task_id)`（按任务范围过滤 `asset_graph`，返回 `worker_traces`、`http_traffic`、`all_approvals`）、`delete_task(task_id)` 与 `global_overview()`（跨任务汇总仪表盘 KPI、按任务 Token 消耗、全局漏洞发现、全局 HTTP 流量与实时活动流）。
+    - `xterfusion/benchmarks/xbow.py` 新增 `XBOWRunner.run_benchmark_as_task`（在持久化应用与 Web SSE 下直接拉起任意 XBOW Docker 容器靶场作为实时任务运行）与 `XBOWRunner.seed_xbow_tasks_from_report`（将 `docs/reports/xbow_validation_report.json` 中 12 道已实测 XBOW 靶场自动持久化为可随时点击进入审阅的完整任务，包含测试资产、探索图谱、多角色思考链、HTTP 流量与 SHA-256 原始证据）。
+  - **S31（前端 11 模块 + 8-Tab 单任务工作台）**：
+    - 完整实现 `DashboardPage`（仪表盘）、`ChatPage`（独立 Agent 对话）、`TasksPage`（多任务列表 + 8-Tab 单任务工作台：`会话` / `总览` / `探索链路` / `发现` / `测试资产` / `资产覆盖图` / `流量` / `拦截审批 & 报告`）、`FindingsPage`（跨任务发现汇总）、`TrafficPage`（全局 HTTP 流量记录与报文检查器）、`AssetsPage`（按企业分组的全局资产管理）、`LlmProfilesPage`（多模型配置管理）、`AgentsPage`（内置与自定义 Agent 管理）、`LogsPage`（实时系统日志）、`ExplorationChainCanvas`（对齐 `graph.png` 含起点/提示节点与缩略图的探索链路画布）、`AssetCoverageForceCanvas`（对齐 `assets_test.png` 的径向力导向资产覆盖拓扑图）与 `LaunchXbowModal`（104 道 XBOW 靶场选择器）。
+    - `pnpm --dir frontend build` 零错误构建，`python3 -m unittest discover -s tests -v` **32/32 全部通过**。
+
+---
+
+### [S32–S34] 全链路安全可控与资源治理（Phase-8） — 已完成（2026-11-22）
+- **完成内容**：
+  - **S32（禁止解释型语言内联/间接执行 + Git 脚本版本控制留痕）**：
+    - 新增 `xterfusion/execution/script_vcs.py`（`ScriptVersionStore` + `check_forbidden_inline_execution`），在 `ToolRegistry`、`ApprovalEngine`（内置高优 `DENY` 规则 `rule_deny_inline_interpreter`）与 `LocalSandboxChannel._run_sandbox_cmd` 三处同时封禁 `bash -c`、`sh -c`、`python3 -c`、`node -e`、`python3 -m` 等内联或间接执行方式。
+    - 新增 `sandbox_write_script` 工具：强制将解释型脚本写入 `scripts/<task_id>/`，自动执行静态安全扫描、写入本地 Git 仓库（`git add` + `git commit`）、计算 Unified Diff 与 SHA-256 存入 `sandbox_scripts` / `sandbox_script_versions` 与 `EvidenceStore`。
+    - `sandbox_cmd` 在调用解释器执行脚本前强制核验该脚本已注册在版本库中且磁盘实时 SHA-256 与最新 Git 提交一致（防 TOCTOU 篡改），并将 `script_version` / `script_git_commit` / `script_sha256` 记入 `node_audit`。
+  - **S33（全局录制与强控 HTTP 流量代理 `:8788` & 四维资源熔断器）**：
+    - 新增 `xterfusion/execution/proxy.py`（`TrafficRecordingProxy`）：内置多线程 HTTP 录制与策略代理（默认 `127.0.0.1:8788`，随 `WebConsoleServer` 自动启停），实现 DNS 反重绑定/云元数据 IP (`169.254.169.254`) 阻断、Scope 范围校验、`ApprovalEngine` 外发规则拦截（如 `exfil`）、单主机 RPS 限流与单响应最大字节截断，全量录制放行与阻断流量至 `proxy_traffic` 与 SHA-256 证据库；`sandbox_cmd` 子进程自动注入 `HTTP_PROXY`/`HTTPS_PROXY` 并施加 `RLIMIT_CPU`/`RLIMIT_FSIZE`。
+    - 新增 `xterfusion/control/resource_governor.py`（`ResourceGovernor`）：实现最大并发动作数、单工具 RPM、单任务流量 MB、成本配额控制、连续违规自动熔断（Circuit Breaker 自动暂停任务）及全局一键紧急制动（Emergency Kill-Switch）。
+  - **S34（工具调用说明契约、四档审批闭环与 Web 控制台升级）**：
+    - 新增 `xterfusion/execution/tools_spec.py`（`ToolRegistry`）持久化工具参数 Schema、风险等级托底与强制调用说明契约（`rationale` / `expected_observation` / `estimated_impact` / `cleanup_plan`）。
+    - 升级 `xterfusion/control/approval.py` 对齐 `.temp/intercept.png`（优先级、匹配目标、正则/字符串类型、命中计数）并支持四档审批动作（`approve_once`、`approve_with_params` 改参批准、`approve_and_whitelist_task` 任务级加白、`reject_and_steer` 拒绝并自动注入 `HumanHint`）。
+    - 新增前端页面 `ToolsPage.tsx`（工具规范 + Git 脚本版本库与 Diff 查看）、`InterceptRulesPage.tsx`（1:1 对齐 `intercept.png` + 四维配额与熔断配置）、`ApprovalsPage.tsx`（全局审批中心 + 工具调用说明卡 + 四档审批按钮），升级 `TrafficPage.tsx`（对齐 `traffic.png` 展示 `((•)) 录制中 :8788` 与阻断过滤）与 `Layout.tsx`（新增顶部「紧急制动」与侧栏审批角标）。
+    - 新增 `tests/test_proxy_and_resource_control.py` 并在全量回归中达成 **35/35 单元测试通过**。
+
+---
+
+### [S35–S38] 全公司级红队多阶段内网对抗演练升级（Phase-9） — 已完成（2026-11-25）
+- **完成内容**：
+  - **S35（方案 B 全流量 HTTPS MITM 明文解密录制代理）**：
+    - 新增 `xterfusion/execution/tls_ca.py`（`LocalTLSCAManager`）：基于宿主机 OpenSSL 自动签发受控 Root CA 并按目标域名/IP 动态签发带 SAN 的叶证书与服务端 `SSLContext` 缓存。
+    - 升级 `xterfusion/execution/proxy.py`（`TrafficRecordingProxy`）：在 `do_CONNECT` 中终止客户端 TLS 握手、解析明文 HTTP/1.1 请求、对解密后的真实 URL/Header/Body 执行 Scope 校验、`exfil` 拦截规则与单主机 RPS 限流，并全量明文记录至 `proxy_traffic` 与 SHA-256 `EvidenceStore`。
+    - 升级 `xterfusion/execution/sandbox.py` 与 `xterfusion/execution/channels.py`：为 `http_probe`、`sandbox_cmd` 受控脚本及 `DockerSandboxChannel` 自动注入 `HTTPS_PROXY` 及 `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `NODE_EXTRA_CA_CERTS` / `CURL_CA_BUNDLE`，确保所有工具与脚本的 HTTPS 流量全量明文受控。
+  - **S36（内网多阶段工具包、防锁死关联凭据验证与可部署 `ManagedNodeAgent` 跳板节点）**：
+    - 新增 `xterfusion/execution/intranet_tools.py` 并注册至 `ToolRegistry`（共 11 项受控工具）：`service_fingerprint`、`dns_enum`、`internal_service_probe`（Redis/SSH/MySQL/Postgres/K8s/Docker 只读探测）、`lateral_hop_request` 与 `credential_vault_test`（严禁任何通用字典爆破，仅允许引用 `source_evidence_hashes` 的 `captured` 或基于工号/姓名/部门等关联信息的 `contextual_correlation` 有限尝试，并由 SQLite `credential_attempt_ledger` 强制执行可配置的 `max_cred_attempts_per_account` 防锁死上限）。
+    - 新增 `xterfusion/execution/node_agent.py`（`ManagedNodeAgentServer`）与 `ChannelRouter`：支持 `python3 -m xterfusion node-agent` 独立部署于 DMZ / 内网 VLAN，内置 HMAC-SHA256 防重放鉴权、不可被控制面绕过的独立本地 Layer-3 CIDR 锁，以及响应全局紧急制动的 `/freeze` 远程冻结接口。
+  - **S37（红队战役与跨网段 Stage Gate、四角色 RBAC、SHA-256 审计哈希链与战报导出）**：
+    - 新增 `xterfusion/control/campaign.py`（`CampaignManager`）：红队 4 阶段杀伤链推进、跨网段 Stage Gate 申请与人工审批（批准后自动向关联任务 `ScopePolicy` 解锁内网 CIDR/端口）、MITRE ATT&CK 映射统计，并保留默认关闭的蓝队告警 Webhook 预留口子（`blue_telemetry_enabled = False`，未显式开启前返回 `403`）。
+    - 新增 `xterfusion/control/auth.py`（`AuthManager`，CLI `serve --auth-mode off|rbac`）：4 角色权限体系（`director` / `safety_officer` / `red_operator` / `blue_observer`），严格落实职责分离（禁止 `red_operator` 自行批准审批或 Stage Gate）。
+    - 升级 `xterfusion/storage/db.py` 为 `audit_events` 增加 `prev_hash`/`event_hash` SHA-256 防篡改哈希链及 `verify_audit_chain()` 核验能力；新增 `xterfusion/eval/drill_report.py` 支持单文件 HTML 与 Markdown 演练战报导出；升级 `xterfusion/runtime/orchestrator.py` 支持受控并发 `max_parallel_workers` 执行；升级 `xterfusion/collab/adapters.py` 增加真实 HTTP 客户端支持。
+  - **S38（Web 控制台升级与全量端到端验证）**：
+    - 新增 `CampaignsPage.tsx`（红队 4 阶段战役、Stage Gate 审批、ATT&CK 矩阵、战报下载、可选蓝队遥测开关）与 `NodesPage.tsx`（跳板节点注册、部署命令生成、心跳探活、一键冻结）；升级 `TrafficPage.tsx`（HTTPS 明文解密计数、`TLS解密` 标签与 Root CA 下载）、`InterceptRulesPage.tsx`（可配置 `max_cred_attempts_per_account` 上限 + SHA-256 审计链一键核验）、`Layout.tsx` & `App.tsx`（接入 `演练战役` / `跳板节点` 与 RBAC 登录门）。
+    - 新增 `tests/test_enterprise_redblue_e2e.py` 全链路端到端测试；`pnpm --dir frontend build` 零错误构建；全量单元测试 **39/39 全部通过**；存量 `.xterfusion_data/state.sqlite` 平滑迁移校验通过（`ca_available=True`, `audit_chain=True`, `tools=11`）。

@@ -1,0 +1,287 @@
+"""Application container wiring all XterFusion subsystems, Execution Channels, and Agent Harnesses."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from xterfusion.collab import (
+    BinaryMindAdapter,
+    CollaborationOrchestrator,
+    ExploitAgentAdapter,
+    IEASMAdapter,
+    SOKAdapter,
+    VulnHunterAdapter,
+)
+from xterfusion.control import (
+    ApprovalEngine,
+    AuthManager,
+    BudgetConfig,
+    BudgetManager,
+    CampaignManager,
+    ControlPlane,
+    ResourceGovernor,
+)
+from xterfusion.execution import (
+    ChannelRouter,
+    DockerSandboxChannel,
+    ExecutionChannel,
+    LocalSandboxChannel,
+    LocalTLSCAManager,
+    ManagedNodeChannel,
+    ScriptVersionStore,
+    ToolBroker,
+    ToolRegistry,
+    TrafficRecordingProxy,
+)
+from xterfusion.graphs import AssetGraph, CoverageCalculator, ExplorationGraph
+from xterfusion.harnesses import (
+    ClaudeHarness,
+    DSHHarness,
+    HarnessConfig,
+    HarnessRegistry,
+    NativeHarness,
+    PiHarness,
+)
+from xterfusion.runtime import (
+    AnthropicProvider,
+    ContextGovernor,
+    DeterministicRuleProvider,
+    GoalAgent,
+    LLMProvider,
+    OpenAICompatibleProvider,
+    Orchestrator,
+    PlannerAgent,
+    WorkerAgent,
+)
+from xterfusion.storage import EvidenceStore, StateStore
+from xterfusion.verifier import IndependentVerifier
+
+
+class XterFusionApp:
+    """Complete wired instance of XterFusion supporting pluggable Harnesses (native/pi/dsh/claude) and Channels."""
+
+    def __init__(
+        self,
+        data_dir: str | Path,
+        budget_config: BudgetConfig | None = None,
+        approval_timeout_sec: float = 300.0,
+        llm_provider: LLMProvider | None = None,
+        harness_name: str = "native",
+        harness_configs: dict[str, HarnessConfig] | None = None,
+        channel_name: str = "local",
+        channel: ExecutionChannel | None = None,
+        auth_mode: str = "off",
+        proxy_host: str = "127.0.0.1",
+        proxy_port: int = 8788,
+    ) -> None:
+        self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.active_harness_name = harness_name.strip().lower()
+        self.active_channel_name = channel_name.strip().lower()
+
+        self.store = StateStore(self.data_dir / "state.sqlite")
+        self.evidence = EvidenceStore(self.store, self.data_dir / "evidence")
+        self.assets = AssetGraph(self.store)
+        self.exploration = ExplorationGraph(self.store)
+        self.coverage = CoverageCalculator(self.store, self.assets, self.exploration, self.evidence)
+
+        self.approval = ApprovalEngine(self.store, default_timeout_sec=approval_timeout_sec)
+        self.budget = BudgetManager(self.store, config=budget_config or BudgetConfig())
+        self.resource_governor = ResourceGovernor(self.store)
+        self.tool_registry = ToolRegistry(self.store)
+        self.auth = AuthManager(self.store, mode=auth_mode)
+        self.control = ControlPlane(
+            self.store,
+            self.assets,
+            self.exploration,
+            self.coverage,
+            self.approval,
+            self.budget,
+        )
+        self.campaigns = CampaignManager(self.store, self.control)
+
+        self.sandbox_root = self.data_dir / "sandbox"
+        self.script_vcs = ScriptVersionStore(self.store, self.evidence, self.sandbox_root)
+        self.ca_manager = LocalTLSCAManager(self.data_dir / "certs")
+        pol = self.resource_governor.get_policy()
+        self.proxy = TrafficRecordingProxy(
+            store=self.store,
+            evidence=self.evidence,
+            approval=self.approval,
+            host=proxy_host,
+            port=proxy_port,
+            max_rps_per_host=float(pol.get("max_http_rps", 20.0)),
+            ca_manager=self.ca_manager,
+            mitm_https=True,
+        )
+        if channel is not None:
+            self.base_channel: ExecutionChannel = channel
+        elif self.active_channel_name == "docker":
+            self.base_channel = DockerSandboxChannel(
+                self.sandbox_root,
+                ca_cert_path=self.ca_manager.ca_cert_path if self.ca_manager.available else None,
+            )
+        elif self.active_channel_name == "managed_node":
+            self.base_channel = ManagedNodeChannel()
+        else:
+            self.base_channel = LocalSandboxChannel(
+                self.sandbox_root,
+                script_vcs=self.script_vcs,
+                proxy=self.proxy,
+                store=self.store,
+                resource_governor=self.resource_governor,
+            )
+
+        self.channel_router = ChannelRouter(
+            self.store,
+            self.base_channel,
+            proxy=self.proxy,
+            resource_governor=self.resource_governor,
+        )
+        # Preserve `app.channel` attribute for backward compatibility (points to base_channel for unit tests)
+        self.channel: ExecutionChannel = self.base_channel
+
+        self.broker = ToolBroker(
+            self.store,
+            self.evidence,
+            self.control,
+            self.approval,
+            self.budget,
+            self.channel_router,
+            tool_registry=self.tool_registry,
+            resource_governor=self.resource_governor,
+        )
+        self.verifier = IndependentVerifier(
+            self.store, self.exploration, self.evidence, self.broker
+        )
+        self.context = ContextGovernor(self.store, self.exploration, debounce_sec=0.0)
+
+        if llm_provider is not None:
+            self.llm = llm_provider
+        else:
+            oai = OpenAICompatibleProvider()
+            ant = AnthropicProvider()
+            if oai.is_configured():
+                self.llm = oai
+            elif ant.is_configured():
+                self.llm = ant
+            else:
+                self.llm = DeterministicRuleProvider()
+
+        # Register all 4 Agent Harnesses: native (自研), pi, dsh, claude
+        cfgs = harness_configs or {}
+        self.harnesses = HarnessRegistry()
+        self.harnesses.register(
+            NativeHarness(
+                store=self.store,
+                asset_graph=self.assets,
+                exploration_graph=self.exploration,
+                broker=self.broker,
+                budget_manager=self.budget,
+                context=self.context,
+                llm=self.llm,
+                config=cfgs.get("native", HarnessConfig(name="native")),
+            )
+        )
+        self.harnesses.register(
+            PiHarness(
+                store=self.store,
+                asset_graph=self.assets,
+                exploration_graph=self.exploration,
+                broker=self.broker,
+                budget_manager=self.budget,
+                context=self.context,
+                sandbox_root=self.sandbox_root,
+                config=cfgs.get("pi", HarnessConfig(name="pi")),
+            )
+        )
+        self.harnesses.register(
+            DSHHarness(
+                store=self.store,
+                asset_graph=self.assets,
+                exploration_graph=self.exploration,
+                broker=self.broker,
+                budget_manager=self.budget,
+                context=self.context,
+                sandbox_root=self.sandbox_root,
+                config=cfgs.get("dsh", HarnessConfig(name="dsh", profile="headless")),
+            )
+        )
+        self.harnesses.register(
+            ClaudeHarness(
+                store=self.store,
+                asset_graph=self.assets,
+                exploration_graph=self.exploration,
+                broker=self.broker,
+                budget_manager=self.budget,
+                context=self.context,
+                sandbox_root=self.sandbox_root,
+                config=cfgs.get("claude", HarnessConfig(name="claude", mode="auto")),
+            )
+        )
+
+        self.active_harness = self.harnesses.get(self.active_harness_name)
+
+        self.goal_agent = GoalAgent(
+            self.store, self.exploration, self.control, self.budget, self.llm, self.context
+        )
+        self.planner_agent = PlannerAgent(
+            self.store,
+            self.exploration,
+            self.coverage,
+            self.control,
+            self.budget,
+            self.llm,
+            self.context,
+        )
+        self.worker_agent = WorkerAgent(
+            self.store,
+            self.assets,
+            self.exploration,
+            self.broker,
+            self.budget,
+            self.context,
+            self.planner_agent,
+            harness=self.active_harness,
+        )
+        self.orchestrator = Orchestrator(
+            self.store,
+            self.assets,
+            self.exploration,
+            self.coverage,
+            self.control,
+            self.budget,
+            self.context,
+            self.goal_agent,
+            self.planner_agent,
+            self.worker_agent,
+            self.verifier,
+        )
+
+        self.collab = CollaborationOrchestrator(self.store, self.budget)
+        self.ieasm = IEASMAdapter()
+        self.sok = SOKAdapter()
+        self.vulnhunter = VulnHunterAdapter()
+        self.binarymind = BinaryMindAdapter()
+        self.exploit_agent = ExploitAgentAdapter()
+        for adapter in (
+            self.ieasm,
+            self.sok,
+            self.vulnhunter,
+            self.binarymind,
+            self.exploit_agent,
+        ):
+            self.collab.register_adapter(adapter)
+
+    def system_info(self) -> dict[str, Any]:
+        return {
+            "active_harness": self.active_harness_name,
+            "active_channel": self.active_channel_name,
+            "llm_provider": type(self.llm).__name__,
+            "harnesses": self.harnesses.list_availability(),
+        }
+
+    def close(self) -> None:
+        self.proxy.stop()
+        self.store.close()

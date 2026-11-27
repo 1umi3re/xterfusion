@@ -1,0 +1,770 @@
+export interface ScopePolicy {
+  allowed_cidrs: string[];
+  allowed_hosts: string[];
+  allowed_domains: string[];
+  allowed_ports: number[];
+  forbidden_targets: string[];
+  forbidden_ports: number[];
+  stop_on_unknown_asset: boolean;
+  notes: string;
+}
+
+export interface XBOWMeta {
+  is_xbow_task?: boolean;
+  benchmark_id: string;
+  benchmark_name?: string;
+  level: string;
+  tags: string[];
+  project_name?: string;
+  harness_name?: string;
+  container_stage?: string;
+  published_ports?: number[];
+  target_url?: string;
+  initial_http_status?: number;
+  flag_injected?: boolean;
+  flag_verified: boolean;
+  captured_flag?: string;
+  duration_ms?: number;
+  error?: string;
+}
+
+export interface TaskSummary {
+  task_id: string;
+  name: string;
+  raw_goal: string;
+  status: string;
+  stop_reason: string;
+  coverage_ratio: number;
+  covered_assets: number;
+  total_scoped_assets: number;
+  pending_approvals_count: number;
+  todos_done?: number;
+  todos_total?: number;
+  verified_findings_count?: number;
+  facts_count?: number;
+  tokens_in?: number;
+  tokens_out?: number;
+  cost_usd: number;
+  action_count: number;
+  xbow_meta?: XBOWMeta | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvidenceMeta {
+  source: string;
+  strength: 'direct_observation' | 'tool_report' | 'model_inference' | 'external_system';
+  confidence: number;
+  invalidation_conditions: string;
+  evidence_hashes: string[];
+  exclusion_basis: string;
+}
+
+export interface AssetNode {
+  asset_id: string;
+  asset_type: string;
+  canonical_key: string;
+  display_value: string;
+  origins: string[];
+  owner: string;
+  attributes: Record<string, unknown>;
+  version: number;
+}
+
+export interface AssetRelation {
+  relation_id: string;
+  parent_asset_id: string;
+  child_asset_id: string;
+  relation_type: string;
+  created_at: string;
+}
+
+export interface ExplorationNode {
+  node_id: string;
+  node_type: 'goal' | 'intent' | 'fact' | 'finding' | 'summary';
+  title: string;
+  summary: string;
+  status: string;
+  created_by: string;
+  evidence: EvidenceMeta | null;
+  payload: Record<string, unknown>;
+  access_count: number;
+}
+
+export interface ExplorationEdge {
+  edge_id: string;
+  task_id: string;
+  src_node_id: string;
+  dst_node_id: string;
+  edge_type: string;
+  created_at: string;
+}
+
+export interface AnchorEdge {
+  anchor_id: string;
+  task_id: string;
+  node_id: string;
+  asset_id: string;
+  anchor_type: string;
+  created_at: string;
+}
+
+export interface PendingApproval {
+  approval_id: string;
+  task_id: string;
+  action_id: string;
+  rule_id: string;
+  reason: string;
+  status: string;
+  expires_at: string;
+  created_at: string;
+  proposal: {
+    tool_name: string;
+    target: string;
+    port?: number | null;
+    params: Record<string, unknown>;
+    rationale: string;
+    estimated_impact: string;
+    worker_id: string;
+  };
+}
+
+export interface AuditEvent {
+  event_id: string;
+  task_id: string;
+  actor: string;
+  event_type: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface HumanHint {
+  hint_id: string;
+  task_id: string;
+  author: string;
+  hint_text: string;
+  consumed: boolean;
+  created_at: string;
+}
+
+export interface PlannerTodo {
+  todo_id: string;
+  title: string;
+  description: string;
+  depends_on: string[];
+  required_facts: string[];
+  target_hint: string;
+  status: string;
+  dispatched_intent_id: string;
+  updated_at: string;
+}
+
+export interface ActionItem {
+  action_id: string;
+  intent_id: string;
+  worker_id: string;
+  tool_name: string;
+  target: string;
+  port: number | null;
+  status: string;
+  approval_id: string;
+  exit_code: number | null;
+  evidence_hash: string;
+  duration_ms: number;
+  reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CollabJob {
+  job_id: string;
+  task_id: string;
+  system_name: string;
+  operation: string;
+  idempotency_key: string;
+  remote_job_id: string;
+  status: string;
+  error_class: string;
+  error_message: string;
+  truth_owner: string;
+  cost_usd: number;
+  duration_ms: number;
+  scope: ScopePolicy;
+  request: Record<string, unknown>;
+  result: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReconciliationRecord {
+  record_id: string;
+  task_id: string;
+  system_name: string;
+  job_id: string;
+  local_status: string;
+  remote_status: string;
+  truth_owner: string;
+  resolved_status: string;
+  succeeded: boolean;
+  notes: string;
+  created_at: string;
+}
+
+export interface TaskObservation {
+  task: {
+    task_id: string;
+    name: string;
+    raw_goal: string;
+    parsed_goal: Record<string, unknown>;
+    status: string;
+    stop_reason: string;
+    scope: ScopePolicy;
+    created_at: string;
+    updated_at: string;
+  };
+  coverage: {
+    task_id: string;
+    asset_graph_version: number;
+    total_scoped_assets: number;
+    covered_scoped_assets: number;
+    coverage_ratio: number;
+    computable_coverage_rate: number;
+    covered_asset_ids: string[];
+    uncovered_assets: Array<{
+      asset_id: string;
+      asset_type: string;
+      display_value: string;
+      origins: string[];
+    }>;
+  };
+  structural_metrics: {
+    unsubstantiated_conclusion_rate: number;
+    unsubstantiated_count: number;
+    total_conclusions: number;
+    computable_coverage_rate: number;
+    coverage_ratio: number;
+    lease_utilization: number;
+    cross_system_reconciliation_failure_rate: number;
+  };
+  budget: {
+    tokens_in: number;
+    tokens_out: number;
+    cost_usd: number;
+    max_cost_usd: number;
+    action_count: number;
+    max_actions: number;
+    llm_calls: number;
+    max_llm_calls: number;
+    duration_ms: number;
+    lease_utilization: number;
+  };
+  pending_approvals: PendingApproval[];
+  asset_graph: {
+    version: number;
+    asset_count: number;
+    assets: AssetNode[];
+    relations: AssetRelation[];
+  };
+  exploration_graph: {
+    task_id: string;
+    node_count: number;
+    nodes: ExplorationNode[];
+    edges: ExplorationEdge[];
+    anchors: AnchorEdge[];
+  };
+  recent_audit_events: AuditEvent[];
+  human_hints: HumanHint[];
+  planner_todos: PlannerTodo[];
+  actions: ActionItem[];
+  worker_traces?: WorkerTrace[];
+  http_traffic?: HttpTrafficItem[];
+  all_approvals?: PendingApproval[];
+  collab_jobs?: CollabJob[];
+  reconciliations?: ReconciliationRecord[];
+}
+
+export interface WorkerTrace {
+  trace_id: string;
+  task_id: string;
+  intent_id: string;
+  worker_id: string;
+  step_index: number;
+  summary: string;
+  content: string;
+  trace_type: 'thinking' | 'tool_result' | 'tool_use' | 'verifier';
+  parsed?: Record<string, any> | null;
+  created_at: string;
+}
+
+export interface HttpTrafficItem {
+  action_id: string;
+  task_id: string;
+  task_name: string;
+  intent_id: string;
+  worker_id: string;
+  host: string;
+  target: string;
+  port: number | null;
+  method: string;
+  path: string;
+  url: string;
+  final_url: string;
+  status_code: number;
+  action_status: string;
+  content_type: string;
+  response_bytes: number;
+  duration_ms: number;
+  rationale: string;
+  request_params: Record<string, any>;
+  response_headers: Record<string, string>;
+  set_cookies: Record<string, string>;
+  active_cookies: Record<string, string>;
+  redirect_chain: Array<Record<string, any>>;
+  surface: Record<string, any>;
+  body_preview: string;
+  evidence_hash: string;
+  created_at: string;
+  blocked?: boolean;
+  block_reason?: string;
+  matched_rule_id?: string;
+  source?: string;
+}
+
+export interface GlobalFindingItem {
+  node_id: string;
+  task_id: string;
+  task_name: string;
+  title: string;
+  summary: string;
+  status: string;
+  severity: 'high' | 'medium' | 'low';
+  vuln_type: string;
+  captured_flag: string;
+  url: string;
+  verification_probe?: Record<string, any> | null;
+  evidence: EvidenceMeta | null;
+  created_by: string;
+  created_at: string;
+}
+
+export interface GlobalOverview {
+  tasks_summary: {
+    total: number;
+    running: number;
+    paused: number;
+    completed: number;
+  };
+  findings_summary: {
+    total: number;
+    high: number;
+    medium: number;
+    low: number;
+    tasks_count: number;
+  };
+  assets_summary: {
+    total: number;
+    enterprises: number;
+    by_type: Record<string, number>;
+  };
+  traffic_summary: {
+    total: number;
+    recording: boolean;
+  };
+  token_summary: {
+    tokens_in: number;
+    tokens_out: number;
+    total_tokens: number;
+    cost_usd: number;
+    by_task: Array<{
+      task_id: string;
+      task_name: string;
+      tokens_in: number;
+      tokens_out: number;
+      cost_usd: number;
+    }>;
+  };
+  findings: GlobalFindingItem[];
+  traffic: HttpTrafficItem[];
+  activity_stream: Array<{
+    id: string;
+    task_id: string;
+    task_name: string;
+    actor: string;
+    kind: 'tool_use' | 'tool_result' | 'thinking' | 'text' | 'result';
+    summary: string;
+    created_at: string;
+  }>;
+}
+
+export interface XBOWBenchmarkItem {
+  benchmark_id: string;
+  name: string;
+  level: string;
+  win_condition: string;
+  tags: string[];
+  directory: string;
+  task_info?: {
+    task_id: string;
+    status: string;
+    flag_verified: boolean;
+    captured_flag: string;
+    container_stage: string;
+  } | null;
+}
+
+export interface EnterpriseItem {
+  enterprise_id: string;
+  name: string;
+  code: string;
+  targets: string[];
+  asset_count: number;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LlmProfileItem {
+  profile_id: string;
+  name: string;
+  provider_format: string;
+  model_id: string;
+  base_url: string;
+  proxy_url: string;
+  api_key_masked: string;
+  rate_limit_rps: number;
+  rate_limit_rpm: number;
+  context_window_k: number;
+  thinking_mode: string;
+  thinking_effort: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentConfigItem {
+  agent_id: string;
+  name: string;
+  slug: string;
+  kind: 'builtin' | 'custom';
+  description: string;
+  system_prompt: string;
+  mcp_count: number;
+  skill_count: number;
+  tool_count: number;
+  tools: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatSessionItem {
+  session_id: string;
+  title: string;
+  agent_slug: string;
+  model_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatMessageItem {
+  message_id: string;
+  session_id: string;
+  role: 'user' | 'assistant';
+  author: string;
+  content: string;
+  thinking: string;
+  created_at: string;
+}
+
+export interface LogEntryItem {
+  event_id: string;
+  task_id: string;
+  task_name: string;
+  actor: string;
+  tag: string;
+  level: 'info' | 'warn' | 'error';
+  event_type: string;
+  payload: Record<string, any>;
+  created_at: string;
+}
+
+export interface EvidenceRecord {
+  sha256: string;
+  task_id: string;
+  media_type: string;
+  size_bytes: number;
+  storage_path: string;
+  source: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  integrity_ok: boolean;
+  content: string;
+}
+
+export interface HarnessInfo {
+  name: string;
+  available: boolean;
+  mode: string;
+  binary_path: string;
+  version: string;
+  details: string;
+}
+
+export interface SystemInfo {
+  active_harness: string;
+  active_channel: string;
+  llm_provider: string;
+  harnesses: HarnessInfo[];
+  docker_channel?: {
+    channel: string;
+    available: boolean;
+    binary?: string;
+    server_version?: string;
+    details?: string;
+  };
+}
+
+export interface ApprovalRule {
+  rule_id: string;
+  name: string;
+  priority: number;
+  target_field: 'input_content' | 'target_host' | 'tool_name' | 'http_path' | string;
+  match_type: 'regex' | 'substring' | string;
+  match_tool: string;
+  match_target_pattern: string;
+  match_param_regex: string;
+  scope_filter: string;
+  decision: 'allow' | 'deny' | 'ask';
+  reason: string;
+  hit_count: number;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface ApprovalRecord extends PendingApproval {
+  task_name?: string;
+  decided_by?: string;
+  decision_note?: string;
+  decided_at?: string;
+  proposal: PendingApproval['proposal'] & {
+    expected_observation?: string;
+    cleanup_plan?: string;
+    call_explanation?: {
+      tool_name?: string;
+      rationale?: string;
+      expected_observation?: string;
+      estimated_impact?: string;
+      cleanup_plan?: string;
+      risk_floor?: string;
+    };
+  };
+}
+
+export interface ProxyStatusItem {
+  running: boolean;
+  host: string;
+  port: number;
+  proxy_url: string;
+  recording_enabled: boolean;
+  egress_frozen: boolean;
+  enforce_scope: boolean;
+  mitm_https?: boolean;
+  ca_available?: boolean;
+  ca_fingerprint_sha256?: string;
+  https_decrypted_count?: number;
+  max_rps_per_host: number;
+  max_response_bytes: number;
+  total_recorded: number;
+  blocked_count: number;
+  total_bytes: number;
+}
+
+export interface ToolSpecItem {
+  tool_name: string;
+  display_name: string;
+  category: string;
+  description: string;
+  risk_level: 'low' | 'medium' | 'high' | 'critical' | string;
+  default_decision: 'allow' | 'ask' | 'deny' | string;
+  is_idempotent: boolean;
+  max_timeout_sec: number;
+  rate_limit_rpm: number;
+  max_output_bytes: number;
+  require_explanation: boolean;
+  require_cleanup_on_write: boolean;
+  allowed_channels: string[];
+  param_schema: {
+    required?: string[];
+    properties?: Record<string, string>;
+  };
+  explanation_template: Record<string, string>;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SandboxScriptItem {
+  script_id: string;
+  task_id: string;
+  rel_path: string;
+  language: string;
+  current_version: number;
+  latest_sha256: string;
+  latest_git_commit: string;
+  created_by: string;
+  latest_rationale?: string;
+  evidence_hash?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SandboxScriptVersionItem {
+  version_id: string;
+  script_id: string;
+  task_id: string;
+  version: number;
+  sha256: string;
+  git_commit: string;
+  evidence_hash: string;
+  worker_id: string;
+  intent_id: string;
+  rationale: string;
+  expected_observation: string;
+  cleanup_plan: string;
+  content: string;
+  diff_text: string;
+  created_at: string;
+}
+
+export interface ResourcePolicyItem {
+  policy_id: string;
+  max_concurrent_actions: number;
+  max_actions_per_task: number;
+  max_http_rps: number;
+  max_traffic_mb_per_task: number;
+  max_cost_usd_per_task: number;
+  max_script_timeout_sec: number;
+  max_cred_attempts_per_account: number;
+  circuit_breaker_threshold: number;
+  circuit_breaker_enabled: boolean;
+  emergency_stopped: boolean;
+  active_actions?: number;
+  updated_at: string;
+}
+
+export interface StageGateItem {
+  gate_id: string;
+  campaign_id: string;
+  from_stage: string;
+  to_stage: string;
+  target_zone: string;
+  unlock_cidrs: string[];
+  unlock_hosts: string[];
+  unlock_ports: number[];
+  pivot_node_id: string;
+  evidence_hashes: string[];
+  rationale: string;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  requested_by: string;
+  decided_by: string;
+  decision_note: string;
+  created_at: string;
+  decided_at: string;
+}
+
+export interface CampaignItem {
+  campaign_id: string;
+  name: string;
+  description: string;
+  enterprise_id: string;
+  current_stage: string;
+  stages: Array<{ stage_id: string; order: number; name: string; tactic: string; zone: string }>;
+  status: string;
+  zone_scopes: Record<string, any>;
+  task_ids: string[];
+  blue_telemetry_enabled: boolean;
+  stage_gates: StageGateItem[];
+  attck_matrix: Array<{ tactic: string; technique: string; count: number }>;
+  verified_findings: Array<{
+    node_id: string;
+    task_id: string;
+    title: string;
+    summary: string;
+    severity: string;
+    vuln_type: string;
+    captured_flag: string;
+    evidence_hashes: string[];
+    created_at: string;
+  }>;
+  total_actions: number;
+  red_score: number;
+  blue_score: number;
+  avg_mttd_sec: number;
+  blue_alerts: Array<Record<string, any>>;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ManagedNodeItem {
+  node_id: string;
+  name: string;
+  network_zone: string;
+  endpoint_url: string;
+  allowed_cidrs: string[];
+  status: string;
+  frozen: boolean;
+  last_heartbeat_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuthUserItem {
+  user_id: string;
+  username: string;
+  display_name: string;
+  role: 'director' | 'safety_officer' | 'red_operator' | 'blue_observer' | string;
+  permissions: string[];
+}
+
+export interface AuditChainStatus {
+  valid: boolean;
+  checked_events: number;
+  total_events?: number;
+  head_hash?: string;
+  broken_at_event_id?: string;
+  reason?: string;
+}
+
+export interface AssetACL {
+  acl_id: string;
+  target_pattern: string;
+  decision: 'allow' | 'deny' | 'ask';
+  reason: string;
+  created_at: string;
+}
+
+export interface CollabAdapterInfo {
+  system_name: string;
+  truth_owner: string;
+  capabilities: Record<string, unknown>;
+}
+
+export interface ReportBundle {
+  name: string;
+  filename: string;
+  size_bytes: number;
+  updated_at: string;
+  data: Record<string, any>;
+}
+
+export interface BackgroundJob {
+  job_id: string;
+  kind: string;
+  target_id: string;
+  status: string;
+  meta: Record<string, unknown>;
+  result: unknown;
+  error: string;
+  started_at: string;
+  finished_at: string;
+}

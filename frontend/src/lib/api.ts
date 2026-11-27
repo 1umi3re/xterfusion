@@ -1,0 +1,464 @@
+import type {
+  AgentConfigItem,
+  ApprovalRecord,
+  ApprovalRule,
+  AssetACL,
+  AuditChainStatus,
+  AuthUserItem,
+  BackgroundJob,
+  CampaignItem,
+  ChatMessageItem,
+  ChatSessionItem,
+  CollabAdapterInfo,
+  CollabJob,
+  EnterpriseItem,
+  EvidenceRecord,
+  GlobalOverview,
+  LlmProfileItem,
+  LogEntryItem,
+  ManagedNodeItem,
+  ProxyStatusItem,
+  ReconciliationRecord,
+  ReportBundle,
+  ResourcePolicyItem,
+  SandboxScriptItem,
+  SandboxScriptVersionItem,
+  ScopePolicy,
+  StageGateItem,
+  SystemInfo,
+  TaskObservation,
+  TaskSummary,
+  ToolSpecItem,
+  XBOWBenchmarkItem,
+} from '../types/api';
+
+let authToken = typeof window !== 'undefined' ? window.localStorage.getItem('xf_token') || '' : '';
+
+export function setAuthToken(tok: string) {
+  authToken = tok;
+  if (typeof window !== 'undefined') {
+    if (tok) window.localStorage.setItem('xf_token', tok);
+    else window.localStorage.removeItem('xf_token');
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  const text = await res.text();
+  let data: unknown = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { raw: text };
+    }
+  }
+  if (!res.ok) {
+    const errObj = data as { error?: string };
+    throw new Error(errObj?.error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const api = {
+  health: () => request<{ status: string; version: string; spa_built: boolean }>('/api/health'),
+  harnesses: () => request<SystemInfo>('/api/harnesses'),
+
+  listTasks: () => request<{ tasks: TaskSummary[] }>('/api/tasks'),
+  observeTask: (taskId: string) => request<TaskObservation>(`/api/tasks/${encodeURIComponent(taskId)}`),
+
+  createTask: (payload: {
+    name: string;
+    raw_goal: string;
+    scope: ScopePolicy;
+    harness?: string;
+    auto_run?: boolean;
+    import_ieasm?: boolean;
+  }) =>
+    request<{ task_id: string; name: string; status: string; job_id: string }>('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  runDemoTask: (harness = 'native') =>
+    request<{ task_id: string; job_id: string; target: string }>('/api/tasks/demo-run', {
+      method: 'POST',
+      body: JSON.stringify({ harness }),
+    }),
+
+  runTask: (taskId: string, harness?: string, maxRounds = 6) =>
+    request<{ task_id: string; job_id: string; status: string }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/run`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ harness, max_rounds: maxRounds }),
+      },
+    ),
+
+  steerTask: (taskId: string, hintText: string, author = 'web_operator') =>
+    request(`/api/tasks/${encodeURIComponent(taskId)}/steer`, {
+      method: 'POST',
+      body: JSON.stringify({ hint_text: hintText, author }),
+    }),
+
+  stopTask: (taskId: string, reason = 'Stopped from Web Console') =>
+    request<{ task_id: string; status: string; stop_reason: string }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/stop`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      },
+    ),
+
+  decideApproval: (
+    approvalId: string,
+    approve: boolean,
+    note = '',
+    mode = '',
+    editedParams?: Record<string, unknown>,
+  ) =>
+    request<{ approval: ApprovalRecord; action_status: string; evidence_hash: string; reason?: string }>(
+      `/api/approvals/${encodeURIComponent(approvalId)}/decide`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          approve,
+          decided_by: 'web_operator',
+          note,
+          mode,
+          ...(editedParams ? { edited_params: editedParams } : {}),
+        }),
+      },
+    ),
+
+  listApprovals: (status = '', taskId = '') => {
+    const qs = new URLSearchParams();
+    if (status) qs.set('status', status);
+    if (taskId) qs.set('task_id', taskId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ approvals: ApprovalRecord[] }>(`/api/approvals${suffix}`);
+  },
+
+  getEvidence: (sha256: string) =>
+    request<EvidenceRecord>(`/api/evidence/${encodeURIComponent(sha256)}`),
+
+  listRules: () => request<{ rules: ApprovalRule[] }>('/api/rules'),
+  createRule: (payload: {
+    name: string;
+    decision: 'allow' | 'deny' | 'ask';
+    reason: string;
+    match_tool: string;
+    match_target_pattern: string;
+    match_param_regex: string;
+    priority: number;
+    target_field?: string;
+    match_type?: string;
+    scope_filter?: string;
+  }) =>
+    request<{ rule_id: string }>('/api/rules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateRule: (ruleId: string, payload: Partial<ApprovalRule>) =>
+    request<ApprovalRule>(`/api/rules/${encodeURIComponent(ruleId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  toggleRule: (ruleId: string, enabled: boolean) =>
+    request<ApprovalRule>(`/api/rules/${encodeURIComponent(ruleId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+  deleteRule: (ruleId: string) =>
+    request<{ deleted: boolean }>(`/api/rules/${encodeURIComponent(ruleId)}`, {
+      method: 'DELETE',
+    }),
+
+  getProxyStatus: () => request<ProxyStatusItem>('/api/proxy/status'),
+  updateProxyStatus: (patch: Partial<ProxyStatusItem>) =>
+    request<ProxyStatusItem>('/api/proxy/status', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  listTools: () => request<{ tools: ToolSpecItem[] }>('/api/tools'),
+  updateTool: (toolName: string, patch: Partial<ToolSpecItem>) =>
+    request<ToolSpecItem>(`/api/tools/${encodeURIComponent(toolName)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  listScripts: (taskId = '') =>
+    request<{ scripts: SandboxScriptItem[] }>(
+      taskId ? `/api/scripts?task_id=${encodeURIComponent(taskId)}` : '/api/scripts',
+    ),
+  createScript: (payload: {
+    task_id: string;
+    script_path: string;
+    language: string;
+    content: string;
+    rationale: string;
+    expected_observation?: string;
+    cleanup_plan?: string;
+  }) =>
+    request<SandboxScriptItem & { git_commit: string; sha256: string; diff_text: string }>(
+      '/api/scripts',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  listScriptVersions: (scriptId: string) =>
+    request<{ versions: SandboxScriptVersionItem[] }>(
+      `/api/scripts/${encodeURIComponent(scriptId)}/versions`,
+    ),
+
+  getResourcePolicy: () =>
+    request<{ policy: ResourcePolicyItem; proxy: ProxyStatusItem }>('/api/resource-policy'),
+  updateResourcePolicy: (patch: Partial<ResourcePolicyItem>) =>
+    request<{ policy: ResourcePolicyItem; proxy: ProxyStatusItem }>('/api/resource-policy', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  emergencyStop: (active: boolean) =>
+    request<{ emergency_stopped: boolean; paused_tasks: string[]; frozen_nodes?: string[]; policy: ResourcePolicyItem }>(
+      '/api/system/emergency-stop',
+      {
+        method: 'POST',
+        body: JSON.stringify({ active }),
+      },
+    ),
+
+  authMe: () =>
+    request<{ auth_mode: string; rbac_enabled: boolean; authenticated: boolean; user: AuthUserItem }>(
+      '/api/auth/me',
+    ),
+  authLogin: (username: string, password: string) =>
+    request<AuthUserItem & { token: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  authLogout: () =>
+    request('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) }),
+
+  verifyAuditChain: () => request<AuditChainStatus>('/api/audit/verify-chain'),
+
+  listCampaigns: () => request<{ campaigns: CampaignItem[] }>('/api/campaigns'),
+  createCampaign: (payload: {
+    name: string;
+    description: string;
+    task_ids?: string[];
+    blue_telemetry_enabled?: boolean;
+  }) =>
+    request<CampaignItem>('/api/campaigns', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateCampaign: (campaignId: string, patch: Partial<CampaignItem>) =>
+    request<CampaignItem>(`/api/campaigns/${encodeURIComponent(campaignId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  attachCampaignTask: (campaignId: string, taskId: string) =>
+    request<CampaignItem>(`/api/campaigns/${encodeURIComponent(campaignId)}/attach-task`, {
+      method: 'POST',
+      body: JSON.stringify({ task_id: taskId }),
+    }),
+  requestStageGate: (
+    campaignId: string,
+    payload: {
+      target_stage: string;
+      target_zone: string;
+      unlock_cidrs: string[];
+      unlock_hosts?: string[];
+      unlock_ports?: number[];
+      pivot_node_id?: string;
+      evidence_hashes?: string[];
+      rationale: string;
+    },
+  ) =>
+    request<StageGateItem>(`/api/campaigns/${encodeURIComponent(campaignId)}/stage-gates`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  decideStageGate: (gateId: string, approve: boolean, note = '') =>
+    request<StageGateItem>(`/api/stage-gates/${encodeURIComponent(gateId)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ approve, note }),
+    }),
+
+  listNodes: () => request<{ nodes: ManagedNodeItem[] }>('/api/nodes'),
+  registerNode: (payload: {
+    node_id: string;
+    name: string;
+    network_zone: string;
+    endpoint_url: string;
+    shared_secret?: string;
+    allowed_cidrs: string[];
+  }) =>
+    request<ManagedNodeItem>('/api/nodes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  heartbeatNode: (nodeId: string) =>
+    request<{ node: ManagedNodeItem; health: Record<string, any> }>(
+      `/api/nodes/${encodeURIComponent(nodeId)}/heartbeat`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+  freezeNode: (nodeId: string, frozen: boolean) =>
+    request<{ node: ManagedNodeItem; remote: Record<string, any> }>(
+      `/api/nodes/${encodeURIComponent(nodeId)}/freeze`,
+      { method: 'POST', body: JSON.stringify({ frozen }) },
+    ),
+
+  listAssetAcls: () => request<{ acls: AssetACL[] }>('/api/asset-acl'),
+  createAssetAcl: (payload: {
+    target_pattern: string;
+    decision: 'allow' | 'deny' | 'ask';
+    reason: string;
+  }) =>
+    request<{ acl_id: string }>('/api/asset-acl', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteAssetAcl: (aclId: string) =>
+    request<{ deleted: boolean }>(`/api/asset-acl/${encodeURIComponent(aclId)}`, {
+      method: 'DELETE',
+    }),
+
+  collabOverview: (taskId?: string) =>
+    request<{
+      adapters: CollabAdapterInfo[];
+      jobs: CollabJob[];
+      reconciliations: ReconciliationRecord[];
+    }>(taskId ? `/api/collab/overview?task_id=${encodeURIComponent(taskId)}` : '/api/collab/overview'),
+
+  reconcileCollabJob: (jobId: string) =>
+    request(`/api/collab/jobs/${encodeURIComponent(jobId)}/reconcile`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  listReports: () => request<{ reports: ReportBundle[] }>('/api/reports'),
+  runBenchmark: (suite: 'm0' | 'm1' | 'smoke', harness = 'native') =>
+    request<{ job_id: string; suite: string; status: string }>('/api/benchmarks/run', {
+      method: 'POST',
+      body: JSON.stringify({ suite, harness }),
+    }),
+  listBenchmarkJobs: () => request<{ jobs: BackgroundJob[] }>('/api/benchmarks/jobs'),
+
+  globalOverview: () => request<GlobalOverview>('/api/overview'),
+
+  deleteTask: (taskId: string) =>
+    request<{ deleted: boolean; task_id: string }>(`/api/tasks/${encodeURIComponent(taskId)}`, {
+      method: 'DELETE',
+    }),
+
+  listXbowBenchmarks: (level = '', q = '') =>
+    request<{ total: number; benchmarks: XBOWBenchmarkItem[] }>(
+      `/api/xbow/benchmarks?level=${encodeURIComponent(level)}&q=${encodeURIComponent(q)}`,
+    ),
+
+  launchXbowTasks: (payload: {
+    benchmark_ids: string[] | string;
+    harness?: string;
+    max_rounds?: number;
+  }) =>
+    request<{
+      tasks: Array<{ task_id: string; benchmark_id: string; job_id: string; status: string }>;
+      primary_task_id: string;
+    }>('/api/xbow/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  seedXbowReport: () =>
+    request<{ seeded_task_ids: string[]; count: number }>('/api/xbow/seed-report', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  listEnterprises: () => request<{ enterprises: EnterpriseItem[] }>('/api/enterprises'),
+  createEnterprise: (payload: { name: string; code?: string; targets: string[]; notes?: string }) =>
+    request<{ enterprise_id: string; name: string }>('/api/enterprises', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateEnterprise: (
+    enterpriseId: string,
+    payload: { name?: string; targets?: string[]; append_target?: string; notes?: string },
+  ) =>
+    request(`/api/enterprises/${encodeURIComponent(enterpriseId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteEnterprise: (enterpriseId: string) =>
+    request<{ deleted: boolean }>(`/api/enterprises/${encodeURIComponent(enterpriseId)}`, {
+      method: 'DELETE',
+    }),
+
+  listLlmProfiles: () => request<{ profiles: LlmProfileItem[] }>('/api/llm-profiles'),
+  createLlmProfile: (payload: Partial<LlmProfileItem> & { name: string; model_id: string; api_key?: string }) =>
+    request<{ profile_id: string }>('/api/llm-profiles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateLlmProfile: (profileId: string, payload: Record<string, any>) =>
+    request<LlmProfileItem>(`/api/llm-profiles/${encodeURIComponent(profileId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteLlmProfile: (profileId: string) =>
+    request<{ deleted: boolean }>(`/api/llm-profiles/${encodeURIComponent(profileId)}`, {
+      method: 'DELETE',
+    }),
+
+  listAgents: () => request<{ agents: AgentConfigItem[] }>('/api/agents'),
+  createAgent: (payload: {
+    name: string;
+    slug?: string;
+    description: string;
+    system_prompt: string;
+    tools?: string[];
+  }) =>
+    request<{ agent_id: string; slug: string }>('/api/agents', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteAgent: (agentId: string) =>
+    request<{ deleted: boolean }>(`/api/agents/${encodeURIComponent(agentId)}`, {
+      method: 'DELETE',
+    }),
+
+  listChatSessions: () => request<{ sessions: ChatSessionItem[] }>('/api/chat/sessions'),
+  createChatSession: (payload: { title: string; agent_slug: string; model_name: string }) =>
+    request<{ session_id: string; title: string }>('/api/chat/sessions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getChatSession: (sessionId: string) =>
+    request<{ session: ChatSessionItem; messages: ChatMessageItem[] }>(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}`,
+    ),
+  sendChatMessage: (sessionId: string, content: string) =>
+    request<{ messages: ChatMessageItem[] }>(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ content }),
+      },
+    ),
+  deleteChatSession: (sessionId: string) =>
+    request<{ deleted: boolean }>(`/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+
+  listLogs: () => request<{ logs: LogEntryItem[] }>('/api/logs'),
+};

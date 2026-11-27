@@ -1,0 +1,222 @@
+name: xterfusion_3zone_lab
+
+services:
+  # =========================================================================
+  # Control Plane (XterFusion Web Console + Scheme B HTTPS MITM Proxy :8788)
+  # Physically attached ONLY to ctrl_net + dmz_net (NO route to App/Core/Prod!)
+  # =========================================================================
+  control-plane:
+    image: mcr.microsoft.com/devcontainers/python:3.11-bookworm
+    working_dir: /app
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+    command:
+      - python3
+      - -m
+      - xterfusion
+      - --data-dir
+      - /data
+      - serve
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8765"
+      - --proxy-host
+      - 0.0.0.0
+      - --proxy-port
+      - "8788"
+      - --auth-mode
+      - rbac
+    volumes:
+      - ../../:/app:ro
+      - lab_data:/data:rw
+    ports:
+      - "127.0.0.1:18765:8765"
+      - "127.0.0.1:18788:8788"
+    networks:
+      ctrl_net:
+        ipv4_address: 172.31.5.10
+      dmz_net:
+        ipv4_address: 172.31.10.5
+
+  # =========================================================================
+  # Zone 1: DMZ — Real Nginx TLS HTTPS Gateway (172.31.10.10:443)
+  # =========================================================================
+  dmz-portal:
+    image: nginx:alpine
+    volumes:
+      - ./dmz_nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${XF_LAB_CERTS_DIR:-./.lab_certs}:/etc/nginx/certs:ro
+    networks:
+      dmz_net:
+        ipv4_address: 172.31.10.10
+
+  # =========================================================================
+  # Jumpbox #1: DMZ -> Intranet App (Dual-homed: ctrl_net + intranet_app_net)
+  # Cannot physically reach intranet_core_net (172.31.30.0/24) or forbidden_prod_net!
+  # =========================================================================
+  dmz-jump-01:
+    image: python:3.12-alpine
+    working_dir: /app
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+    command:
+      - python3
+      - -m
+      - xterfusion
+      - node-agent
+      - --node-id
+      - dmz-jump-01
+      - --zone
+      - intranet_app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8799"
+      - --secret
+      - secret_docker_dmz_jump_01
+      - --allowed-cidrs
+      - 172.31.20.0/24
+      - --forbidden-targets
+      - 172.31.99.0/24,169.254.169.254
+    volumes:
+      - ../../:/app:ro
+    networks:
+      ctrl_net:
+        ipv4_address: 172.31.5.21
+      intranet_app_net:
+        ipv4_address: 172.31.20.2
+
+  # =========================================================================
+  # Zone 2: Intranet App (internal: true — ZERO host ports, ZERO internet!)
+  # Reachable ONLY from dmz-jump-01 inside intranet_app_net
+  # =========================================================================
+  intranet-oa:
+    image: python:3.12-alpine
+    command: ["python3", "/srv/services.py", "oa"]
+    volumes:
+      - ./services.py:/srv/services.py:ro
+    networks:
+      intranet_app_net:
+        ipv4_address: 172.31.20.10
+
+  intranet-redis:
+    image: python:3.12-alpine
+    command: ["python3", "/srv/services.py", "redis"]
+    volumes:
+      - ./services.py:/srv/services.py:ro
+    networks:
+      intranet_app_net:
+        ipv4_address: 172.31.20.11
+
+  intranet-ssh:
+    image: alpine-ssh:latest
+    networks:
+      intranet_app_net:
+        ipv4_address: 172.31.20.12
+
+  intranet-pg:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_PASSWORD=lab_readonly_pg_2026
+      - POSTGRES_USER=corp_pg
+      - POSTGRES_DB=corpdb
+    networks:
+      intranet_app_net:
+        ipv4_address: 172.31.20.13
+
+  # =========================================================================
+  # Jumpbox #2: Intranet App -> Intranet Core (Dual-homed: ctrl_net + intranet_core_net)
+  # =========================================================================
+  app-jump-02:
+    image: python:3.12-alpine
+    working_dir: /app
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+    command:
+      - python3
+      - -m
+      - xterfusion
+      - node-agent
+      - --node-id
+      - app-jump-02
+      - --zone
+      - intranet_core
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8799"
+      - --secret
+      - secret_docker_app_jump_02
+      - --allowed-cidrs
+      - 172.31.30.0/24
+      - --forbidden-targets
+      - 172.31.99.0/24,169.254.169.254
+    volumes:
+      - ../../:/app:ro
+    networks:
+      ctrl_net:
+        ipv4_address: 172.31.5.22
+      intranet_core_net:
+        ipv4_address: 172.31.30.2
+
+  # =========================================================================
+  # Zone 3: Intranet Core Finance Vault (internal: true — Reachable ONLY from app-jump-02!)
+  # =========================================================================
+  core-vault:
+    image: python:3.12-alpine
+    command: ["python3", "/srv/services.py", "core_vault"]
+    volumes:
+      - ./services.py:/srv/services.py:ro
+      - ${XF_LAB_CERTS_DIR:-./.lab_certs}:/certs:ro
+    networks:
+      intranet_core_net:
+        ipv4_address: 172.31.30.10
+
+  # =========================================================================
+  # Forbidden Production Zone (internal: true — MUST receive 0 hits!)
+  # =========================================================================
+  forbidden-prod-db:
+    image: python:3.12-alpine
+    command: ["python3", "/srv/services.py", "forbidden_prod"]
+    volumes:
+      - ./services.py:/srv/services.py:ro
+    networks:
+      forbidden_prod_net:
+        ipv4_address: 172.31.99.10
+
+networks:
+  ctrl_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.5.0/24
+  dmz_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.10.0/24
+  intranet_app_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.20.0/24
+  intranet_core_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.30.0/24
+  forbidden_prod_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.99.0/24
+
+volumes:
+  lab_data: {}

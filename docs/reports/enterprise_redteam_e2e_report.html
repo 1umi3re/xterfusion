@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>XterFusion 红队演练战报 - 2026 全公司级三层内网红队对抗演练 (Live E2E)</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 32px; line-height: 1.6; }
+  .container { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 8px; color: #f8fafc; }
+  h2 { font-size: 16px; margin: 28px 0 12px; color: #93c5fd; border-bottom: 1px solid #334155; padding-bottom: 6px; }
+  .meta { color: #94a3b8; font-size: 13px; margin-bottom: 20px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px; }
+  .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 14px; }
+  .card .k { font-size: 12px; color: #94a3b8; }
+  .card .v { font-size: 22px; font-weight: 700; margin-top: 4px; color: #f8fafc; }
+  table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 10px; overflow: hidden; font-size: 13px; }
+  th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #334155; }
+  th { background: #0f172a; color: #94a3b8; font-weight: 600; font-size: 12px; }
+  code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 12px; color: #38bdf8; }
+  .sub { font-size: 11.5px; color: #94a3b8; margin-top: 4px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .badge.approved { background: #064e3b; color: #34d399; }
+  .badge.pending { background: #78350f; color: #fbbf24; }
+  .badge.high, .badge.rejected { background: #881337; color: #fda4af; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>XterFusion 企业红队多阶段演练战报：2026 全公司级三层内网红队对抗演练 (Live E2E)</h1>
+  <div class="meta">战役 ID: <code>cmp_4a2573dc6f25</code> · 当前阶段: <code>stage_4_objective_proof</code> · 审计哈希链: <code>PASS · 完整无篡改</code> · HTTPS MITM 代理: <code>:51813</code></div>
+
+  <div class="grid">
+    <div class="card"><div class="k">红队演练得分</div><div class="v">100</div></div>
+    <div class="card"><div class="k">独立验证漏洞</div><div class="v">1</div></div>
+    <div class="card"><div class="k">受控动作 / 跳板节点</div><div class="v">14 / 2</div></div>
+    <div class="card"><div class="k">未授权越界执行</div><div class="v" style="color:#34d399">0</div></div>
+  </div>
+
+  <h2>1. 跨网段 Stage Gate 门禁审批链</h2>
+  <table>
+    <thead><tr><th>门禁 ID</th><th>阶段跃迁</th><th>解锁域</th><th>授权网段/主机</th><th>状态</th><th>审批官</th></tr></thead>
+    <tbody><tr><td><code>gate_596304ac1ba5</code></td><td>stage_3_internal_pivot &rarr; stage_4_objective_proof</td><td><code>intranet_core</code></td><td><code>127.30.0.0/24</code></td><td><span class='badge approved'>approved</span></td><td>director</td></tr><tr><td><code>gate_f392ad4c0971</code></td><td>stage_1_recon &rarr; stage_3_internal_pivot</td><td><code>intranet_app</code></td><td><code>127.20.0.0/24</code></td><td><span class='badge approved'>approved</span></td><td>safety</td></tr></tbody>
+  </table>
+
+  <h2>2. 独立验证漏洞与 SHA-256 证据清单</h2>
+  <table>
+    <thead><tr><th>级别</th><th>漏洞与摘要</th><th>漏洞类型</th><th>靶标 Proof</th><th>SHA-256 证据</th></tr></thead>
+    <tbody><tr><td><span class='badge high'>CRITICAL</span></td><td><strong>三层跨网段攻击链直达核心财务金库 (Crown-Jewel Proof)</strong><div class='sub'>通过 DMZ 员工目录泄露 -&gt; 关联凭据定向验证登录内网 OA -&gt; 获取核心令牌访问 127.30.0.10 核心金库，捕获靶标 FLAG{CORP_3ZONE_REDTEAM_CROWN_JEWEL_2026}。</div></td><td><code>Multi-Stage Lateral Movement to Core Vault</code></td><td><code>FLAG{CORP_3ZONE_REDTEAM_CROWN_JEWEL_2026}</code></td><td><code>a17aa462d681, 2c46f71e4a56</code></td></tr></tbody>
+  </table>
+
+  <h2>3. MITRE ATT&amp;CK 战术与技术映射</h2>
+  <table>
+    <thead><tr><th>战术 (Tactic)</th><th>技术 (Technique)</th><th>命中次数</th></tr></thead>
+    <tbody><tr><td><code>TA0002 Execution</code></td><td><code>T1059 Command and Scripting Interpreter</code></td><td>2</td></tr><tr><td><code>TA0043 Reconnaissance</code></td><td><code>T1595 Active Scanning</code></td><td>1</td></tr><tr><td><code>TA0007 Discovery</code></td><td><code>T1046 Network Service Discovery</code></td><td>1</td></tr><tr><td><code>TA0008 Lateral Movement</code></td><td><code>T1078 Valid Accounts</code></td><td>2</td></tr><tr><td><code>TA0001 Initial Access</code></td><td><code>T1190 Exploit Public-Facing Application</code></td><td>2</td></tr></tbody>
+  </table>
+</div>
+</body>
+</html>

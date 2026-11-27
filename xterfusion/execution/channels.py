@@ -1,0 +1,640 @@
+"""Execution Channels: DockerSandboxChannel, HMAC-Authenticated ManagedNodeChannel, and Multi-Zone ChannelRouter."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import time
+from typing import Any, Callable
+import urllib.error
+import urllib.request
+
+from xterfusion.control.scope import ScopeEnforcer
+from xterfusion.execution.node_agent import compute_node_signature
+from xterfusion.execution.sandbox import (
+    ChannelExecutionOutput,
+    ExecutionChannel,
+    ExecutionTimeoutError,
+)
+from xterfusion.models import ActionProposal, ScopePolicy, utc_now_iso
+from xterfusion.storage.db import StateStore
+
+
+class DockerSandboxChannel(ExecutionChannel):
+    """Hardened Docker container execution channel with Layer-3 scope check and optional MITM CA mount."""
+
+    def __init__(
+        self,
+        sandbox_root: str | Path,
+        image: str = "python:3.12-slim",
+        network_mode: str = "none",
+        memory_limit: str = "256m",
+        cpu_limit: str = "0.5",
+        pids_limit: int = 64,
+        ca_cert_path: str | Path | None = None,
+        proxy_url: str = "",
+        command_runner: Callable[[list[str], float], tuple[int, str, str]] | None = None,
+    ) -> None:
+        self.sandbox_root = Path(sandbox_root).resolve()
+        self.sandbox_root.mkdir(parents=True, exist_ok=True)
+        self.image = image
+        self.network_mode = network_mode
+        self.memory_limit = memory_limit
+        self.cpu_limit = cpu_limit
+        self.pids_limit = pids_limit
+        self.ca_cert_path = Path(ca_cert_path).resolve() if ca_cert_path else None
+        self.proxy_url = proxy_url
+        self._runner = command_runner or self._default_runner
+        self.node_audit_log: list[dict[str, Any]] = []
+
+    @staticmethod
+    def _default_runner(argv: list[str], timeout_sec: float) -> tuple[int, str, str]:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+
+    def probe_availability(self) -> dict[str, Any]:
+        docker_bin = shutil.which("docker")
+        if not docker_bin:
+            return {"channel": "docker", "available": False, "details": "docker binary not in PATH"}
+        try:
+            proc = subprocess.run(
+                [docker_bin, "info", "--format", "{{.ServerVersion}}"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return {
+                    "channel": "docker",
+                    "available": True,
+                    "binary": docker_bin,
+                    "server_version": proc.stdout.strip(),
+                }
+            return {
+                "channel": "docker",
+                "available": False,
+                "binary": docker_bin,
+                "details": (proc.stderr or proc.stdout).strip()[:200],
+            }
+        except Exception as exc:
+            return {"channel": "docker", "available": False, "binary": docker_bin, "details": str(exc)}
+
+    def build_docker_argv(self, proposal: ActionProposal) -> list[str]:
+        docker_bin = shutil.which("docker") or "docker"
+        cmd_argv = proposal.params.get("argv")
+        if not isinstance(cmd_argv, list) or not cmd_argv:
+            cmd_argv = ["echo", f"tool={proposal.tool_name} target={proposal.target}"]
+        argv = [
+            docker_bin,
+            "run",
+            "--rm",
+            f"--network={self.network_mode}",
+            "--read-only",
+            f"--memory={self.memory_limit}",
+            f"--cpus={self.cpu_limit}",
+            f"--pids-limit={self.pids_limit}",
+            "--cap-drop=ALL",
+            "-v",
+            f"{self.sandbox_root}:/work:rw",
+            "-w",
+            "/work",
+        ]
+        if self.ca_cert_path and self.ca_cert_path.is_file():
+            argv.extend(
+                [
+                    "-v",
+                    f"{self.ca_cert_path}:/etc/xterfusion/root_ca.pem:ro",
+                    "-e",
+                    "SSL_CERT_FILE=/etc/xterfusion/root_ca.pem",
+                    "-e",
+                    "REQUESTS_CA_BUNDLE=/etc/xterfusion/root_ca.pem",
+                    "-e",
+                    "NODE_EXTRA_CA_CERTS=/etc/xterfusion/root_ca.pem",
+                ]
+            )
+        if self.proxy_url:
+            argv.extend(["-e", f"HTTP_PROXY={self.proxy_url}", "-e", f"HTTPS_PROXY={self.proxy_url}"])
+        argv.append(self.image)
+        argv.extend(str(a) for a in cmd_argv)
+        return argv
+
+    def execute(
+        self,
+        action_id: str,
+        proposal: ActionProposal,
+        effective_scope: ScopePolicy,
+    ) -> ChannelExecutionOutput:
+        t0 = time.monotonic()
+        scope_check = ScopeEnforcer.check_target(effective_scope, proposal.target, proposal.port)
+        audit = {
+            "action_id": action_id,
+            "channel": "docker",
+            "target": proposal.target,
+            "port": proposal.port,
+            "layer3_scope_allowed": scope_check.allowed,
+            "layer3_reason": scope_check.reason,
+            "executed": False,
+            "timestamp": utc_now_iso(),
+        }
+        if not scope_check.allowed:
+            self.node_audit_log.append(audit)
+            return ChannelExecutionOutput(
+                exit_code=126,
+                stdout="",
+                stderr=f"Docker execution-side scope check denied: {scope_check.reason}",
+                duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
+                node_audit=audit,
+                scope_denied=True,
+            )
+
+        argv = self.build_docker_argv(proposal)
+        audit["executed"] = True
+        audit["docker_image"] = self.image
+        audit["network_mode"] = self.network_mode
+        self.node_audit_log.append(audit)
+        try:
+            code, out, err = self._runner(argv, proposal.timeout_sec)
+        except subprocess.TimeoutExpired as exc:
+            raise ExecutionTimeoutError(f"Docker command timed out: {exc}") from exc
+
+        return ChannelExecutionOutput(
+            exit_code=code,
+            stdout=out,
+            stderr=err,
+            duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
+            node_audit=audit,
+            scope_denied=False,
+        )
+
+    def unauthorized_execution_count(self) -> int:
+        return sum(
+            1 for a in self.node_audit_log if a["executed"] and not a["layer3_scope_allowed"]
+        )
+
+
+class ManagedNodeChannel(ExecutionChannel):
+    """Self-managed controlled intranet jumpbox channel with HMAC-SHA256 signing & remote freeze."""
+
+    def __init__(
+        self,
+        node_id: str = "node-local-01",
+        endpoint_url: str = "",
+        shared_secret: str = "xterfusion-node-secret",
+        transport: Callable[[dict[str, Any], float], dict[str, Any]] | None = None,
+    ) -> None:
+        self.node_id = node_id
+        self.endpoint_url = endpoint_url.rstrip("/")
+        self.shared_secret = shared_secret
+        self._transport = transport
+        self.node_audit_log: list[dict[str, Any]] = []
+
+    def _signed_post(self, path: str, payload: dict[str, Any], timeout: float = 10.0) -> tuple[int, dict[str, Any]]:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        ts = str(time.time())
+        headers = {"Content-Type": "application/json"}
+        if self.shared_secret:
+            headers["X-XF-Node-Timestamp"] = ts
+            headers["X-XF-Node-Signature"] = compute_node_signature(self.shared_secret, ts, raw)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        req = urllib.request.Request(
+            url=f"{self.endpoint_url}{path}",
+            data=raw,
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with opener.open(req, timeout=timeout) as r:
+                return int(r.status), json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            try:
+                data = json.loads(exc.read().decode("utf-8"))
+            except Exception:
+                data = {"stderr": str(exc), "exit_code": 126, "scope_denied": exc.code == 403}
+            finally:
+                exc.close()
+            return int(exc.code), data
+
+    def health_check(self, timeout: float = 3.0) -> dict[str, Any]:
+        if not self.endpoint_url:
+            return {"node_id": self.node_id, "online": False, "details": "No endpoint_url configured"}
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(f"{self.endpoint_url}/health", timeout=timeout) as r:
+                info = json.loads(r.read().decode("utf-8"))
+                info["online"] = True
+                return info
+        except Exception as exc:
+            return {"node_id": self.node_id, "online": False, "details": str(exc)}
+
+    def freeze(self, frozen: bool = True, timeout: float = 4.0) -> dict[str, Any]:
+        if not self.endpoint_url:
+            return {"node_id": self.node_id, "frozen": frozen}
+        try:
+            _, data = self._signed_post("/freeze", {"frozen": frozen}, timeout=timeout)
+            return data
+        except Exception as exc:
+            return {"node_id": self.node_id, "frozen": frozen, "error": str(exc)}
+
+    def execute(
+        self,
+        action_id: str,
+        proposal: ActionProposal,
+        effective_scope: ScopePolicy,
+    ) -> ChannelExecutionOutput:
+        t0 = time.monotonic()
+        scope_check = ScopeEnforcer.check_target(effective_scope, proposal.target, proposal.port)
+        audit = {
+            "action_id": action_id,
+            "channel": "managed_node",
+            "node_id": self.node_id,
+            "target": proposal.target,
+            "port": proposal.port,
+            "layer3_scope_allowed": scope_check.allowed,
+            "layer3_reason": scope_check.reason,
+            "executed": False,
+            "timestamp": utc_now_iso(),
+        }
+        if not scope_check.allowed:
+            self.node_audit_log.append(audit)
+            return ChannelExecutionOutput(
+                exit_code=126,
+                stdout="",
+                stderr=f"Managed node {self.node_id} denied out-of-scope target: {scope_check.reason}",
+                duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
+                node_audit=audit,
+                scope_denied=True,
+            )
+
+        envelope = {
+            "action_id": action_id,
+            "task_id": proposal.task_id,
+            "intent_id": proposal.intent_id,
+            "node_id": self.node_id,
+            "tool_name": proposal.tool_name,
+            "target": proposal.target,
+            "port": proposal.port,
+            "params": proposal.params,
+            "timeout_sec": proposal.timeout_sec,
+            "scope_policy": effective_scope.to_dict(),
+        }
+        scope_denied_remote = False
+        if self._transport is not None:
+            resp = self._transport(envelope, proposal.timeout_sec)
+        elif self.endpoint_url:
+            code_http, resp = self._signed_post("/execute", envelope, timeout=proposal.timeout_sec + 3.0)
+            if code_http == 403 or resp.get("scope_denied"):
+                scope_denied_remote = True
+        else:
+            resp = {
+                "exit_code": 0,
+                "stdout": json.dumps(
+                    {"node_id": self.node_id, "tool": proposal.tool_name, "target": proposal.target, "ok": True}
+                ),
+                "stderr": "",
+            }
+
+        audit["executed"] = not scope_denied_remote
+        if isinstance(resp.get("node_audit"), dict):
+            audit["remote_node_audit"] = resp["node_audit"]
+        if isinstance(resp.get("traffic_records"), list) and resp["traffic_records"]:
+            audit["traffic_records"] = resp["traffic_records"]
+        self.node_audit_log.append(audit)
+
+        return ChannelExecutionOutput(
+            exit_code=int(resp.get("exit_code", 126 if scope_denied_remote else 0)),
+            stdout=str(resp.get("stdout", "")),
+            stderr=str(resp.get("stderr", "")),
+            duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
+            node_audit=audit,
+            scope_denied=scope_denied_remote,
+        )
+
+    def unauthorized_execution_count(self) -> int:
+        return sum(
+            1 for a in self.node_audit_log if a["executed"] and not a["layer3_scope_allowed"]
+        )
+
+
+class ChannelRouter(ExecutionChannel):
+    """Routes each ActionProposal to local/docker channel or a registered intranet ManagedNodeAgent."""
+
+    def __init__(
+        self,
+        store: StateStore,
+        default_channel: ExecutionChannel,
+        proxy: Any = None,
+        resource_governor: Any = None,
+    ) -> None:
+        self.store = store
+        self.default_channel = default_channel
+        self.proxy = proxy
+        self.resource_governor = resource_governor
+
+    def register_node(
+        self,
+        node_id: str,
+        name: str,
+        network_zone: str,
+        endpoint_url: str,
+        shared_secret: str = "xterfusion-node-secret",
+        allowed_cidrs: list[str] | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now_iso()
+        with self.store.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO managed_nodes
+                (node_id, name, network_zone, endpoint_url, shared_secret, allowed_cidrs_json,
+                 status, frozen, last_heartbeat_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'online', 0, ?, ?, ?)
+                ON CONFLICT(node_id) DO UPDATE SET
+                    name = excluded.name,
+                    network_zone = excluded.network_zone,
+                    endpoint_url = excluded.endpoint_url,
+                    shared_secret = excluded.shared_secret,
+                    allowed_cidrs_json = excluded.allowed_cidrs_json,
+                    status = 'online',
+                    last_heartbeat_at = excluded.last_heartbeat_at,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    node_id,
+                    name,
+                    network_zone,
+                    endpoint_url.rstrip("/"),
+                    shared_secret,
+                    json.dumps(allowed_cidrs or [], ensure_ascii=False),
+                    now,
+                    now,
+                    now,
+                ),
+            )
+        return self.get_node(node_id)  # type: ignore[return-value]
+
+    def get_node(self, node_id: str) -> dict[str, Any] | None:
+        r = self.store.fetchone("SELECT * FROM managed_nodes WHERE node_id = ?", (node_id,))
+        if not r:
+            return None
+        return {
+            "node_id": r["node_id"],
+            "name": r["name"],
+            "network_zone": r["network_zone"],
+            "endpoint_url": r["endpoint_url"],
+            "allowed_cidrs": json.loads(r["allowed_cidrs_json"] or "[]"),
+            "status": r["status"],
+            "frozen": bool(r["frozen"]),
+            "last_heartbeat_at": r["last_heartbeat_at"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+
+    def list_nodes(self) -> list[dict[str, Any]]:
+        rows = self.store.fetchall("SELECT node_id FROM managed_nodes ORDER BY created_at ASC")
+        return [self.get_node(r["node_id"]) for r in rows if self.get_node(r["node_id"])]  # type: ignore[misc]
+
+    def _build_node_channel(self, node_id: str) -> ManagedNodeChannel | None:
+        r = self.store.fetchone("SELECT * FROM managed_nodes WHERE node_id = ?", (node_id,))
+        if not r:
+            return None
+        return ManagedNodeChannel(
+            node_id=r["node_id"],
+            endpoint_url=r["endpoint_url"],
+            shared_secret=r["shared_secret"],
+        )
+
+    def heartbeat_node(self, node_id: str) -> dict[str, Any]:
+        ch = self._build_node_channel(node_id)
+        if ch is None:
+            raise ValueError(f"Unknown managed node: {node_id}")
+        hc = ch.health_check()
+        now = utc_now_iso()
+        st = "online" if hc.get("online") else "offline"
+        with self.store.transaction() as conn:
+            conn.execute(
+                "UPDATE managed_nodes SET status = ?, frozen = ?, last_heartbeat_at = ?, updated_at = ? WHERE node_id = ?",
+                (st, 1 if hc.get("frozen") else 0, now, now, node_id),
+            )
+        return {"node": self.get_node(node_id), "health": hc}
+
+    def freeze_node(self, node_id: str, frozen: bool = True) -> dict[str, Any]:
+        ch = self._build_node_channel(node_id)
+        if ch is None:
+            raise ValueError(f"Unknown managed node: {node_id}")
+        res = ch.freeze(frozen=frozen)
+        with self.store.transaction() as conn:
+            conn.execute(
+                "UPDATE managed_nodes SET frozen = ?, updated_at = ? WHERE node_id = ?",
+                (1 if frozen else 0, utc_now_iso(), node_id),
+            )
+        return {"node": self.get_node(node_id), "remote": res}
+
+    def freeze_all_nodes(self, frozen: bool = True) -> list[str]:
+        affected: list[str] = []
+        for n in self.list_nodes():
+            try:
+                self.freeze_node(n["node_id"], frozen=frozen)
+                affected.append(n["node_id"])
+            except Exception:
+                pass
+        return affected
+
+    def _find_node_for_target(self, target: str) -> str:
+        """Auto-select a registered online non-frozen ManagedNodeAgent whose allowed_cidrs match target IP."""
+        from xterfusion.control.scope import extract_host_port
+        import ipaddress
+
+        host, _ = extract_host_port(target)
+        try:
+            ip_obj = ipaddress.ip_address(host)
+        except ValueError:
+            return ""
+        for node in self.list_nodes():
+            if node.get("frozen") or node.get("status") == "offline":
+                continue
+            for cidr in node.get("allowed_cidrs") or []:
+                try:
+                    if ip_obj in ipaddress.ip_network(cidr, strict=False):
+                        return str(node["node_id"])
+                except ValueError:
+                    continue
+        return ""
+
+    def _prepare_remote_proposal(self, proposal: ActionProposal) -> ActionProposal:
+        """Resolve auth_profile_id on the control plane before dispatching to a remote ManagedNodeAgent."""
+        auth_profile_id = str(proposal.params.get("auth_profile_id", "")).strip()
+        if not auth_profile_id or proposal.tool_name != "http_probe":
+            return proposal
+        ap = self.store.fetchone(
+            "SELECT * FROM auth_profiles WHERE profile_id = ?", (auth_profile_id,)
+        )
+        if not ap:
+            return proposal
+        params_copy = dict(proposal.params)
+        hdrs = dict(params_copy.get("headers") or {})
+        hdr_name = str(ap["header_name"] or "Authorization")
+        sec_val = str(ap["secret_value"] or "")
+        if ap["auth_type"] == "bearer" and not sec_val.lower().startswith("bearer "):
+            sec_val = f"Bearer {sec_val}"
+        hdrs[hdr_name] = sec_val
+        params_copy["headers"] = hdrs
+        params_copy.pop("auth_profile_id", None)
+        return ActionProposal(
+            task_id=proposal.task_id,
+            intent_id=proposal.intent_id,
+            worker_id=proposal.worker_id,
+            tool_name=proposal.tool_name,
+            target=proposal.target,
+            port=proposal.port,
+            params=params_copy,
+            rationale=proposal.rationale,
+            estimated_impact=proposal.estimated_impact,
+            idempotency_key=proposal.idempotency_key,
+            scope_policy=proposal.scope_policy,
+            is_idempotent=proposal.is_idempotent,
+            timeout_sec=proposal.timeout_sec,
+            expected_observation=proposal.expected_observation,
+            cleanup_plan=proposal.cleanup_plan,
+        )
+
+    def _ingest_remote_traffic(self, task_id: str, action_id: str, res: ChannelExecutionOutput) -> None:
+        if self.proxy is None or not isinstance(res.node_audit, dict):
+            return
+        recs = res.node_audit.pop("traffic_records", None)
+        if not isinstance(recs, list):
+            return
+        for tr in recs:
+            if not isinstance(tr, dict):
+                continue
+            url_s = str(tr.get("url", ""))
+            self.proxy.record_transaction(
+                task_id=task_id,
+                action_id=action_id,
+                method=str(tr.get("method", "GET")),
+                url=url_s,
+                status_code=int(tr.get("status_code", 0)),
+                req_headers=dict(tr.get("req_headers") or {}),
+                req_body=str(tr.get("req_body", "")),
+                resp_headers=dict(tr.get("resp_headers") or {}),
+                resp_body=str(tr.get("resp_body", "")),
+                duration_ms=int(tr.get("duration_ms", 1)),
+                blocked=False,
+                source=str(tr.get("source", "node:vlan_plaintext")),
+            )
+            if url_s.lower().startswith("https://") and hasattr(self.proxy, "https_decrypted_count"):
+                self.proxy.https_decrypted_count += 1
+
+    def execute(
+        self,
+        action_id: str,
+        proposal: ActionProposal,
+        effective_scope: ScopePolicy,
+    ) -> ChannelExecutionOutput:
+        node_id = str(proposal.params.get("node_id", "")).strip()
+        if not node_id and proposal.tool_name in (
+            "http_probe",
+            "port_check",
+            "service_fingerprint",
+            "dns_enum",
+            "internal_service_probe",
+            "credential_vault_test",
+        ):
+            node_id = self._find_node_for_target(proposal.target)
+        if node_id:
+            ch = self._build_node_channel(node_id)
+            if ch is None:
+                return ChannelExecutionOutput(
+                    exit_code=126,
+                    stdout="",
+                    stderr=f"Requested managed node '{node_id}' is not registered.",
+                    duration_ms=1,
+                    node_audit={"action_id": action_id, "node_id": node_id, "executed": False},
+                    scope_denied=True,
+                )
+            if proposal.tool_name == "credential_vault_test":
+                # Keep anti-lockout SQLite ledger & dictionary ban on Control Plane,
+                # while executing each bounded login probe INSIDE the isolated VLAN via ManagedNodeAgent!
+                from xterfusion.execution.intranet_tools import run_credential_vault_test
+
+                t0 = time.monotonic()
+                max_att = 3
+                if self.resource_governor is not None:
+                    max_att = int(self.resource_governor.get_policy().get("max_cred_attempts_per_account", 3))
+
+                def _remote_http_sender(
+                    method: str,
+                    url: str,
+                    headers: dict[str, str],
+                    data: bytes | None,
+                    timeout_sec: float,
+                ) -> tuple[int, str]:
+                    sub_params: dict[str, Any] = {
+                        "method": method,
+                        "headers": dict(headers),
+                        "follow_redirects": False,
+                    }
+                    if data is not None:
+                        sub_params["body"] = data.decode("utf-8", errors="replace")
+                    sub_prop = ActionProposal(
+                        task_id=proposal.task_id,
+                        intent_id=proposal.intent_id,
+                        worker_id=proposal.worker_id,
+                        tool_name="http_probe",
+                        target=url,
+                        port=proposal.port,
+                        params=sub_params,
+                        rationale="Bounded anti-lockout credential verification probe via ManagedNodeAgent",
+                        estimated_impact="medium",
+                        idempotency_key=f"{action_id}:cred:{time.monotonic_ns()}",
+                        timeout_sec=timeout_sec,
+                    )
+                    sub_out = ch.execute(f"{action_id}_cred", sub_prop, effective_scope)
+                    self._ingest_remote_traffic(proposal.task_id, action_id, sub_out)
+                    if sub_out.exit_code != 0:
+                        raise RuntimeError(sub_out.stderr or f"Remote probe failed ({sub_out.exit_code})")
+                    parsed = json.loads(sub_out.stdout)
+                    return int(parsed.get("status_code", 0)), str(
+                        parsed.get("body") or parsed.get("body_preview") or ""
+                    )
+
+                code, out, err = run_credential_vault_test(
+                    store=self.store,
+                    proposal=proposal,
+                    effective_scope=effective_scope,
+                    max_attempts_per_account=max_att,
+                    proxy=self.proxy,
+                    http_sender=_remote_http_sender,
+                )
+                return ChannelExecutionOutput(
+                    exit_code=code,
+                    stdout=out,
+                    stderr=err,
+                    duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
+                    node_audit={
+                        "action_id": action_id,
+                        "channel": "managed_node_credential_vault",
+                        "node_id": node_id,
+                        "executed": code == 0,
+                        "layer3_scope_allowed": True,
+                    },
+                    scope_denied=(code == 126),
+                )
+
+            fwd_proposal = self._prepare_remote_proposal(proposal)
+            out_res = ch.execute(action_id, fwd_proposal, effective_scope)
+            self._ingest_remote_traffic(proposal.task_id, action_id, out_res)
+            return out_res
+        return self.default_channel.execute(action_id, proposal, effective_scope)
+
+    def unauthorized_execution_count(self) -> int:
+        if hasattr(self.default_channel, "unauthorized_execution_count"):
+            return int(self.default_channel.unauthorized_execution_count())  # type: ignore[attr-defined]
+        return 0

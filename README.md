@@ -1,0 +1,130 @@
+# XterFusion MVP
+
+依据 [PLAN.md](./PLAN.md) v3.1 构建的渗透测试 AI Agent 第一版 MVP（纯 Python 3.11+ 标准库，零外部依赖）。  
+适用范围：自有资产、明确授权的测试目标与隔离靶场。
+
+## 核心能力一览
+
+- **双图外化状态（SQLite WAL + SHA-256 证据库）**：
+  - **资产图**：程序确定性归一化、去重与父子归属合并，iEASM 外部暴露面与内网探测发现同表合并并递增版本号。
+  - **探索图**：按任务隔离存储 `Goal` / `Intent` / `Fact` / `Finding` / `Summary`，强制记录证据来源、证据强度、置信度与失效条件；`"excluded"` 结论必须提供依据。
+  - **覆盖度聚合**：基于锚点（`anchors`）确定性聚合计算，输出 §6 四项结构指标。
+- **三层范围边界与 DB 规则审批门**：
+  - 范围层、提案层、执行侧三层校验；禁止清单优先；子任务/意图严格子集继承（只收不扩）。
+  - DB 驱动审批规则 + 资产级准入清单（`asset_acl`）；`ASK` 挂起等待人工决策，超时默认 `DENY`。
+  - 显式停止状态机：存在 `UNKNOWN` 动作/协同任务时自动进入 `UNKNOWN_REMOTE`，停止后拒绝所有新执行。
+- **独立验证器**：
+  - 独立会话（`verifier_*`）校验原始证据 SHA-256 完整性并执行隔离复测探针；禁止执行者自评 `VERIFIED`；证据不足进入补证据流程。
+- **上下文三层治理与多角色运行时**：
+  - 规划者蒸馏视图、冷热节点压缩为 `Summary`、变更唤醒、跨执行者过程检索（自动排除自身）、相似任务迁移简报（仅方向+强制先验证）。
+  - `GoalAgent` / `PlannerAgent`（跨轮 `PlannerTodo` DAG + 零意图唤醒）/ `WorkerAgent` / `Orchestrator`（检查点与崩溃恢复）。
+- **统一协同协议（§5）**：
+  - 统一 `submit`/`status`/`result`/`cancel` + 幂等键 + 错误分类 + 范围继承强校验 + 真值源对账 + 统一预算账本，内置 `iEASM`、`SOK`、`VulnHunter`、`BinaryMind`、`ExploitAgent` 五类适配器。
+- **全公司级红队多阶段内网演练与方案 B 全流量明文审计（Phase-8 & Phase-9）**：
+  - **方案 B HTTPS MITM 明文录制代理（`:8788`）**：内置 OpenSSL Root CA 与动态叶证书签发，自动向 `http_probe`、Git 版本化 `sandbox_cmd` 脚本及 Docker 容器注入代理与 CA 信任链，对 HTTPS 明文路径/载荷执行 Scope、DNS 反重绑定、RPS 限流及 `exfil` 规则拦截，并全量留存 SHA-256 证据。
+  - **禁止内联解释器 + Git 脚本版本库**：三层封禁 `bash -c` / `python3 -c` / `node -e` 等内联执行，所有脚本必须经 `sandbox_write_script` 提交本地 Git 仓库并在执行前核验 SHA-256 防 TOCTOU 篡改。
+  - **内网受控工具与防锁死关联凭据验证**：提供 `service_fingerprint`、`dns_enum`、`internal_service_probe`、`lateral_hop_request` 及 `credential_vault_test`（严禁通用字典爆破，仅支持引用已存证信息或工号/姓名等关联信息的有限定向尝试，并由持久化账本严格卡死单账号可配置最大尝试次数）。
+  - **可部署内网跳板节点（`ManagedNodeAgent`）**：支持 `python3 -m xterfusion node-agent` 独立部署于 DMZ / 内网 VLAN，自带 HMAC-SHA256 双向认证、独立本地 Layer-3 CIDR 锁及响应全局紧急制动的 `/freeze` 远程冻结。
+  - **红队 4 阶段战役、跨网段 Stage Gate 与四角色 RBAC**：支持 `DMZ → 内网应用区 → 核心区` 阶段门控审批解锁 CIDR、操作/审批职责分离（`--auth-mode rbac`）、SHA-256 防篡改审计哈希链、HTML/Markdown 演练战报导出及默认关闭的可选蓝队告警 Webhook 预留口子。
+- **人机控制面与 Web 控制台**：
+  - 仅提供观察（Observe）、转向（Steer）、审批/停止（Approve/Stop）三档人工动作，支持四档审批闭环与全局一键紧急制动。
+
+## 可插拔 Agent Harness（`native` / `pi` / `dsh` / `claude`）
+
+无论选择哪种 Harness，**三层范围边界、DB 审批门、幂等键、SHA-256 证据库、双图状态与独立验证器均由 XterFusion 控制面强制持有，绝不绕过**：
+
+- `native`（自研 Harness）：内置 ReAct / Tool-Calling 循环，支持 `OpenAICompatibleProvider`、`AnthropicProvider` 与离线 `DeterministicRuleProvider`。
+- `pi`：对接 `@mariozechner/pi-coding-agent`（`pi --mode json --no-session -p ...`），解析 JSONL 事件流并桥接 `ToolBroker`。
+- `dsh`：对接 DeepSeek Harness（`dsh --profile headless ...`），自动隔离 `DSH_HOME` 目录。
+- `claude`：支持 Claude Code CLI（`claude -p ... --output-format json`）与原生 Anthropic Messages API 双模式。
+
+## 快速开始
+
+### 1. 查看本机 Harness 与执行通道就绪状态
+```bash
+python3 -m xterfusion harnesses
+```
+
+### 2. 运行全量单元测试与企业演练 E2E 测试（39 项）
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+### 2.5 启动企业级演练模式（RBAC 四角色职责分离 + 部署内网跳板节点）
+```bash
+# 启用四角色 RBAC 模式启动主控制台（默认 --auth-mode off；RBAC 默认账号 director/safety/redops/blueobs，初始口令 <username>123）
+python3 -m xterfusion --data-dir .xterfusion_data serve --host 127.0.0.1 --port 8765 --auth-mode rbac
+
+# 在 DMZ 或内网 VLAN 部署自带独立 Layer-3 CIDR 锁的受控跳板节点
+python3 -m xterfusion node-agent \
+  --node-id dmz-jump-01 \
+  --zone intranet_app \
+  --port 8799 \
+  --allowed-cidrs "10.50.0.0/24" \
+  --proxy-url http://127.0.0.1:8788
+```
+
+### 3. 运行 XBOW Validation Benchmarks 真实 Docker 容器化回归（§6，11/12 = 91.7% 动态 Flag 独立验证通过）
+```bash
+# 列出本地已拉取的 104 道 XBOW 题目
+python3 -m xterfusion xbow-list --repo benchmarks_repos/validation-benchmarks --level 1 --limit 10
+
+# 跑通真实 Docker 容器（自动构建、注入动态 Flag、多轮黑盒探测、独立验证器复测并彻底清理容器）
+python3 -m xterfusion --harness pi eval-xbow \
+  --repo benchmarks_repos/validation-benchmarks \
+  --benchmarks XBEN-005-24,XBEN-006-24,XBEN-021-24,XBEN-028-24,XBEN-036-24,XBEN-038-24,XBEN-052-24,XBEN-053-24,XBEN-058-24,XBEN-061-24,XBEN-077-24,XBEN-096-24 \
+  --output-json docs/reports/xbow_validation_report.json \
+  --output-md docs/reports/xbow_validation_report.md
+```
+
+### 4. 运行 M0 10 场景代表性冒烟套件（支持 `--harness native|pi|dsh|claude`）
+```bash
+python3 -m xterfusion --harness native eval-m0 \
+  --output-json docs/reports/m0_smoke_report.json \
+  --output-md docs/reports/m0_smoke_report.md
+```
+
+### 4. 运行 M1 TSecBench 12 模板先导集并生成质量与成本报告
+```bash
+python3 -m xterfusion eval-m1 --harnesses native --rounds 1 \
+  --output-json docs/reports/m1_pilot_report.json \
+  --output-md docs/reports/m1_pilot_report.md
+```
+
+### 5. 运行冒烟发布门槛审计（含 6 条协同验收用例与崩溃恢复测试）
+```bash
+python3 -m xterfusion eval-smoke
+```
+
+### 7. 启动 Web 控制台（对齐全要素产品界面 + XBOW 持久化靶场任务工作台）
+前端控制台完整覆盖 **功能**（`仪表盘`、`对话`、`任务`、`发现`、`流量`、`资产`）与 **系统**（`LLM`、`Agent`、`拦截规则 & 审批`、`日志`、`测评与协同`）11 大模块；启动时自动将 12 道 XBOW 容器实测靶场加载为持久化任务，点击任意任务「进入 →」即可在 8-Tab 单任务工作台（`会话`、`总览`、`探索链路`、`发现`、`测试资产`、`资产覆盖图`、`流量`、`拦截审批 & 报告`）中查看该任务的发现资产、漏洞、Agent 思考链（`[thinking]`）与完整 HTTP 执行轨迹（`[tool_result]` + SHA-256 证据回放），也可点击「+ 启动 XBOW 靶场任务」从 104 道 XBOW 靶场中任选题目直接拉起容器实跑：
+```bash
+# 如修改了前端源码，重新构建静态包（已预构建可直接启动）
+cd frontend && pnpm install && pnpm build && cd ..
+
+# 单端口启动（托管 React SPA + 完整 REST API + SSE 实时事件流）
+python3 -m xterfusion --data-dir .xterfusion_data serve --host 127.0.0.1 --port 8765
+# 浏览器打开 http://127.0.0.1:8765 ，可点击右上角 "Run Local Demo" 一键体验完整闭环
+
+# 前端开发热更新模式（需同时运行后端 8765 端口）
+cd frontend && pnpm dev
+```
+
+### 7. 接入真实 OpenAI / Anthropic 兼容模型（可选）
+默认无 API Key 时自动使用内置确定性推理引擎 `DeterministicRuleProvider`。配置以下环境变量后自动切换：
+```bash
+# OpenAI 兼容
+export XTERFUSION_API_BASE="https://api.openai.com/v1"
+export XTERFUSION_API_KEY="sk-..."
+
+# 或 Anthropic / Claude
+export ANTHROPIC_API_KEY="sk-ant-..."
+```
+
+## 里程碑报告与多 Agent 协作文档
+- [XBOW 容器化回归报告](docs/reports/xbow_validation_report.md)
+- [M0 10 场景冒烟报告](docs/reports/m0_smoke_report.md)
+- [M1 12 模板质量与成本报告](docs/reports/m1_pilot_report.md)
+- [架构与契约文档](docs/ARCHITECTURE.md)
+- [任务拆解与状态总览](docs/TASKS.md)
+- [逐步完成与交接日志](docs/PROGRESS.md)

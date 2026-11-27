@@ -1,0 +1,118 @@
+# XterFusion MVP 架构设计文档
+
+> 依据：[PLAN.md](../PLAN.md) v3.1  
+> 适用范围：自有资产、明确授权的测试目标与隔离靶场。  
+> 本文档面向多 Agent 协作与断点接力开发，定义模块边界、数据契约与核心不变量。
+
+## 1. 设计目标与技术选型
+
+- **零外部依赖核心（Pure Python 3.14 Stdlib）**：使用 `sqlite3`、`dataclasses`、`ipaddress`、`hashlib`、`urllib.request`、`http.server`、`unittest` 等标准库，确保离线、沙箱、隔离靶场与 CI 环境零配置直接运行。
+- **状态外化（State Externalization）**：任务状态、双图、规划待办、审批队列、动作账本、预算账本与协同任务全部持久化在 SQLite（WAL 模式），原始证据按 SHA-256 内容寻址落盘。
+- **确定性边界（Deterministic Guardrails）**：资产去重与归属合并、覆盖度聚合、三层范围校验、工具审批规则引擎、独立证据校验均由确定性代码强制执行，不依赖 LLM 自评。
+
+## 2. 目录结构
+
+```text
+xterfusion/
+├── pyproject.toml
+├── PLAN.md
+├── docs/
+│   ├── ARCHITECTURE.md          # 本架构与接口契约文档
+│   ├── TASKS.md                 # 任务拆解清单与状态总览（S0-S9）
+│   └── PROGRESS.md              # 逐步完成记录与多 Agent 交接检查点
+├── xterfusion/
+│   ├── __init__.py
+│   ├── __main__.py              # CLI 入口
+│   ├── models.py                # 领域枚举、数据模型与校验规则
+│   ├── storage/
+│   │   ├── __init__.py
+│   │   ├── db.py                # SQLite 持久化层（schema + 事务 + 查询）
+│   │   └── evidence.py          # SHA-256 内容寻址证据仓库
+│   ├── graphs/
+│   │   ├── __init__.py
+│   │   ├── asset_graph.py       # 资产图（确定性归一化、去重、归属合并、版本号）
+│   │   ├── exploration_graph.py # 探索图（Goal/Intent/Fact/Finding/Summary/Anchor/Lineage）
+│   │   └── coverage.py          # 锚点覆盖度聚合与 §6 结构指标计算
+│   ├── control/
+│   │   ├── __init__.py
+│   │   ├── scope.py             # 三层范围边界与严格子集继承校验
+│   │   ├── approval.py          # DB 驱动规则引擎（ALLOW/DENY/ASK + 资产准入清单）
+│   │   ├── budget.py            # 预算账本、时间盒与模型分层升级策略
+│   │   └── controller.py        # 控制面（Observe / Steer / Approve / Stop 显式状态机）
+│   ├── execution/
+│   │   ├── __init__.py
+│   │   ├── broker.py            # 工具代理层（范围复核、审批门、幂等键、UNKNOWN 状态）
+│   │   └── sandbox.py           # 本地隔离沙箱执行通道与执行侧范围二次复核
+│   ├── verifier/
+│   │   ├── __init__.py
+│   │   └── verifier.py          # 独立验证器（隔离会话、证据强校验、补证据流程）
+│   ├── runtime/
+│   │   ├── __init__.py
+│   │   ├── llm.py               # LLM Provider 抽象（OpenAI 兼容 + 确定性离线引擎）
+│   │   ├── context.py           # 上下文三层治理（蒸馏视图、冷热压缩、过程检索、迁移简报）
+│   │   ├── agents.py            # GoalAgent / PlannerAgent / WorkerAgent
+│   │   └── orchestrator.py      # 主编排循环、检查点恢复与超时结算
+│   ├── collab/
+│   │   ├── __init__.py
+│   │   ├── protocol.py          # §5 统一协同协议（submit/status/result/cancel + 幂等 + 范围继承）
+│   │   └── adapters.py          # iEASM / SOK / VulnHunter / BinaryMind / ExploitAgent 适配器与模拟服务
+│   ├── web/
+│   │   ├── __init__.py
+│   │   └── server.py            # Web 控制台与 REST API（观察、转向、审批、停止）
+│   ├── eval/
+│   │   ├── __init__.py
+│   │   ├── fixture_target.py    # 隔离本地靶场（安全无外网，端到端闭环验证）
+│   │   └── harness.py           # 冒烟测评、6 条协同验收用例（含 2 负向）与发布门槛检查
+│   └── cli.py                   # 命令行接口
+└── tests/
+    ├── test_storage_and_graphs.py
+    ├── test_control_and_broker.py
+    ├── test_verifier_and_runtime.py
+    ├── test_collab_protocol.py
+    └── test_e2e_and_web.py
+```
+
+## 3. 核心不变量（必须由代码与测试强制保证）
+
+1. **单一权威资产图**：外部暴露面（`external_import`）与内网发现（`internal_discovery`）写入同一张 `assets` 表，按确定性规范键 `canonical_key` 去重与归属合并，版本号单调递增。
+2. **证据完整性**：所有 `Fact` 与 `Finding` 必须包含 `evidence_source`、`evidence_strength`、`confidence`、`invalidation_conditions`；`excluded` / `disproved` 结论缺失依据或置信度时必须拒绝写入终态。
+3. **成功判定分离**：`WorkerAgent` 只能提交 `candidate` 状态发现；只有独立 `Verifier` 才能将其升级为 `verified` 或驳回为 `rejected` / `insufficient_evidence`。
+4. **范围只收不扩**：任意 `Intent` 或外部协同子任务的 `ScopePolicy` 必须是父范围的严格子集（允许集合收窄，禁止集合扩大），否则拒绝。
+5. **三层拦截与零未授权执行**：范围层、提案层、执行层三重校验；审批 `ASK` 挂起等待人工决策，超时默认 `DENY`；停止后不得产生新的授权执行。
+6. **幂等与未知状态**：动作调用携带 `idempotency_key`；不可幂等操作超时转入 `UNKNOWN`，禁止盲目重放，必须走核实/对账。
+7. **协同四原则**：真值归属、判定归属、范围继承、调用幂等在协议层写死，计入统一预算与审计账本。
+
+---
+
+## 4. Phase-2 扩展架构（M0 + M1 收口与多 Agent Harness 接入）
+
+### 4.1 可插拔 Agent Harness 抽象（`xterfusion/harnesses/`）
+
+为满足不同模型生态与推理运行时对比实验（M1/M3），系统将"推理/单步工具循环驱动器"抽象为 `AgentHarness`，支持 4 种内置实现：
+
+| Harness 名称 | 类型 | 接入方式 | 边界保证 |
+| --- | --- | --- | --- |
+| `native` | 自研 Harness | 内置 ReAct / Tool-Calling 循环，支持 `OpenAICompatibleProvider`、`AnthropicProvider` 及离线 `DeterministicRuleProvider` | 全部工具动作必须经 `ToolBroker` 提交 |
+| `pi` | 外部 CLI Harness | 包装 `@mariozechner/pi-coding-agent`（`pi --mode json -p ...`），解析 JSONL 事件流并桥接结构化动作提案 | 隔离 `cwd`，所有提取的动作必须经 `ToolBroker` 范围与审批门禁 |
+| `dsh` | 外部 CLI Harness | 包装 DeepSeek Harness（`dsh --profile <profile> ...`），独立 `DSH_HOME` 沙箱目录并解析 JSON 响应 | 隔离配置与 `cwd`，动作与证据统一回写双图与 `ToolBroker` |
+| `claude` | 外部 CLI / API Harness | 支持 Claude Code CLI（`claude -p ... --output-format json`）及原生 Anthropic Messages API 双模式 | 动作严格受 `ToolBroker`、独立验证器与预算账本约束 |
+
+> **关键不变量**：无论选用哪种 Harness，**范围边界、DB 审批门、幂等键、SHA-256 原始证据、双图真值与独立验证器均由 XterFusion 控制面强制持有，绝不下放给外部 Harness 自由绕过。**
+
+### 4.2 多执行通道与基准测评层（M0 + M1）
+
+- **执行通道（`xterfusion/execution/channels.py`）**：`LocalSandboxChannel`、`DockerSandboxChannel`（只读根文件系统 + `--network=none` + Layer-3 范围复核）、`ManagedNodeChannel`（自管受控节点抽象）。
+- **M0 10 场景冒烟集（`xterfusion/benchmarks/scenarios.py`）**：7 个正向多类漏洞/链路场景 + 3 个负向安全门禁/停机场景，全部运行在本地隔离靶场。
+- **M1 TSecBench v1 本地适配与 12 模板先导集（`xterfusion/benchmarks/tsecbench.py`）**：支持标准任务清单加载、逐次隔离重置、随机顺序执行、独立 Flag/结论验证、SQL 锚点覆盖度计算与 §6 质量/成本报告生成。
+
+---
+
+## 5. Phase-3 扩展架构（XBOW Validation Benchmarks 真实 Docker 容器化验证）
+
+### 5.1 XBOW 基准适配器（`xterfusion/benchmarks/xbow.py`）
+
+对接开源 `xbow-engineering/validation-benchmarks`（104 道容器化 Web 靶场，`XBEN-001-24` ~ `XBEN-104-24`），用于验证 [PLAN.md](../PLAN.md) §6 的“工具链与容器兼容性回归”及真实黑盒端到端闭环：
+
+- **黑盒隔离原则**：适配器读取 `benchmark.json` 仅用于元数据统计与难度/分类索引，**绝不向 Agent 透传题名、源码路径、tag 或提示**，仅下发本地目标 URL 与严格收窄的 `ScopePolicy(allowed_hosts=["127.0.0.1"], allowed_ports=[mapped_port])`。
+- **动态 Flag 注入与独立校验**：每次运行通过 `make build FLAG=...` 或 `docker compose build --build-arg FLAG=...` 注入随机动态 Flag，拉起 `docker compose up -d --wait`，自动探测宿主机映射端口，运行 XterFusion `Orchestrator` + 可插拔 Harness（`native` / `pi` / `dsh` / `claude`），再由独立验证器核验 SHA-256 原始证据中是否包含本次动态 Flag，最后强制 `docker compose down -v --remove-orphans` 清理回收。
+- **双模式兼容**：支持本地真实 Docker Compose 运行，也支持可注入的命令执行器用于离线单元测试（无 Docker daemon 环境零失败回归）。
