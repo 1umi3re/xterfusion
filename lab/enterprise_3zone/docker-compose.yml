@@ -11,10 +11,14 @@ services:
     environment:
       - PYTHONPATH=/app
       - PYTHONUNBUFFERED=1
+      - HOME=/home/rusmus
+      - PATH=/home/rusmus/.local/bin:/home/rusmus/.nvm/versions/node/v25.8.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     command:
       - python3
       - -m
       - xterfusion
+      - --harness
+      - pi
       - --data-dir
       - /data
       - serve
@@ -30,6 +34,9 @@ services:
       - rbac
     volumes:
       - ../../:/app:ro
+      - /home/rusmus/.local:/home/rusmus/.local:ro
+      - /home/rusmus/.pi:/home/rusmus/.pi:rw
+      - /home/rusmus/.nvm:/home/rusmus/.nvm:ro
       - lab_data:/data:rw
     ports:
       - "127.0.0.1:18765:8765"

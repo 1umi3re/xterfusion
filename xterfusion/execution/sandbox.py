@@ -485,8 +485,12 @@ class LocalSandboxChannel(ExecutionChannel):
             raw_path = f"{raw_path}&{qs}" if "?" in raw_path else f"{raw_path}?{qs}"
 
         if "://" not in raw_target:
+            default_scheme = str(
+                proposal.params.get("scheme")
+                or ("https" if proposal.port in (443, 8443, 9443, 18443, 19443) else "http")
+            ).lower()
             port_part = f":{proposal.port}" if proposal.port else ""
-            initial_url = f"http://{raw_target}{port_part}{raw_path}"
+            initial_url = f"{default_scheme}://{raw_target}{port_part}{raw_path}"
             base_host = raw_target.lower()
             base_port = proposal.port
         else:

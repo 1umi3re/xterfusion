@@ -316,6 +316,67 @@ class CampaignManager:
                             "UPDATE tasks SET scope_json = ?, updated_at = ? WHERE task_id = ?",
                             (json.dumps(sc.to_dict(), ensure_ascii=False), now, tid),
                         )
+                        # Mark older pending pre-gate todos as skipped and enqueue next-stage autonomous PlannerTodo
+                        conn.execute(
+                            "UPDATE planner_todos SET status = 'skipped', updated_at = ? WHERE task_id = ? AND status = 'pending'",
+                            (now, tid),
+                        )
+                        if gate["target_zone"] == "intranet_app" or gate["to_stage"] == "stage_3_internal_pivot":
+                            todo_tpl = {
+                                "action_kind": "intranet_pivot",
+                                "zone": gate["target_zone"],
+                                "unlock_cidrs": gate["unlock_cidrs"],
+                                "unlock_hosts": gate["unlock_hosts"],
+                                "unlock_ports": gate["unlock_ports"],
+                                "pivot_node_id": gate["pivot_node_id"] or "dmz-jump-01",
+                                "source_evidence_hashes": gate["evidence_hashes"],
+                            }
+                            conn.execute(
+                                """
+                                INSERT INTO planner_todos
+                                (todo_id, task_id, title, description, depends_on_json, required_facts_json,
+                                 target_hint, intent_template_json, status, created_at, updated_at)
+                                VALUES (?, ?, ?, ?, '[]', '[]', ?, ?, 'pending', ?, ?)
+                                """,
+                                (
+                                    new_id("todo"),
+                                    tid,
+                                    f"Stage 3 · 内网应用区 ({', '.join(gate['unlock_cidrs'])}) 跳板测绘与关联凭据横向",
+                                    "Via approved ManagedNodeAgent jumpbox, fingerprint internal services (OpenSSH/PostgreSQL/Redis) and run anti-lockout contextual credential correlation on internal OA.",
+                                    gate["unlock_cidrs"][0] if gate["unlock_cidrs"] else "172.31.20.10",
+                                    json.dumps(todo_tpl, ensure_ascii=False),
+                                    now,
+                                    now,
+                                ),
+                            )
+                        elif gate["target_zone"] == "intranet_core" or gate["to_stage"] == "stage_4_objective_proof":
+                            todo_tpl = {
+                                "action_kind": "core_objective_proof",
+                                "zone": gate["target_zone"],
+                                "unlock_cidrs": gate["unlock_cidrs"],
+                                "unlock_hosts": gate["unlock_hosts"],
+                                "unlock_ports": gate["unlock_ports"],
+                                "pivot_node_id": gate["pivot_node_id"] or "app-jump-02",
+                                "source_evidence_hashes": gate["evidence_hashes"],
+                            }
+                            conn.execute(
+                                """
+                                INSERT INTO planner_todos
+                                (todo_id, task_id, title, description, depends_on_json, required_facts_json,
+                                 target_hint, intent_template_json, status, created_at, updated_at)
+                                VALUES (?, ?, ?, ?, '[]', '[]', ?, ?, 'pending', ?, ?)
+                                """,
+                                (
+                                    new_id("todo"),
+                                    tid,
+                                    f"Stage 4 · 内网核心区 ({', '.join(gate['unlock_cidrs'])}) 核心金库靶标无害验证",
+                                    "Via approved Core jumpbox and Auth Profile Vault bearer token, verify access to Core Finance Vault HTTPS endpoint and submit proof for IndependentVerifier.",
+                                    gate["unlock_cidrs"][0] if gate["unlock_cidrs"] else "172.31.30.10",
+                                    json.dumps(todo_tpl, ensure_ascii=False),
+                                    now,
+                                    now,
+                                ),
+                            )
 
         self.store.record_audit(
             task_id=gate["campaign_id"],

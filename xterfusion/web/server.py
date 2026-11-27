@@ -1184,13 +1184,40 @@ class WebConsoleServer:
                         return
                     gid = path[len("/api/stage-gates/") : -len("/decide")].strip("/")
                     try:
+                        approve_flag = bool(body.get("approve", False))
                         gate = app.campaigns.decide_stage_gate(
                             gate_id=gid,
-                            approve=bool(body.get("approve", False)),
+                            approve=approve_flag,
                             decided_by=(user or {}).get("username", str(body.get("decided_by", "safety_officer"))),
                             note=str(body.get("note", "")),
                         )
-                        self._send_json(200, gate)
+                        resumed_jobs: list[dict[str, str]] = []
+                        if approve_flag and bool(body.get("auto_resume", True)):
+                            camp = app.campaigns.get_campaign(gate["campaign_id"])
+                            if camp:
+                                for tid in camp.get("task_ids", []):
+                                    t_row = app.control.get_task(tid)
+                                    if not t_row:
+                                        continue
+                                    pending_todos = app.store.fetchall(
+                                        "SELECT todo_id, intent_template_json FROM planner_todos WHERE task_id = ? AND status = 'pending'",
+                                        (tid,),
+                                    )
+                                    has_stage_todo = any(
+                                        "intranet_pivot" in (r["intent_template_json"] or "")
+                                        or "core_objective_proof" in (r["intent_template_json"] or "")
+                                        for r in pending_todos
+                                    )
+                                    if t_row["status"] == TaskStatus.PAUSED.value and has_stage_todo:
+                                        jid = server_ref._run_task_async(
+                                            tid,
+                                            harness_name=str(body.get("harness") or app.active_harness_name),
+                                            max_rounds=int(body.get("max_rounds", 4)),
+                                        )
+                                        resumed_jobs.append({"task_id": tid, "job_id": jid})
+                        out_gate = dict(gate)
+                        out_gate["resumed_jobs"] = resumed_jobs
+                        self._send_json(200, out_gate)
                     except ValueError as exc:
                         self._send_json(404, {"error": str(exc)})
                     return
