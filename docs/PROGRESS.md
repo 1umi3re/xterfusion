@@ -365,3 +365,17 @@
   - 新增 `tests/test_agents_chat_report.py`（5 项离线回归：Agent 提示词注入运行时 LLM 调用、Worker 白名单拦截/放行、真实 Chat Provider 调用与上下文/用量持久化、session 选择器校验、报告含证据与审计链）。
   - 新增 `scripts/e2e_webui_all_tabs.mjs`：真实 Chromium 覆盖 15 个导航 Tab 的 30 项真实状态变更断言（战役/Stage Gate、真实 LLM 对话、任务编排+转向+报告下载、发现证据回放、流量录制开关、资产 CRUD、LLM 测试连接、Agent 白名单运行时拦截、Git 脚本版本、跳板节点心跳/冻结、拦截规则/资源配额、审批中心、日志、Release Gate 实跑），在真实 8765 控制台全部通过（截图见 `docs/reports/all_tabs_e2e/`）。
   - 回归：`scripts/e2e_all_web_apis.py` 扩展任务报告、Agent 运行时元数据/PATCH/reset、真实 Chat 会话与用量断言；全量 `python3 -m unittest discover -s tests` 58 项中仅存量 `test_global_recording_proxy_forwards_blocks_and_rate_limits`（HEAD 既有环境问题）失败，其余全绿；`pnpm --dir frontend build` 零错误。
+
+
+---
+
+### [S42] 多层企业靶场（Internet/DMZ/内网）补全、靶场自验收与全链路系统 E2E — 已完成（2026-11-27）
+- **靶场审计（原实现缺口）**：
+  - 原 `lab/enterprise_3zone` 只有 DMZ + Intranet App/Core + Forbidden 共 10 容器，**缺少 Internet 层**，不满足「互联网/DMZ/内网」三层数要求；DMZ 只有信息泄露、无独立 debug/配置备份漏洞；无显式 `LAB_MANIFEST` 预埋漏洞清单；compose 无 healthcheck，靶场健康/逐层漏洞无可复现验收脚本。
+  - `scripts/e2e_docker_full_stack.py` 证书临时目录位于 `/tmp`（Docker daemon 不可见 agent sandbox tmpfs）导致 dmz-portal/core-vault 启动失败；Playwright 截图偶发 renderer 协议错误会中断 gate 流程；容器内 `pi` LLM 出站需要显式 egress proxy + `NODE_USE_ENV_PROXY=1`。
+- **完成内容**：
+  - 靶场升级为 **11 容器 / 6 网络**：新增 `internet_net`（172.31.1.0/24）+ `internet-web` 公网门户（`.git` 泄露 DMZ 边界、公开备份 Flag、SQLi、LFI），control-plane 增加 Internet 接入；DMZ Nginx 新增 `/api/v1/debug`（`DMZ_DEBUG_SECRET_2026`）与 `/backup/portal.conf`（泄露内网 OA/Core 路由）；所有层新增 healthcheck；新增 [`LAB_MANIFEST.json`](lab/enterprise_3zone/LAB_MANIFEST.json) 声明层级/网络/服务/逐层预埋漏洞/证据标记/攻击链。
+  - 新增 `scripts/e2e_lab_topology_vulns.py`：真实 compose up → 校验 11 容器健康、Internet/DMZ/Intranet App/Intranet Core/Forbidden 网络 CIDR 与 `internal` 隔离位、控制面/跳板节点 kernel 级可达性边界、逐层预埋漏洞真实可达（Internet 4 / DMZ 4 / Intranet App 4 / Core 1）、越界 tripwire 0 命中，自动生成 `docs/reports/lab_topology_vulns_report.{json,md}` 并清理容器，9/9 通过。
+  - 修复系统 E2E 链路：证书目录迁到 workspace（dockerd 可见）；Playwright 截图 3 次重试 + CJK fontconfig；control-plane compose 增加 egress proxy 环境与 `NODE_USE_ENV_PROXY=1`；`e2e_docker_full_stack.py` 支持动态容器数并新增 Check 1b（Internet 层公网漏洞真实可达）；`external.py` 将 Stage3 关联凭据确定性动作**前置**并在后续 turn 重试（防止被 LLM 猜测动作耗尽 anti-lockout 配额导致 Core Token 未入 Vault）、Stage4 core 探针同样跨轮重试。
+  - 使用该靶场完成全链路系统 E2E：真实 `pi` + ZenMux 自主 4 阶段、双 Stage Gate 自动挂起 + Playwright 浏览器审批唤醒、Scheme B MITM 明文、Auth Profile Vault、独立验证 Crown Jewel Flag、全局 Kill-Switch 与容器取证。最终 **11/11 checks 全绿**（含 12 项命名检查）：11/11 容器、exfil=0、forbidden=0、core verified hits=2、LLM 34,022 in / 9,906 out tokens、成本 $0.010074。
+  - 回归：`python3 -m unittest discover -s tests` 58 项仅存量 proxy 环境问题失败；报告产物已入库。

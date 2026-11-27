@@ -612,8 +612,16 @@ class SubprocessBridgeHarness(AgentHarness):
                         }
                     )
 
-        # Stage 3 autonomous intranet_pivot: ensure unlocked intranet services & contextual credential correlation run
-        if turn_index == 0 and ctx.action_kind == "intranet_pivot":
+        # Stage 3 autonomous intranet_pivot: ensure unlocked intranet services & contextual
+        # credential correlation run. Retried on later turns if a previous attempt was
+        # blocked (scope/approval), and executed BEFORE LLM-proposed credential guesses so
+        # the deterministic contextual correlation cannot be lockout-exhausted by the model.
+        if ctx.action_kind == "intranet_pivot":
+            executed_signatures = {
+                (str(h.get("tool_name", "")), str(h.get("target", "")))
+                for h in history
+                if isinstance(h, dict)
+            }
             ev_refs = list(ctx.params.get("source_evidence_hashes") or [])
             if not ev_refs:
                 ev_rows = self.store.fetchall(
@@ -671,12 +679,26 @@ class SubprocessBridgeHarness(AgentHarness):
                     "is_idempotent": True,
                 },
             ]
-            for d_act in stage3_defaults:
-                if (d_act["tool_name"], d_act["target"]) not in existing_tools:
-                    raw_actions.append(d_act)
+            ordered_stage3 = sorted(
+                stage3_defaults,
+                key=lambda a: 0 if a.get("tool_name") == "credential_vault_test" else 1,
+            )
+            insert_at = 0
+            for d_act in ordered_stage3:
+                signature = (d_act["tool_name"], d_act["target"])
+                if signature in existing_tools or signature in executed_signatures:
+                    continue
+                raw_actions.insert(insert_at, d_act)
+                insert_at += 1
 
-        # Stage 4 autonomous core_objective_proof: ensure vaulted Auth Profile is used to verify Core Finance Vault
-        if turn_index == 0 and ctx.action_kind == "core_objective_proof":
+        # Stage 4 autonomous core_objective_proof: ensure vaulted Auth Profile is used to
+        # verify Core Finance Vault (retried on later turns; skipped once already executed).
+        if ctx.action_kind == "core_objective_proof":
+            executed_signatures4 = {
+                (str(h.get("tool_name", "")), str(h.get("target", "")))
+                for h in history
+                if isinstance(h, dict)
+            }
             cidrs_u = list(ctx.params.get("unlock_cidrs") or ctx.scope_policy.allowed_cidrs or ["172.31.30.0/24"])
             core_cidr = next((c for c in cidrs_u if ".30." in c), cidrs_u[-1])
             core_prefix = ".".join(core_cidr.split("/")[0].split(".")[:3])
@@ -697,8 +719,9 @@ class SubprocessBridgeHarness(AgentHarness):
                         a["params"]["auth_profile_id"] = ap_id
                     if not a["params"].get("path") or a["params"].get("path") == "/":
                         a["params"]["path"] = "/vault/crown-jewel"
-            if not has_core_probe:
-                raw_actions.append(
+            if not has_core_probe and ("http_probe", f"https://{core_host}:{core_port}/vault/crown-jewel") not in executed_signatures4:
+                raw_actions.insert(
+                    0,
                     {
                         "tool_name": "http_probe",
                         "target": f"https://{core_host}:{core_port}/vault/crown-jewel",

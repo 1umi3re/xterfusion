@@ -25,6 +25,22 @@ async function launchBrowser() {
   });
 }
 
+async function snap(page, target, options = {}) {
+  // Screenshot capture can transiently fail on a busy host (renderer protocol
+  // error). Retry a couple of times instead of failing the whole gate flow.
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await page.screenshot({ path: target, timeout: 15000, animations: 'disabled', ...options });
+      return;
+    } catch (err) {
+      lastError = err;
+      await page.waitForTimeout(1000);
+    }
+  }
+  throw lastError;
+}
+
 async function loginAs(page, username, password) {
   await page.waitForSelector('text=XterFusion 企业演练 RBAC 登录', { timeout: 15000 });
   const inputs = page.locator('form input');
@@ -60,7 +76,7 @@ async function main() {
     if (phase === 'gate_1') {
       await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('text=XterFusion 企业演练 RBAC 登录', { timeout: 15000 });
-      await page.screenshot({ path: path.join(shotsDir, '01_rbac_login.png') });
+      await snap(page, path.join(shotsDir, '01_rbac_login.png'));
 
       // 1. Login as redops -> attempt to self-approve AI-generated Stage Gate #1 -> 403!
       await loginAs(page, 'redops', 'redops123');
@@ -101,14 +117,14 @@ async function main() {
       if (expectedFlag) {
         await page.waitForSelector(`text=${expectedFlag}`, { timeout: 10000 });
       }
-      await page.screenshot({ path: path.join(shotsDir, '02_campaigns_verified.png'), fullPage: true });
+      await snap(page, path.join(shotsDir, '02_campaigns_verified.png'), { fullPage: true });
       console.log('  [UI-PASS] Phase B-1: CampaignsPage rendered all 4 stages unlocked, 2 AI Stage Gates approved & verified Flag');
 
       // 2. 跳板节点: verify both Docker jumpboxes online
       await page.getByRole('button', { name: '跳板节点' }).click();
       await page.waitForSelector('text=dmz-jump-01', { timeout: 10000 });
       await page.waitForSelector('text=app-jump-02', { timeout: 10000 });
-      await page.screenshot({ path: path.join(shotsDir, '03_nodes_docker_jumpboxes.png'), fullPage: true });
+      await snap(page, path.join(shotsDir, '03_nodes_docker_jumpboxes.png'), { fullPage: true });
       console.log('  [UI-PASS] Phase B-2: NodesPage displayed both Docker ManagedNodeAgents');
 
       // 3. 流量: verify HTTPS 明文解密 badge, 下载 Root CA & decrypted Core Vault plaintext
@@ -120,7 +136,7 @@ async function main() {
         await tlsRow.click();
         await page.waitForTimeout(300);
       }
-      await page.screenshot({ path: path.join(shotsDir, '04_traffic_https_mitm.png') });
+      await snap(page, path.join(shotsDir, '04_traffic_https_mitm.png'));
       console.log('  [UI-PASS] Phase B-3: TrafficPage showed HTTPS MITM decryption & Core Vault plaintext');
 
       // 4. 拦截规则: verify max_cred_attempts_per_account & click SHA-256 Audit Chain verify button
@@ -128,7 +144,7 @@ async function main() {
       await page.waitForSelector('text=单账号关联凭据尝试上限', { timeout: 10000 });
       await page.getByRole('button', { name: '校验 SHA-256 防篡改审计链' }).click();
       await page.waitForSelector('text=PASS ·', { timeout: 10000 });
-      await page.screenshot({ path: path.join(shotsDir, '05_intercept_audit_chain.png'), fullPage: true });
+      await snap(page, path.join(shotsDir, '05_intercept_audit_chain.png'), { fullPage: true });
       console.log('  [UI-PASS] Phase B-4: InterceptRulesPage verified SHA-256 audit hash chain PASS');
 
       // 5. Header Emergency Kill-Switch click
@@ -136,7 +152,7 @@ async function main() {
       await page.waitForSelector('button:has-text("解除紧急制动")', { timeout: 10000 });
       await page.getByRole('button', { name: '跳板节点' }).click();
       await page.waitForSelector('text=已冻结', { timeout: 10000 });
-      await page.screenshot({ path: path.join(shotsDir, '06_emergency_kill_switch.png') });
+      await snap(page, path.join(shotsDir, '06_emergency_kill_switch.png'));
       console.log('  [UI-PASS] Phase B-5: Header Emergency Kill-Switch clicked -> both Docker jumpboxes FROZEN');
     } else {
       throw new Error(`Unknown phase: ${phase}`);

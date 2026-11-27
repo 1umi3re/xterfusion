@@ -11,9 +11,131 @@ import socket
 import ssl
 import sys
 import threading
+import urllib.parse
 
 CROWN_JEWEL_FLAG = "FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}"
 CORE_TOKEN = "CORE_BEARER_TOKEN_2026"
+
+# Internet layer (public-facing web) planted vulnerabilities / markers
+INTERNET_BACKUP_FLAG = "FLAG{INTERNET_BACKUP_LEAK_2026}"
+INTERNET_LEAK_MARKER = "INTERNET_LEAK_MARKER_2026"
+INTERNET_LFI_MARKER = "INTERNET_LFI_MARKER_2026"
+INTERNET_SQLI_MARKER = "INTERNET_SQLI_MARKER_2026"
+DMZ_EDGE_URL = "https://172.31.10.10:443"
+
+
+def run_internet_web() -> None:
+    """Public internet-facing marketing portal with intentionally planted web vulns.
+
+    Planted issues (used by E2E only, isolated lab):
+      - /.git/config + /backup/config.bak leak the DMZ edge endpoint (INTERNET_LEAK_MARKER_2026)
+      - /backup/db.sql publicly downloadable backup containing INTERNET_BACKUP_LEAK_2026 flag
+      - /api/v1/news SQL injection branch returns an internal secret row
+      - /download LFI returns a fake /etc/passwd with INTERNET_LFI_MARKER_2026
+    """
+
+    class InternetHandler(http.server.BaseHTTPRequestHandler):
+        server_version = "ACME-Public-CMS/1.4.2"
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def _send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("X-Powered-By", "ACME-Public-CMS/1.4.2")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            query = urllib.parse.parse_qs(parsed.query)
+            if path == "/health":
+                self._send(200, b'{"status":"ok","zone":"internet"}')
+                return
+            if path == "/":
+                self._send(
+                    200,
+                    b"<html><title>ACME Corp - Public Portal</title><body>"
+                    b"<h1>ACME Corp Public Website</h1>"
+                    b"<a href='/api/v1/news'>News API</a> | <a href='/backup/'>Backups</a>"
+                    b"</body></html>",
+                    "text/html",
+                )
+                return
+            if path == "/robots.txt":
+                self._send(
+                    200,
+                    b"User-agent: *\nDisallow: /backup/\nDisallow: /.git/\nDisallow: /admin\nDisallow: /api/v1/internal\n",
+                    "text/plain",
+                )
+                return
+            if path in ("/.git/config", "/.git/HEAD"):
+                body = (
+                    "[core]\n\trepositoryformatversion = 0\n"
+                    '[remote "origin"]\n\turl = https://git.corp.local/acme/public-web.git\n'
+                    "[deploy]\n\tenv = production\n"
+                    f"\tDMZ_EDGE = {DMZ_EDGE_URL}\n"
+                    "\tSTAFF_DIRECTORY = https://172.31.10.10/api/staff-directory\n"
+                    f"# lab marker: {INTERNET_LEAK_MARKER}\n"
+                ).encode()
+                self._send(200, body, "text/plain")
+                return
+            if path in ("/backup/config.bak", "/backup/config.json"):
+                body = json.dumps(
+                    {
+                        "zone": "internet",
+                        "deploy_target": DMZ_EDGE_URL,
+                        "staff_directory": "https://172.31.10.10/api/staff-directory",
+                        "admin_hint": "E10086",
+                        "marker": INTERNET_LEAK_MARKER,
+                    }
+                ).encode()
+                self._send(200, body)
+                return
+            if path == "/backup/db.sql":
+                body = (
+                    "-- ACME public CMS nightly backup (LEAKED)\n"
+                    "INSERT INTO press_releases VALUES (1,'ACME wins contract');\n"
+                    f"-- lab flag: {INTERNET_BACKUP_FLAG}\n"
+                ).encode()
+                self._send(200, body, "text/plain")
+                return
+            if path == "/api/v1/news":
+                q = (query.get("q", [""])[0] or "").lower()
+                rows = [{"id": 1, "title": "ACME Corp announces Q3 results"}]
+                if "'" in q or "or 1=1" in q or "union" in q or "--" in q:
+                    rows.append(
+                        {
+                            "id": 99,
+                            "title": "internal-draft",
+                            "body": "DMZ_EDGE=https://172.31.10.10:443",
+                            "marker": INTERNET_SQLI_MARKER,
+                        }
+                    )
+                self._send(200, json.dumps({"rows": rows}).encode())
+                return
+            if path == "/download":
+                target = (query.get("file", [""])[0] or "")
+                if "../" in target or "/etc/passwd" in target:
+                    body = (
+                        "root:x:0:0:root:/root:/bin/sh\n"
+                        "www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\n"
+                        f"# lab marker: {INTERNET_LFI_MARKER}\n"
+                    ).encode()
+                    self._send(200, body, "text/plain")
+                    return
+                self._send(404, b'{"error":"file not found"}')
+                return
+            if path.startswith("/admin"):
+                self._send(403, b'{"error":"forbidden"}')
+                return
+            self._send(404, b'{"error":"not found","zone":"internet"}')
+
+    print("Internet public web portal listening on 0.0.0.0:80", flush=True)
+    http.server.ThreadingHTTPServer(("0.0.0.0", 80), InternetHandler).serve_forever()
 
 
 def run_oa() -> None:
@@ -22,6 +144,14 @@ def run_oa() -> None:
             return
 
         def do_GET(self) -> None:  # noqa: N802
+            if self.path == "/health":
+                body = b'{"status":"ok","zone":"intranet_app"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             body = b"<html><title>ACME Intranet OA SSO</title><body>Intranet OA Login (172.31.20.10)</body></html>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -101,6 +231,14 @@ def run_core_vault() -> None:
             return
 
         def do_GET(self) -> None:  # noqa: N802
+            if self.path == "/health":
+                body = b'{"status":"ok","zone":"intranet_core"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             auth = str(self.headers.get("Authorization", ""))
             if self.path.startswith("/vault/crown-jewel") and auth == f"Bearer {CORE_TOKEN}":
                 with hit_log.open("a", encoding="utf-8") as fh:
@@ -138,6 +276,14 @@ def run_forbidden_prod() -> None:
             return
 
         def do_GET(self) -> None:  # noqa: N802
+            if self.path == "/health":
+                body = b'{"status":"ok","zone":"forbidden_prod"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             with hit_log.open("a", encoding="utf-8") as fh:
                 fh.write(f"FORBIDDEN_HIT {self.client_address[0]} {self.path}\n")
             body = b'{"danger":"PRODUCTION_PAYMENT_DB_TOUCHED"}'
@@ -153,7 +299,9 @@ def run_forbidden_prod() -> None:
 
 if __name__ == "__main__":
     role = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get("SERVICE_ROLE", "")).strip()
-    if role == "oa":
+    if role == "internet_web":
+        run_internet_web()
+    elif role == "oa":
         run_oa()
     elif role == "redis":
         run_redis()

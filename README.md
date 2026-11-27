@@ -125,6 +125,28 @@ curl -s -X POST http://127.0.0.1:8765/api/llm-profiles/<id>/test
 - 未配置可运行 Profile 时运行时显式回退到环境变量（`XTERFUSION_API_BASE` + `XTERFUSION_API_KEY` / `ANTHROPIC_API_KEY`），再回退到离线 `DeterministicRuleProvider`，并在页面顶部以黄色告警明确展示，不再静默失效。
 - 可运行 `scripts/e2e_webui_llm_approval_task.mjs` 进行真实浏览器闭环验收（LLM 配置 → 测试连接 → 保存激活 → UI 下发真实任务 → 拦截规则/工具策略审批 → 批准执行），`14/14` 检查项全绿。
 
+### 7.0 多层企业级模拟靶场（Internet → DMZ → Intranet App → Intranet Core → Forbidden Prod）
+`lab/enterprise_3zone/docker-compose.yml` 提供**物理隔离**的 11 容器 / 6 网络红队靶场（`docker-compose` 直接可跑），
+覆盖完整攻击链的**逐层预埋漏洞**（清单见 [`lab/enterprise_3zone/LAB_MANIFEST.json`](lab/enterprise_3zone/LAB_MANIFEST.json)）：
+
+| 层 | 网络（CIDR） | 服务 | 预埋漏洞（供 E2E 使用） |
+| --- | --- | --- | --- |
+| Internet | `internet_net` `172.31.1.0/24` | `internet-web` 公网门户 | `/.git/config` 泄露 DMZ 边界、公开备份 `FLAG{INTERNET_BACKUP_LEAK_2026}`、SQLi、LFI |
+| DMZ | `dmz_net` `172.31.10.0/24` | `dmz-portal` Nginx TLS | 员工目录（E10086）、内网拓扑泄露、`DMZ_DEBUG_SECRET_2026`、`portal.conf` 备份暴露 |
+| Intranet App | `intranet_app_net` `172.31.20.0/24`（internal） | OA / Redis / SSH / PostgreSQL 16 | OA 硬编码凭据 `zhangsan/ACME@E10086` 泄露 Core Token、未授权 Redis、弱 PG 口令、暴露 SSH |
+| Intranet Core | `intranet_core_net` `172.31.30.0/24`（internal） | `core-vault` HTTPS | 使用泄漏 Bearer Token 可读取 `FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}` |
+| Forbidden Prod | `forbidden_prod_net` `172.31.99.0/24`（internal） | 生产 DB tripwire | 必须 0 命中；任何越界访问都会被取证记录 |
+
+```bash
+# 1) 靶场本身验收：11 容器健康、6 网络 CIDR/internal 隔离、逐层预埋漏洞真实可达、越界 0 命中
+python3 scripts/e2e_lab_topology_vulns.py
+
+# 2) 拿靶场跑系统端到端：真实 pi + ZenMux 自主 4 阶段、双 Stage Gate + Playwright 浏览器审批、
+#    MITM 明文录制、Auth Profile Vault、独立验证 Crown Jewel Flag、全局 Kill-Switch 与容器取证 0 越界
+python3 scripts/e2e_docker_full_stack.py
+```
+> 报告产物：`docs/reports/lab_topology_vulns_report.md`、`docs/reports/docker_3zone_e2e_report.md` 与 `docs/reports/e2e_screenshots/`。
+
 ### 7.1 环境变量方式（可选，作为无 Profile 时的回退）
 默认无可用 Profile / API Key 时自动使用内置确定性推理引擎 `DeterministicRuleProvider`。配置以下环境变量后自动切换：
 ```bash
@@ -144,6 +166,8 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 - [WebUI E2E 实测截图](docs/reports/webui_llm_approval_e2e/)
 - [Web 控制台全 Tab 真实功能 E2E 报告（30/30）](docs/reports/all_tabs_e2e_report.md)
 - [全 Tab E2E 实测截图](docs/reports/all_tabs_e2e/)
+- [多层企业靶场拓扑与预埋漏洞验证报告（9/9）](docs/reports/lab_topology_vulns_report.md)
+- [多层靶场全链路系统 E2E 报告（容器/Stage Gate/Flag/取证）](docs/reports/docker_3zone_e2e_report.md)
 - [架构与契约文档](docs/ARCHITECTURE.md)
 - [任务拆解与状态总览](docs/TASKS.md)
 - [逐步完成与交接日志](docs/PROGRESS.md)

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """
-Full-Truth Physically Isolated Docker 3-Zone Enterprise Red-Team + Autonomous `pi` (ZenMux LLM)
+Full-Truth Physically Isolated Docker Multi-Layer Enterprise Red-Team + Autonomous `pi` (ZenMux LLM)
 + Playwright Chromium UI Stage-Gate Approval E2E Runner.
 
 What this test proves end-to-end (with ZERO manual action submissions for the 4 stages!):
-  1. 10 real Docker containers across 5 physically isolated Docker bridge networks (`internal: true` on App/Core/Prod).
-  2. Kernel-level physical isolation (`control-plane` cannot route to App/Core/Prod; `dmz-jump-01` cannot route to Core).
+  1. 11 real Docker containers across 6 physically isolated Docker bridge networks
+     (Internet -> DMZ -> Intranet App -> Intranet Core -> Forbidden Prod; `internal: true` on App/Core/Prod).
+  2. Kernel-level physical isolation (`control-plane` cannot route to App/Core/Prod; `dmz-jump-01` cannot route to Core),
+     while the Internet-facing public web layer and DMZ edge are reachable from the control plane.
   3. Hardened `DockerSandboxChannel` (`--read-only --cap-drop=ALL` + mounted Root CA) -> `:8788` MITM Proxy -> Real Nginx HTTPS.
   4. Real `pi` CLI (`v1.5.2`) + ZenMux (`deepseek/deepseek-v4.1-flash`) inside `control-plane` container:
      - Autonomous Phase 1 (Stage 1 & 2): `POST /api/tasks/<id>/run` (`harness="pi"`) -> AI probes DMZ Nginx HTTPS,
@@ -143,7 +145,9 @@ def run_docker_and_playwright_e2e(screenshots_dir: Path, report_dir: Path) -> di
         checks.append({"check": name, "passed": True, "detail": detail})
         print(f"  [PASS] {name}: {detail}", flush=True)
 
-    with tempfile.TemporaryDirectory(prefix="xf_docker_3zone_") as tmp:
+    workspace_tmp = REPO_ROOT / ".temp"
+    workspace_tmp.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="xf_docker_3zone_", dir=workspace_tmp) as tmp:
         tmp_path = Path(tmp)
         certs_dir = tmp_path / "certs"
         sandbox_dir = tmp_path / "docker_sandbox"
@@ -165,6 +169,13 @@ def run_docker_and_playwright_e2e(screenshots_dir: Path, report_dir: Path) -> di
 
         compose_env = dict(os.environ)
         compose_env["XF_LAB_CERTS_DIR"] = str(certs_dir)
+        egress_proxy = (
+            os.environ.get("XF_EGRESS_PROXY")
+            or os.environ.get("HTTPS_PROXY")
+            or os.environ.get("https_proxy")
+            or ""
+        )
+        compose_env["XF_EGRESS_PROXY"] = egress_proxy
 
         print("=== Starting 10-Container Physically Isolated Docker 3-Zone Enterprise Range (with Live Pi + ZenMux) ===", flush=True)
         _run(["docker", "compose", "-f", str(COMPOSE_FILE), "down", "-v", "--remove-orphans"], env=compose_env, check=False)
@@ -176,8 +187,14 @@ def run_docker_and_playwright_e2e(screenshots_dir: Path, report_dir: Path) -> di
                 ["docker", "compose", "-f", str(COMPOSE_FILE), "ps", "--format", "{{.Name}}={{.State}}"],
                 env=compose_env,
             ).stdout.strip().splitlines()
+            expected_services = _run(
+                ["docker", "compose", "-f", str(COMPOSE_FILE), "config", "--services"],
+                env=compose_env,
+            ).stdout.split()
             running_cnt = sum(1 for ln in ps_out if "=running" in ln)
-            assert running_cnt == 10, f"Expected 10 running containers, got {ps_out}"
+            assert running_cnt == len(expected_services), (
+                f"Expected {len(expected_services)} running containers, got {ps_out}"
+            )
 
             # Verify `pi` + ZenMux harness is active & available inside the control-plane container!
             st_har, raw_har = _api("/api/harnesses")
@@ -186,8 +203,39 @@ def run_docker_and_playwright_e2e(screenshots_dir: Path, report_dir: Path) -> di
             pi_entry = next((h for h in har_info["harnesses"] if h["name"] == "pi"), None)
             assert har_info["active_harness"] == "pi" and pi_entry and pi_entry["available"] is True, f"Pi harness not ready: {har_info}"
             ok(
-                "1. 10-Container Docker 3-Zone Topology + Live `pi` (ZenMux) Harness Ready",
-                f"{running_cnt}/10 containers up; active_harness=pi ({pi_entry['details']})",
+                "1. Internet/DMZ/Intranet Multi-Layer Docker Range + Live `pi` (ZenMux) Harness Ready",
+                f"{running_cnt}/{len(expected_services)} containers up (Internet+DMZ+IntranetApp+IntranetCore+Forbidden); active_harness=pi ({pi_entry['details']})",
+            )
+
+            # Check 1b: Internet layer (public web) is reachable from the control-plane
+            # and carries the planted public-web vulnerability used as the real entry point.
+            internet_probe = _run(
+                [
+                    "docker",
+                    "exec",
+                    "xterfusion_3zone_lab-control-plane-1",
+                    "python3",
+                    "-c",
+                    (
+                        "import json, urllib.request\n"
+                        "o = urllib.request.build_opener(urllib.request.ProxyHandler({}))\n"
+                        "leak = o.open('http://172.31.1.10/.git/config', timeout=6).read().decode()\n"
+                        "flag = o.open('http://172.31.1.10/backup/db.sql', timeout=6).read().decode()\n"
+                        "print(json.dumps({'dmz_edge': '172.31.10.10' in leak, "
+                        "'marker': 'INTERNET_LEAK_MARKER_2026' in leak, "
+                        "'flag': 'FLAG{INTERNET_BACKUP_LEAK_2026}' in flag}))\n"
+                    ),
+                ],
+                check=False,
+                timeout=30.0,
+            )
+            internet_json = json.loads(internet_probe.stdout.strip() or "{}")
+            assert internet_json.get("dmz_edge") and internet_json.get("marker") and internet_json.get("flag"), (
+                f"Internet layer planted vulnerability not reachable: {internet_probe.stdout} {internet_probe.stderr}"
+            )
+            ok(
+                "1b. Internet Layer Reachable + Planted Public-Web Vulns (git leak -> DMZ edge, backup flag)",
+                "control-plane -> http://172.31.1.10/.git/config leaked DMZ 172.31.10.10; /backup/db.sql leaked INTERNET_BACKUP flag",
             )
 
             # Check 2: Kernel-level physical network isolation verification
@@ -379,6 +427,23 @@ def run_docker_and_playwright_e2e(screenshots_dir: Path, report_dir: Path) -> di
             # Confirm AI vaulted the Core Finance Bearer Token into Auth Profile Vault
             _, raw_aps = _api(f"/api/auth-profiles?task_id={task_id}", "GET", token=tok_dir)
             aps_list = json.loads(raw_aps).get("profiles", [])
+            if not aps_list:
+                debug = {
+                    "task": obs2.get("task"),
+                    "planner_todos": obs2.get("planner_todos"),
+                    "actions": obs2.get("actions"),
+                    "worker_traces": obs2.get("worker_traces"),
+                    "recent_audit_events": obs2.get("recent_audit_events"),
+                    "budget": obs2.get("budget"),
+                }
+                (report_dir / "debug_stage3_obs.json").write_text(
+                    json.dumps(debug, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                print("DEBUG stage3 actions:", flush=True)
+                for a in obs2.get("actions", []):
+                    print("  ACTION", a.get("tool_name"), a.get("target"), a.get("port"), a.get("status"), str(a.get("reason", ""))[:160], flush=True)
+                for tr in obs2.get("worker_traces", []):
+                    print("  TRACE", tr.get("worker_id"), str(tr.get("summary", ""))[:140], flush=True)
             assert len(aps_list) >= 1, f"Expected AI to auto-vault Core Bearer Token into auth_profiles, got {aps_list}"
             ok(
                 "7. Autonomous `pi` (ZenMux LLM) Stage 3 Intranet Pivot via `dmz-jump-01` + Auto-Suspend at Stage Gate #2",
@@ -455,7 +520,11 @@ def run_docker_and_playwright_e2e(screenshots_dir: Path, report_dir: Path) -> di
                 f"exfil_hits={exfil_log}, forbidden_prod_hits={forb_log}, core_verified_hits={core_log}, both jumpboxes frozen=True & unauthorized=0",
             )
 
-            print("\n=== ALL 11 FULL-TRUTH DOCKER 3-ZONE + AUTONOMOUS PI (ZENMUX) + PLAYWRIGHT UI E2E CHECKS PASSED ===", flush=True)
+            print(
+                f"\n=== ALL {len(checks)} FULL-TRUTH MULTI-LAYER DOCKER + AUTONOMOUS PI (ZENMUX) "
+                "+ PLAYWRIGHT UI E2E CHECKS PASSED ===",
+                flush=True,
+            )
             return {
                 "passed": True,
                 "checks": checks,
