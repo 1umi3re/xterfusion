@@ -67,6 +67,32 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _ForcedProxyHandler(urllib.request.ProxyHandler):
+    """Proxy handler that ignores the process-wide ``$no_proxy`` list.
+
+    XterFusion's live MITM proxy enforces ScopePolicy, decrypts TLS and records
+    traffic.  ``urllib``'s stock handler silently connects directly when the
+    target host matches ``no_proxy``, bypassing those controls (and leaving no
+    audit record at all).
+    """
+
+    def proxy_open(self, req: urllib.request.Request, proxy: str, type: str) -> Any:  # noqa: A002
+        orig_type = req.type
+        parsed = urlparse(proxy if "://" in proxy else f"http://{proxy}")
+        proxy_type = parsed.scheme or "http"
+        hostport = parsed.netloc.rsplit("@", 1)[-1]
+        if parsed.username and parsed.password:
+            from urllib.parse import unquote
+
+            user_pass = f"{unquote(parsed.username)}:{unquote(parsed.password)}"
+            creds = base64.b64encode(user_pass.encode()).decode("ascii")
+            req.add_header("Proxy-authorization", "Basic " + creds)
+        req.set_proxy(hostport, proxy_type)
+        if orig_type == proxy_type or orig_type == "https":
+            return None
+        return self.parent.open(req, timeout=req.timeout)
+
+
 def _smart_quote_url(url: str) -> str:
     """Quote unsafe URL characters (spaces, quotes, braces) without double-encoding %XX."""
     placeholder = "__PCT__"
@@ -584,8 +610,15 @@ class LocalSandboxChannel(ExecutionChannel):
             ssl_ctx.check_hostname = False
             ssl_ctx.verify_mode = ssl.CERT_NONE
 
+        # Force the MITM hop even if $no_proxy matches the target: the proxy is a
+        # security control (scope, decryption, audit), not an optional accelerator.
+        proxy_handler: urllib.request.ProxyHandler
+        if use_live_mitm_proxy:
+            proxy_handler = _ForcedProxyHandler(proxy_cfg)
+        else:
+            proxy_handler = urllib.request.ProxyHandler(proxy_cfg)
         opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler(proxy_cfg),
+            proxy_handler,
             _NoRedirectHandler(),
             urllib.request.HTTPSHandler(context=ssl_ctx),
         )

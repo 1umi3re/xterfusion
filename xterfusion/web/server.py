@@ -1737,17 +1737,30 @@ class WebConsoleServer:
                         return
                     now = utc_now_iso()
                     with app.store.transaction() as conn:
-                        if body.get("activate"):
+                        if body.get("activate") or body.get("is_active") is True:
                             conn.execute("UPDATE llm_profiles SET is_active = 0")
                             conn.execute(
                                 "UPDATE llm_profiles SET is_active = 1, updated_at = ? WHERE profile_id = ?",
                                 (now, pid),
                             )
-                        else:
+                        field_keys = {
+                            "name",
+                            "provider_format",
+                            "model_id",
+                            "base_url",
+                            "proxy_url",
+                            "api_key",
+                            "rate_limit_rps",
+                            "rate_limit_rpm",
+                            "context_window_k",
+                            "thinking_mode",
+                            "thinking_effort",
+                        }
+                        if any(k in body for k in field_keys):
                             raw_key = str(body.get("api_key", "")).strip()
                             masked = (
                                 f"{raw_key[:6]}...{raw_key[-4:]}"
-                                if len(raw_key) > 10
+                                if len(raw_key) > 10 and "..." not in raw_key
                                 else existing["api_key_masked"]
                             )
                             conn.execute(

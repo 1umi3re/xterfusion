@@ -1,0 +1,968 @@
+{
+  "base_url": "http://127.0.0.1:34179",
+  "total_checks": 87,
+  "passed_checks": 87,
+  "all_passed": true,
+  "results": [
+    {
+      "endpoint": "GET /",
+      "description": "SPA index.html entry",
+      "passed": true,
+      "detail": "status=200, bytes=427"
+    },
+    {
+      "endpoint": "GET /assets/*.js",
+      "description": "Compiled Vite React bundle",
+      "passed": true,
+      "detail": "path=/assets/index-DN78Tcbz.js, bytes=483293"
+    },
+    {
+      "endpoint": "GET /api/health",
+      "description": "System health & SPA build readiness",
+      "passed": true,
+      "detail": "version=0.5.0, spa_built=True"
+    },
+    {
+      "endpoint": "OPTIONS /api/*",
+      "description": "CORS preflight (204 + Access-Control-Allow-Origin)",
+      "passed": true,
+      "detail": "status=204, allow_origin=*"
+    },
+    {
+      "endpoint": "GET /api/harnesses",
+      "description": "4 Agent Harnesses probe (SystemInfo)",
+      "passed": true,
+      "detail": "active=native, harnesses=['claude', 'dsh', 'native', 'pi']"
+    },
+    {
+      "endpoint": "GET /api/auth/me",
+      "description": "Current session profile",
+      "passed": true,
+      "detail": "role=director"
+    },
+    {
+      "endpoint": "POST /api/auth/login",
+      "description": "4-Role RBAC login + bad password 401",
+      "passed": true,
+      "detail": "roles=['director', 'red_operator', 'safety_officer', 'blue_observer'], bad_pwd_status=401"
+    },
+    {
+      "endpoint": "POST /api/auth/logout",
+      "description": "Session token logout revocation",
+      "passed": true,
+      "detail": "logged_out=True"
+    },
+    {
+      "endpoint": "GET /api/overview",
+      "description": "Global dashboard overview aggregation",
+      "passed": true,
+      "detail": "tasks=12, findings=11"
+    },
+    {
+      "endpoint": "GET /api/logs",
+      "description": "System audit log stream",
+      "passed": true,
+      "detail": "logs_count=247"
+    },
+    {
+      "endpoint": "GET /api/audit/verify-chain",
+      "description": "SHA-256 tamper-evident audit hash chain verification (full coverage)",
+      "passed": true,
+      "detail": "valid=True, checked=247/247, unchained=0"
+    },
+    {
+      "endpoint": "GET /api/tasks",
+      "description": "List all tasks with coverage & token metrics",
+      "passed": true,
+      "detail": "count=12"
+    },
+    {
+      "endpoint": "POST /api/tasks",
+      "description": "Create task + iEASM asset import",
+      "passed": true,
+      "detail": "task_id=task_183d9708102d, status=pending"
+    },
+    {
+      "endpoint": "GET /api/tasks/<id>/stream",
+      "description": "Real-time SSE event stream (text/event-stream)",
+      "passed": true,
+      "detail": "frames_captured=4"
+    },
+    {
+      "endpoint": "POST /api/tasks/<id>/steer",
+      "description": "Inject Human Steering Hint",
+      "passed": true,
+      "detail": "hint_id=hint_1a85f817ee52"
+    },
+    {
+      "endpoint": "POST /api/tasks/<id>/actions",
+      "description": "Submit controlled tool action via ExecutionBroker",
+      "passed": true,
+      "detail": "action_id=act_2334461641da, status=succeeded, evidence_hash=333a5fd7ed0f"
+    },
+    {
+      "endpoint": "POST /api/tasks/<id>/findings",
+      "description": "Submit finding + IndependentVerifier replay",
+      "passed": true,
+      "detail": "node_id=fin_752c2114eded, verdict=verified"
+    },
+    {
+      "endpoint": "GET /api/tasks/<id>",
+      "description": "Full dual-graph task observation (drives 8 workbench sub-tabs)",
+      "passed": true,
+      "detail": "nodes=1, traffic=2"
+    },
+    {
+      "endpoint": "POST /api/tasks/demo-run",
+      "description": "Launch self-contained live demo task",
+      "passed": true,
+      "detail": "demo_task_id=task_35784313c49c"
+    },
+    {
+      "endpoint": "GET /api/evidence/<sha256>",
+      "description": "Retrieve & verify content-addressed SHA-256 artifact",
+      "passed": true,
+      "detail": "integrity_ok=True, bytes=1360"
+    },
+    {
+      "endpoint": "GET /api/proxy/status",
+      "description": "Scheme B MITM proxy status & TLS Root CA metadata",
+      "passed": true,
+      "detail": "port=58205, captured=None"
+    },
+    {
+      "endpoint": "PATCH /api/proxy/status",
+      "description": "Update proxy recording state & per-host RPS limit",
+      "passed": true,
+      "detail": "updated_rps=25.0"
+    },
+    {
+      "endpoint": "GET /api/proxy/traffic",
+      "description": "List plaintext proxy traffic (+ ?task_id= and ?blocked=1 filters)",
+      "passed": true,
+      "detail": "task_traffic=2, blocked_traffic=0"
+    },
+    {
+      "endpoint": "GET /api/proxy/ca-cert",
+      "description": "Download XterFusion Root CA PEM certificate",
+      "passed": true,
+      "detail": "pem_bytes=1257"
+    },
+    {
+      "endpoint": "GET /api/tools",
+      "description": "List all 11 controlled tool contracts (including 5 intranet tools)",
+      "passed": true,
+      "detail": "total_tools=11"
+    },
+    {
+      "endpoint": "PATCH /api/tools/<tool_name>",
+      "description": "Update tool default policy / enabled state",
+      "passed": true,
+      "detail": "tool=dns_enum, decision=ask"
+    },
+    {
+      "endpoint": "POST /api/scripts",
+      "description": "Write & commit sandbox script v1 -> v2 to Git repository",
+      "passed": true,
+      "detail": "script_id=scr_96102428ceeb, v=2, commit=b32f1b796b"
+    },
+    {
+      "endpoint": "GET /api/scripts",
+      "description": "List Git-managed sandbox scripts",
+      "passed": true,
+      "detail": "scripts_count=1"
+    },
+    {
+      "endpoint": "GET /api/scripts/<script_id>/versions",
+      "description": "List script Git commit history & unified diffs",
+      "passed": true,
+      "detail": "versions=2, has_diff=True"
+    },
+    {
+      "endpoint": "GET /api/rules",
+      "description": "List prioritized intercept rules",
+      "passed": true,
+      "detail": "rules_count=9"
+    },
+    {
+      "endpoint": "POST /api/rules",
+      "description": "Create custom priority intercept rule",
+      "passed": true,
+      "detail": "rule_id=rule_86030f44980d"
+    },
+    {
+      "endpoint": "PATCH /api/rules/<rule_id>",
+      "description": "Edit & toggle intercept rule",
+      "passed": true,
+      "detail": "priority=11"
+    },
+    {
+      "endpoint": "GET /api/approvals",
+      "description": "List HITL approval cards (with ?status= & ?task_id= filters)",
+      "passed": true,
+      "detail": "task_approvals=4"
+    },
+    {
+      "endpoint": "POST /api/approvals/<id>/decide",
+      "description": "All 4 HITL approval decision modes + auto action resume",
+      "passed": true,
+      "detail": "modes=['approve_once', 'approve_with_params', 'reject_and_steer', 'approve_and_whitelist_task']"
+    },
+    {
+      "endpoint": "DELETE /api/rules/<rule_id>",
+      "description": "Delete intercept rule",
+      "passed": true,
+      "detail": "deleted=True"
+    },
+    {
+      "endpoint": "GET /api/asset-acl",
+      "description": "List per-asset ACL overrides",
+      "passed": true,
+      "detail": "count=0"
+    },
+    {
+      "endpoint": "POST /api/asset-acl",
+      "description": "Create asset ACL rule",
+      "passed": true,
+      "detail": "acl_id=acl_35106f282acf"
+    },
+    {
+      "endpoint": "DELETE /api/asset-acl/<acl_id>",
+      "description": "Delete asset ACL rule",
+      "passed": true,
+      "detail": "deleted=True"
+    },
+    {
+      "endpoint": "GET /api/resource-policy",
+      "description": "Get 4D Resource Governor policy & anti-lockout threshold",
+      "passed": true,
+      "detail": "max_cred_attempts=3"
+    },
+    {
+      "endpoint": "PATCH /api/resource-policy",
+      "description": "Update 4D Resource Governor & credential attempt ceiling",
+      "passed": true,
+      "detail": "updated_cred_limit=4"
+    },
+    {
+      "endpoint": "POST /api/system/emergency-stop",
+      "description": "Global Emergency Kill-Switch activate & release",
+      "passed": true,
+      "detail": "activated=True -> released=False"
+    },
+    {
+      "endpoint": "GET /api/campaigns",
+      "description": "List multi-stage Red-Team campaigns",
+      "passed": true,
+      "detail": "campaigns=0"
+    },
+    {
+      "endpoint": "POST /api/campaigns",
+      "description": "Create 4-stage Red-Team campaign",
+      "passed": true,
+      "detail": "campaign_id=cmp_571362603e4f"
+    },
+    {
+      "endpoint": "GET /api/campaigns/<id>",
+      "description": "Get campaign details, stage gates & zone scopes",
+      "passed": true,
+      "detail": "stage=stage_1_recon"
+    },
+    {
+      "endpoint": "POST /api/campaigns/<id>/attach-task",
+      "description": "Attach task to campaign",
+      "passed": true,
+      "detail": "task_ids=['task_183d9708102d']"
+    },
+    {
+      "endpoint": "POST /api/campaigns/<id>/stage-gates",
+      "description": "Submit Stage Gate cross-zone unlock request",
+      "passed": true,
+      "detail": "gate_id=gate_41dc6c66817d"
+    },
+    {
+      "endpoint": "POST /api/stage-gates/<id>/decide",
+      "description": "Approve Stage Gate (with RBAC separation-of-duties 403->200 check)",
+      "passed": true,
+      "detail": "red_operator=403, safety_officer=200"
+    },
+    {
+      "endpoint": "PATCH /api/campaigns/<id>",
+      "description": "Update campaign stage & toggle Blue-Team telemetry slot",
+      "passed": true,
+      "detail": "stage=stage_4_core_verification"
+    },
+    {
+      "endpoint": "POST /api/campaigns/<id>/blue-alerts",
+      "description": "Blue-Team webhook slot (default-OFF 403 -> enabled 201)",
+      "passed": true,
+      "detail": "off_status=403, on_status=201, alert_id=blu_413d8fe15a7d"
+    },
+    {
+      "endpoint": "GET /api/campaigns/<id>/report",
+      "description": "Export Enterprise Red-Team Drill Report (json / md / html)",
+      "passed": true,
+      "detail": "json=200, md_bytes=1346, html_bytes=3627"
+    },
+    {
+      "endpoint": "DELETE /api/campaigns/<id>",
+      "description": "Delete disposable test campaign",
+      "passed": true,
+      "detail": "deleted=True"
+    },
+    {
+      "endpoint": "GET /api/nodes",
+      "description": "List managed intranet jumpbox nodes",
+      "passed": true,
+      "detail": "nodes_count=0"
+    },
+    {
+      "endpoint": "POST /api/nodes",
+      "description": "Register managed intranet jumpbox node",
+      "passed": true,
+      "detail": "node_id=node_e2e_api_jumpbox, status=online"
+    },
+    {
+      "endpoint": "POST /api/nodes/<id>/heartbeat",
+      "description": "Probe live ManagedNodeAgent /health heartbeat",
+      "passed": true,
+      "detail": "status=online"
+    },
+    {
+      "endpoint": "POST /api/nodes/<id>/freeze",
+      "description": "Freeze & unfreeze jumpbox node execution",
+      "passed": true,
+      "detail": "frozen=True -> unfrozen=False"
+    },
+    {
+      "endpoint": "DELETE /api/nodes/<id>",
+      "description": "Delete disposable jumpbox node",
+      "passed": true,
+      "detail": "deleted=True"
+    },
+    {
+      "endpoint": "POST /api/auth-profiles",
+      "description": "Create masked credential/auth profile",
+      "passed": true,
+      "detail": "profile_id=authp_269fbb69c86a, preview=Bear...ret"
+    },
+    {
+      "endpoint": "GET /api/auth-profiles",
+      "description": "List masked auth profiles (without leaking plaintext secret)",
+      "passed": true,
+      "detail": "count=1"
+    },
+    {
+      "endpoint": "GET /api/enterprises",
+      "description": "List enterprise asset spaces",
+      "passed": true,
+      "detail": "count=2"
+    },
+    {
+      "endpoint": "POST /api/enterprises",
+      "description": "Create enterprise asset space",
+      "passed": true,
+      "detail": "enterprise_id=ent_9e6854d98f44"
+    },
+    {
+      "endpoint": "PATCH /api/enterprises/<id>",
+      "description": "Append target to enterprise scope",
+      "passed": true,
+      "detail": "targets=['127.0.0.1', 'e2e.corp.local', '10.20.10.50']"
+    },
+    {
+      "endpoint": "DELETE /api/enterprises/<id>",
+      "description": "Delete disposable enterprise space",
+      "passed": true,
+      "detail": "deleted=True"
+    },
+    {
+      "endpoint": "GET /api/llm-profiles",
+      "description": "List LLM provider profiles",
+      "passed": true,
+      "detail": "count=2, active=llm_zenmux_deepseek"
+    },
+    {
+      "endpoint": "POST /api/llm-profiles",
+      "description": "Create new LLM profile",
+      "passed": true,
+      "detail": "profile_id=llm_2cd0e7dfaeec"
+    },
+    {
+      "endpoint": "PATCH /api/llm-profiles/<id>",
+      "description": "Activate & update LLM profile fields (is_active + fields)",
+      "passed": true,
+      "detail": "is_active=True, ctx=256K"
+    },
+    {
+      "endpoint": "DELETE /api/llm-profiles/<id>",
+      "description": "Delete disposable LLM profile",
+      "passed": true,
+      "detail": "deleted=True"
+    },
+    {
+      "endpoint": "GET /api/agents",
+      "description": "List builtin & custom security Agent configurations",
+      "passed": true,
+      "detail": "agents_count=5"
+    },
+    {
+      "endpoint": "POST /api/agents",
+      "description": "Create custom Agent role configuration",
+      "passed": true,
+      "detail": "agent_id=agt_33f30fd549e1"
+    },
+    {
+      "endpoint": "DELETE /api/agents/<id>",
+      "description": "Delete custom Agent configuration",
+      "passed": true,
+      "detail": "deleted=True"
+    },
+    {
+      "endpoint": "GET /api/chat/sessions",
+      "description": "List security analysis chat sessions",
+      "passed": true,
+      "detail": "sessions=0"
+    },
+    {
+      "endpoint": "POST /api/chat/sessions",
+      "description": "Create new security chat session",
+      "passed": true,
+      "detail": "session_id=chat_aa580adec4f9"
+    },
+    {
+      "endpoint": "POST /api/chat/sessions/<id>/messages",
+      "description": "Send message & receive context-aware assistant reply with [thinking]",
+      "passed": true,
+      "detail": "messages=2, reply_chars=952"
+    },
+    {
+      "endpoint": "GET /api/chat/sessions/<id>",
+      "description": "Get chat session messages history",
+      "passed": true,
+      "detail": "messages_count=2"
+    },
+    {
+      "endpoint": "DELETE /api/chat/sessions/<id>",
+      "description": "Delete disposable chat session",
+      "passed": true,
+      "detail": "deleted=True"
+    },
+    {
+      "endpoint": "GET /api/collab/overview",
+      "description": "List external security system collaboration adapters & jobs",
+      "passed": true,
+      "detail": "adapters=5, jobs=1"
+    },
+    {
+      "endpoint": "POST /api/collab/jobs/<id>/reconcile",
+      "description": "Reconcile external collaboration job",
+      "passed": true,
+      "detail": "job_id=clb_6611110c95b9, status=None"
+    },
+    {
+      "endpoint": "GET /api/reports",
+      "description": "List benchmark & regression JSON reports",
+      "passed": true,
+      "detail": "reports_count=5"
+    },
+    {
+      "endpoint": "GET /api/reports/<name>",
+      "description": "Fetch single evaluation report bundle by name",
+      "passed": true,
+      "detail": "name=m0_smoke_report"
+    },
+    {
+      "endpoint": "POST /api/benchmarks/run",
+      "description": "Trigger async M0 benchmark evaluation suite",
+      "passed": true,
+      "detail": "job_id=bg_d89150d49d8c"
+    },
+    {
+      "endpoint": "GET /api/benchmarks/jobs & /api/jobs",
+      "description": "List background benchmark & task jobs",
+      "passed": true,
+      "detail": "benchmark_jobs=1, total_jobs=3"
+    },
+    {
+      "endpoint": "GET /api/xbow/benchmarks",
+      "description": "Catalog & filter XBOW validation benchmarks",
+      "passed": true,
+      "detail": "total=6"
+    },
+    {
+      "endpoint": "POST /api/xbow/seed-report",
+      "description": "Sync verified XBOW benchmark tasks from report",
+      "passed": true,
+      "detail": "seeded_count=12"
+    },
+    {
+      "endpoint": "POST /api/xbow/tasks",
+      "description": "XBOW container task launcher validation contract",
+      "passed": true,
+      "detail": "validation_status=400"
+    },
+    {
+      "endpoint": "POST /api/tasks/<id>/run",
+      "description": "Trigger async task orchestrator run",
+      "passed": true,
+      "detail": "job_id=bg_42f6a3686c85"
+    },
+    {
+      "endpoint": "POST /api/tasks/<id>/stop",
+      "description": "Pause/stop task execution",
+      "passed": true,
+      "detail": "status=stopped"
+    },
+    {
+      "endpoint": "DELETE /api/tasks/<id>",
+      "description": "Delete disposable test tasks & cleanup",
+      "passed": true,
+      "detail": "deleted_task=task_183d9708102d"
+    },
+    {
+      "endpoint": "GET /api/audit/verify-chain (post-delete)",
+      "description": "Audit hash chain remains 100% intact after task deletions",
+      "passed": true,
+      "detail": "valid=True, checked=395/395, unchained=0"
+    }
+  ],
+  "playwright_ui": {
+    "url": "http://127.0.0.1:34179",
+    "total_steps": 17,
+    "passed_steps": 17,
+    "page_errors": [],
+    "console_errors": [],
+    "api_5xx_errors": [],
+    "all_passed": true,
+    "steps": [
+      {
+        "name": "00. RBAC Login Modal (Director)",
+        "passed": true,
+        "detail": "Authenticated as director"
+      },
+      {
+        "name": "01. 仪表盘 (DashboardPage)",
+        "passed": true,
+        "detail": "5 KPI cards + Token chart + Activity stream"
+      },
+      {
+        "name": "02. 演练战役 (CampaignsPage)",
+        "passed": true,
+        "detail": "4-stage pipeline + HTML/MD export"
+      },
+      {
+        "name": "03. 对话 (ChatPage)",
+        "passed": true,
+        "detail": "Created session & received [thinking] reply (1 cards)"
+      },
+      {
+        "name": "04a. 任务列表 + 新建任务弹窗 + XBOW 靶场弹窗 (TasksPage List & Modals)",
+        "passed": true,
+        "detail": "List view + CreateTaskModal + LaunchXbowModal verified"
+      },
+      {
+        "name": "04b. 单任务工作台全部 8 个子标签页 (8 Task Detail Sub-Tabs + Human Steering)",
+        "passed": true,
+        "detail": "sessions -> overview -> chain -> findings -> assets -> coverage_graph -> traffic -> approvals"
+      },
+      {
+        "name": "05. 发现汇总 + SHA-256 证据抽屉 (FindingsPage & EvidenceDrawer)",
+        "passed": true,
+        "detail": "integrity_verified=true"
+      },
+      {
+        "name": "06. 流量录制代理与 TLS 解密审计 (TrafficPage)",
+        "passed": true,
+        "detail": "Scheme B MITM badge + Root CA download + blocked filter"
+      },
+      {
+        "name": "07. 资产管理 (AssetsPage CRUD)",
+        "passed": true,
+        "detail": "Created & cleaned up enterprise asset space in UI"
+      },
+      {
+        "name": "08. LLM 配置 (LlmProfilesPage Create/Activate/Save/Delete)",
+        "passed": true,
+        "detail": "Profile create + activate + save + delete verified"
+      },
+      {
+        "name": "09. Agent 管理 (AgentsPage Create & Delete Custom Agent)",
+        "passed": true,
+        "detail": "Created & deleted @pw_e2e_auditor in UI"
+      },
+      {
+        "name": "10. 工具规范 & 受控脚本版本库 (ToolsPage + Git Script Commit)",
+        "passed": true,
+        "detail": "11 tool specs + committed probes/check_service.py to Git VCS"
+      },
+      {
+        "name": "11. 跳板节点 (NodesPage)",
+        "passed": true,
+        "detail": "ManagedNodeAgent list & heartbeat probe"
+      },
+      {
+        "name": "12. 拦截规则 & 资源配额 & 审计哈希链 (InterceptRulesPage)",
+        "passed": true,
+        "detail": "audit_chain_verified=true"
+      },
+      {
+        "name": "13. 审批记录 (ApprovalsPage)",
+        "passed": true,
+        "detail": "Filter tabs & HITL approval cards"
+      },
+      {
+        "name": "14. 系统日志 (LogsPage)",
+        "passed": true,
+        "detail": "Audit log stream + level/tag filters"
+      },
+      {
+        "name": "15. 测评与协同 (BenchmarksPage)",
+        "passed": true,
+        "detail": "4 Harnesses matrix + regression reports"
+      }
+    ]
+  },
+  "generated_at": "2026-11-27T13:37:00+08:00",
+  "mode": "isolated_ephemeral_web_console",
+  "verification_layers": {
+    "A_isolated_api": "Ephemeral WebConsoleServer over a fresh XterFusionApp (RBAC auth, temp SQLite, real ExecutionBroker/verifier/SSE/audit chain/proxy)",
+    "B_playwright_ui": "Headless Chromium walk across all 15 sidebar pages + 8 task-workbench sub-tabs, modals and drawers",
+    "C_live_readonly": "Read-only probe of the running operator server at http://127.0.0.1:8765 (auth_mode=off) including bounded SSE read, CORS preflight and 404 paths"
+  },
+  "route_inventory": {
+    "api_route_patterns": {
+      "GET": 36,
+      "POST": 32,
+      "PATCH": 7,
+      "DELETE": 9,
+      "total": 84
+    },
+    "static_spa_routes": [
+      "GET /",
+      "GET /assets/*.js"
+    ],
+    "cors_preflight": "OPTIONS /api/*",
+    "assertions": {
+      "api": 87,
+      "ui_steps": 17,
+      "live_readonly": 40
+    }
+  },
+  "live_server_probe": {
+    "base_url": "http://127.0.0.1:8765",
+    "total": 40,
+    "passed": 40,
+    "all_passed": true,
+    "checks": [
+      {
+        "endpoint": "GET /api/health",
+        "passed": true,
+        "detail": "200 v=0.5.0 spa=True"
+      },
+      {
+        "endpoint": "GET /api/auth/me",
+        "passed": true,
+        "detail": "200 role=director mode=off"
+      },
+      {
+        "endpoint": "GET /api/harnesses",
+        "passed": true,
+        "detail": "200 active=pi harnesses=[{'name': 'claude', 'available': True, 'mode': 'cli', 'binary_path': '/home/rusmus/.local/bin/claude', 'version': '2.1.328 (Claude Code)', 'details': 'Headless CLI harness ready (/home/rusmus/.local/bin/claude).'}, {'name': 'dsh', 'available': True, 'mode': 'cli', 'binary_path': '/home/rusmus/.nvm/versions/node/v25.8.0/bin/dsh', 'version': '0.2.2-rc.5', 'details': 'Headless CLI harness ready (/home/rusmus/.nvm/versions/node/v25.8.0/bin/dsh).'}, {'name': 'native', 'available': True, 'mode': 'deterministic_offline', 'binary_path': '', 'version': '0.2.0', 'details': 'Built-in XterFusion ReAct & Tool-Calling Harness (always available).'}, {'name': 'pi', 'available': True, 'mode': 'cli:zenmux', 'binary_path': '/home/rusmus/.local/bin/pi', 'version': '1.5.2', 'details': 'Pi CLI ready with ZenMux (deepseek-v4.1-flash-1017 -> deepseek/deepseek-v4.1-flash).'}]"
+      },
+      {
+        "endpoint": "GET /api/overview",
+        "passed": true,
+        "detail": "200 tasks=13 findings=13 assets=55"
+      },
+      {
+        "endpoint": "GET /api/logs",
+        "passed": true,
+        "detail": "200 logs=250"
+      },
+      {
+        "endpoint": "GET /api/audit/verify-chain",
+        "passed": true,
+        "detail": "200 valid=True checked=2/336"
+      },
+      {
+        "endpoint": "GET /api/tasks",
+        "passed": true,
+        "detail": "200 count=13"
+      },
+      {
+        "endpoint": "GET /api/rules",
+        "passed": true,
+        "detail": "200 rules=9"
+      },
+      {
+        "endpoint": "GET /api/approvals",
+        "passed": true,
+        "detail": "200 approvals=0"
+      },
+      {
+        "endpoint": "GET /api/approvals?status=",
+        "passed": true,
+        "detail": "200 pending=0"
+      },
+      {
+        "endpoint": "GET /api/tools",
+        "passed": true,
+        "detail": "200 tools=11"
+      },
+      {
+        "endpoint": "GET /api/proxy/status",
+        "passed": true,
+        "detail": "200 port=8788 running=True recording=True"
+      },
+      {
+        "endpoint": "GET /api/proxy/traffic?blocked=1",
+        "passed": true,
+        "detail": "200 blocked=2"
+      },
+      {
+        "endpoint": "GET /api/resource-policy",
+        "passed": true,
+        "detail": "200 emergency=False"
+      },
+      {
+        "endpoint": "GET /api/asset-acl",
+        "passed": true,
+        "detail": "200 acls=0"
+      },
+      {
+        "endpoint": "GET /api/collab/overview",
+        "passed": true,
+        "detail": "200 adapters=5 jobs=1"
+      },
+      {
+        "endpoint": "GET /api/reports",
+        "passed": true,
+        "detail": "200 reports=5"
+      },
+      {
+        "endpoint": "GET /api/benchmarks/jobs",
+        "passed": true,
+        "detail": "200 jobs=0"
+      },
+      {
+        "endpoint": "GET /api/jobs",
+        "passed": true,
+        "detail": "200 jobs=0"
+      },
+      {
+        "endpoint": "GET /api/xbow/benchmarks",
+        "passed": true,
+        "detail": "200 total=6"
+      },
+      {
+        "endpoint": "GET /api/enterprises",
+        "passed": true,
+        "detail": "200 enterprises=2"
+      },
+      {
+        "endpoint": "GET /api/llm-profiles",
+        "passed": true,
+        "detail": "200 profiles=2 active=['llm_zenmux_deepseek']"
+      },
+      {
+        "endpoint": "GET /api/agents",
+        "passed": true,
+        "detail": "200 agents=5"
+      },
+      {
+        "endpoint": "GET /api/chat/sessions",
+        "passed": true,
+        "detail": "200 sessions=0"
+      },
+      {
+        "endpoint": "GET /api/campaigns",
+        "passed": true,
+        "detail": "200 campaigns=0"
+      },
+      {
+        "endpoint": "GET /api/nodes",
+        "passed": true,
+        "detail": "200 nodes=0"
+      },
+      {
+        "endpoint": "GET /api/auth-profiles",
+        "passed": true,
+        "detail": "200 profiles=0"
+      },
+      {
+        "endpoint": "GET /api/proxy/ca-cert",
+        "passed": true,
+        "detail": "200 bytes=1257"
+      },
+      {
+        "endpoint": "GET / (SPA index)",
+        "passed": true,
+        "detail": "200 bytes=429"
+      },
+      {
+        "endpoint": "GET /assets/*.js",
+        "passed": true,
+        "detail": "200 /assets/index-DN78Tcbz.js bytes=491094"
+      },
+      {
+        "endpoint": "GET /api/tasks/<id>",
+        "passed": true,
+        "detail": "200 id=task_xbow_xben_096_24 keys=16"
+      },
+      {
+        "endpoint": "GET /api/tasks/<id>/stream",
+        "passed": true,
+        "detail": "200 ct=text/event-stream; charset=utf-8 bytes=1024"
+      },
+      {
+        "endpoint": "GET /api/reports/<name>",
+        "passed": true,
+        "detail": "200 name=m0_smoke_report"
+      },
+      {
+        "endpoint": "OPTIONS /api/* (CORS preflight)",
+        "passed": true,
+        "detail": "204 allow_origin=*"
+      },
+      {
+        "endpoint": "error path /api/tasks/nonexistent_e2e",
+        "passed": true,
+        "detail": "404 Unknown task: nonexistent_e2e"
+      },
+      {
+        "endpoint": "error path /api/evidence/deadbeef",
+        "passed": true,
+        "detail": "404 Evidence not found: deadbeef"
+      },
+      {
+        "endpoint": "error path /api/campaigns/nonexistent_e2e",
+        "passed": true,
+        "detail": "404 Campaign not found: nonexistent_e2e"
+      },
+      {
+        "endpoint": "error path /api/reports/nonexistent_e2e.json",
+        "passed": true,
+        "detail": "404 Report not found: nonexistent_e2e.json"
+      },
+      {
+        "endpoint": "error path /api/chat/sessions/nonexistent_e2e",
+        "passed": true,
+        "detail": "404 Chat session not found: nonexistent_e2e"
+      },
+      {
+        "endpoint": "error path POST /api/nodes/<id>/heartbeat",
+        "passed": true,
+        "detail": "404 {\"error\": \"Unknown managed node: nonexistent_e2e\"}"
+      }
+    ],
+    "note": "Captured read-only during this session. The running process still reports the pre-migration audit coverage (2/336); the backfill fix takes effect on its next restart. Mutating checks were deliberately not run against this instance.",
+    "audit_chain_note": "valid=true but checked_events=2 of total_events=336 before migration (see F1)."
+  },
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "high",
+      "area": "GET /api/audit/verify-chain",
+      "title": "Legacy audit events were excluded from SHA-256 chain verification",
+      "status": "fixed",
+      "evidence": {
+        "live_before": {
+          "valid": true,
+          "checked_events": 2,
+          "total_events": 336,
+          "unchained_events": 334
+        },
+        "tamper_probe": "Tampering an unchained legacy event still returned valid=true; tampering a chained event returned valid=false.",
+        "live_db_copy_after_fix": {
+          "valid": true,
+          "checked_events": 337,
+          "total_events": 337,
+          "unchained_events": 0
+        }
+      },
+      "fix": "StateStore._backfill_audit_chain() links legacy rows into the chain at startup and records an audit_chain_backfilled event; verify-chain now reports total_events/unchained_events and the UI shows checked/total coverage.",
+      "tests": [
+        "tests/test_audit_chain_backfill.py"
+      ],
+      "note": "The migration establishes a forward-looking baseline; pre-migration tampering cannot be attested retroactively. Applies to the live DB on next server start."
+    },
+    {
+      "id": "F7",
+      "severity": "high",
+      "area": "http_probe (HTTPS) / GET /api/proxy/traffic",
+      "title": "$no_proxy silently bypassed the MITM proxy, losing HTTPS decryption and traffic audit",
+      "status": "fixed",
+      "evidence": {
+        "before": "test_scheme_b_https_mitm_plaintext_and_script_interception failed with no_proxy=127.0.0.1: 0 proxy_traffic rows, https_decrypted_count=0, action still succeeded.",
+        "after": "Same test passes with no_proxy set; diagnostic probe records source=proxy_mitm:<port> and https_decrypted_count=1."
+      },
+      "fix": "_ForcedProxyHandler ignores urllib's proxy_bypass() when use_live_mitm_proxy is true, so the proxy's scope enforcement, TLS decryption and audit recording cannot be bypassed by the process no_proxy list.",
+      "tests": [
+        "tests/test_proxy_forced_routing.py",
+        "tests/test_enterprise_redblue_e2e.py::test_scheme_b_https_mitm_plaintext_and_script_interception"
+      ]
+    },
+    {
+      "id": "F2",
+      "severity": "medium",
+      "area": "PATCH /api/llm-profiles/<id>",
+      "title": "LLM profile activation and field edits were silently ignored",
+      "status": "fixed (verified)",
+      "evidence": "PATCH with {is_active:true, context_window_k:256} now persists and the profile becomes the single active profile.",
+      "fix": "server.py accepts either activate or is_active and processes field updates independently of activation."
+    },
+    {
+      "id": "F3",
+      "severity": "medium",
+      "area": "DELETE /api/tasks/<id> / audit chain",
+      "title": "Task deletion removed the task's audit events, breaking chain integrity",
+      "status": "fixed (verified)",
+      "evidence": "Post-delete verify remains valid with checked_events == total_events (395/395 in the final run).",
+      "fix": "controller.py keeps audit_events append-only and records a task_deleted audit event instead."
+    },
+    {
+      "id": "F4",
+      "severity": "info",
+      "area": "POST /api/xbow/tasks",
+      "title": "Positive XBOW container-launch path is not exercised by the isolated suite",
+      "status": "verified externally",
+      "evidence": "Live instance holds 12 completed XBOW tasks; 11 have flag_verified=true and container_stage=cleaned, proving the launcher pipeline. The automated suite covers the 400 validation contract because a positive launch requires Docker builds."
+    },
+    {
+      "id": "F5",
+      "severity": "info",
+      "area": "POST /api/chat/sessions/<id>/messages",
+      "title": "Chat assistant reply is generated from live store data, not an external LLM call",
+      "status": "by design",
+      "evidence": "Reply cites current overview counts and top findings; endpoint returns the persisted 2-message transcript with a [thinking] note."
+    },
+    {
+      "id": "F6",
+      "severity": "info",
+      "area": "verification scope",
+      "title": "Live server was probed read-only; mutating checks ran only on isolated instances",
+      "status": "by design",
+      "evidence": "The suite's --url mode would patch proxy/resource policy, trigger emergency stop and create/delete tasks on the operator's live data, so it was not run against 8765."
+    }
+  ],
+  "regression_tests": {
+    "tests/test_audit_chain_backfill.py": "4 passed",
+    "tests/test_proxy_forced_routing.py": "2 passed",
+    "tests/test_enterprise_redblue_e2e.py::test_all_web_frontend_apis_e2e_contract": "passed (87/87)",
+    "tests/test_enterprise_redblue_e2e.py::test_scheme_b_https_mitm_plaintext_and_script_interception": "passed",
+    "tests/test_enterprise_redblue_e2e.py::test_credential_vault_contextual_correlation_and_anti_lockout": "passed",
+    "tests/test_enterprise_redblue_e2e.py::test_intranet_tools_and_managed_node_agent_cidr_lock_and_freeze": "passed",
+    "tests/test_enterprise_redblue_e2e.py::test_campaign_stage_gate_rbac_blue_hook_audit_chain_and_report": "passed",
+    "not_run": "test_live_multiprocess_three_zone_full_framework_e2e (heavy multi-process Docker lab; out of scope for API verification)"
+  },
+  "artifacts": {
+    "json_report": "docs/reports/web_frontend_all_apis_e2e_report.json",
+    "markdown_report": "docs/reports/web_frontend_all_apis_e2e_report.md",
+    "screenshots": "docs/reports/e2e_screenshots_all_pages/ (16 PNGs)",
+    "api_suite": "scripts/e2e_all_web_apis.py",
+    "ui_suite": "scripts/e2e_playwright_all_pages.mjs",
+    "audit_regression_tests": "tests/test_audit_chain_backfill.py",
+    "proxy_regression_tests": "tests/test_proxy_forced_routing.py"
+  }
+}

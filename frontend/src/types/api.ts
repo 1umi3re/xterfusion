@@ -730,6 +730,7 @@ export interface AuditChainStatus {
   valid: boolean;
   checked_events: number;
   total_events?: number;
+  unchained_events?: number;
   head_hash?: string;
   broken_at_event_id?: string;
   reason?: string;

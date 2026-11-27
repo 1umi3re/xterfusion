@@ -749,6 +749,53 @@ class EnterpriseRedBlueE2ETests(unittest.TestCase):
         self.assertGreaterEqual(res["metrics"]["https_decrypted_count"], 2)
         self.assertGreaterEqual(res["metrics"]["core_verified_hits"], 2)
 
+    def test_all_web_frontend_apis_e2e_contract(self) -> None:
+        """Exercises every web frontend REST/SSE/Download endpoint and CORS preflight end-to-end."""
+        import importlib.util
+
+        api_script = Path(__file__).resolve().parents[1] / "scripts" / "e2e_all_web_apis.py"
+        spec = importlib.util.spec_from_file_location("e2e_all_web_apis", api_script)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        target_port = mod._find_free_port()
+        target_srv = mod.ThreadingHTTPServer(("127.0.0.1", target_port), mod._LocalTestTargetHandler)
+        mod.threading.Thread(target=target_srv.serve_forever, daemon=True).start()
+
+        jumpbox_port = mod._find_free_port()
+        jumpbox_srv = ManagedNodeAgentServer(
+            node_id="node_e2e_api_jumpbox",
+            network_zone="intranet_app",
+            host="127.0.0.1",
+            port=jumpbox_port,
+            shared_secret="e2e-jumpbox-secret",
+            node_scope=ScopePolicy(allowed_cidrs=["127.0.0.1/32"]),
+        )
+        jumpbox_srv.start(blocking=False)
+
+        web_srv = WebConsoleServer(
+            app=self.app,
+            host="127.0.0.1",
+            port=mod._find_free_port(),
+            reports_dir=Path(__file__).resolve().parents[1] / "docs" / "reports",
+        )
+        host, port = web_srv.start(blocking=False)
+        try:
+            summary = mod.run_all_endpoint_tests(
+                f"http://{host}:{port}",
+                target_port=target_port,
+                jumpbox_port=jumpbox_port,
+            )
+            self.assertTrue(summary["all_passed"])
+            self.assertEqual(summary["passed_checks"], summary["total_checks"])
+            self.assertGreaterEqual(summary["passed_checks"], 86)
+        finally:
+            web_srv.stop()
+            jumpbox_srv.stop()
+            target_srv.shutdown()
+            target_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

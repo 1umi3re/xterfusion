@@ -448,7 +448,11 @@ export function InterceptRulesPage() {
                   }`}
                 >
                   {auditChain.valid
-                    ? `PASS · ${auditChain.checked_events} 条审计记录完整无篡改`
+                    ? `PASS · ${auditChain.checked_events}/${auditChain.total_events ?? auditChain.checked_events} 条审计记录完整无篡改${
+                        auditChain.unchained_events
+                          ? ` (${auditChain.unchained_events} 条历史事件未入链)`
+                          : ''
+                      }`
                     : `FAIL · ${auditChain.reason}`}
                 </span>
               )}

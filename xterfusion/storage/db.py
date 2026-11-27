@@ -592,6 +592,7 @@ class StateStore:
         with self._lock:
             self._conn.executescript(SCHEMA_SQL)
             self._migrate_existing_tables()
+            self._backfill_audit_chain()
             cur = self._conn.execute(
                 "SELECT value FROM asset_meta WHERE key = 'asset_graph_version'"
             )
@@ -620,6 +621,56 @@ class StateStore:
             }
             if col not in cols:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}")
+
+    def _backfill_audit_chain(self) -> None:
+        """One-time migration: link legacy audit rows that predate the hash chain.
+
+        Older databases acquired the ``prev_hash``/``entry_hash`` columns through
+        :meth:`_migrate_existing_tables`, leaving legacy rows with empty hashes.
+        :meth:`verify_audit_chain` only validates chained rows, so those legacy
+        events were silently unprotected.  Rebuild the chain over every existing
+        row in insertion order to establish a verified baseline, then record an
+        explicit migration audit event.
+
+        Pre-migration tampering cannot be attested retroactively; this method only
+        guarantees the chain from this baseline forward.
+        """
+        rows = self.fetchall(
+            "SELECT rowid AS rid, event_id, task_id, actor, event_type, payload_json, created_at, entry_hash "
+            "FROM audit_events ORDER BY rowid ASC"
+        )
+        if not rows or all(r.get("entry_hash") for r in rows):
+            return
+        legacy_count = sum(1 for r in rows if not r.get("entry_hash"))
+        expected_prev = "GENESIS"
+        updates: list[tuple[str, str, int]] = []
+        for r in rows:
+            material = (
+                f"{expected_prev}|{r['event_id']}|{r['task_id']}|{r['actor']}|"
+                f"{r['event_type']}|{r['payload_json']}|{r['created_at']}"
+            )
+            entry_hash = hashlib.sha256(material.encode("utf-8")).hexdigest()
+            updates.append((expected_prev, entry_hash, int(r["rid"])))
+            expected_prev = entry_hash
+        with self.transaction() as conn:
+            for prev_hash, entry_hash, rid in updates:
+                conn.execute(
+                    "UPDATE audit_events SET prev_hash = ?, entry_hash = ? WHERE rowid = ?",
+                    (prev_hash, entry_hash, rid),
+                )
+        self.record_audit(
+            task_id="global_system",
+            actor="audit_chain_migration",
+            event_type="audit_chain_backfilled",
+            payload={
+                "backfilled_events": legacy_count,
+                "total_events": len(rows),
+                "note": (
+                    "Legacy unchained audit events were linked into the SHA-256 chain; "
+                    "the verified baseline is established at migration time."
+                ),
+            },
+        )
 
     def _seed_console_defaults(self) -> None:
         now = utc_now_iso()
@@ -834,6 +885,7 @@ class StateStore:
             "FROM audit_events ORDER BY rowid ASC"
         )
         chained = [r for r in rows if r.get("entry_hash")]
+        unchained = len(rows) - len(chained)
         expected_prev = "GENESIS"
         for idx, r in enumerate(chained):
             if idx == 0 and r["prev_hash"]:
@@ -842,6 +894,8 @@ class StateStore:
                 return {
                     "valid": False,
                     "checked_events": len(chained),
+                    "total_events": len(rows),
+                    "unchained_events": unchained,
                     "broken_at_event_id": r["event_id"],
                     "reason": f"Hash chain link broken at {r['event_id']}.",
                 }
@@ -854,6 +908,8 @@ class StateStore:
                 return {
                     "valid": False,
                     "checked_events": len(chained),
+                    "total_events": len(rows),
+                    "unchained_events": unchained,
                     "broken_at_event_id": r["event_id"],
                     "reason": f"Tampered audit event payload detected at {r['event_id']}.",
                 }
@@ -862,6 +918,7 @@ class StateStore:
             "valid": True,
             "checked_events": len(chained),
             "total_events": len(rows),
+            "unchained_events": unchained,
             "head_hash": expected_prev,
         }
 

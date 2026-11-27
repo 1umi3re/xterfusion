@@ -251,6 +251,7 @@ class ControlPlane:
         if task is None:
             return False
         with self.store.transaction() as conn:
+            # Note: audit_events is an immutable append-only SHA-256 hash chain and must never be deleted
             for tbl in (
                 "anchors",
                 "exploration_edges",
@@ -259,7 +260,6 @@ class ControlPlane:
                 "approvals",
                 "actions",
                 "evidence",
-                "audit_events",
                 "worker_traces",
                 "budget_ledger",
                 "human_hints",
@@ -269,6 +269,12 @@ class ControlPlane:
             ):
                 conn.execute(f"DELETE FROM {tbl} WHERE task_id = ?", (task_id,))
             conn.execute("DELETE FROM tasks WHERE task_id = ?", (task_id,))
+        self.store.record_audit(
+            task_id=task_id,
+            actor="control_plane",
+            event_type="task_deleted",
+            payload={"name": task.get("name", ""), "deleted_task_id": task_id},
+        )
         return True
 
     def _list_traces(self, task_id: str, limit: int = 200) -> list[dict[str, Any]]:
