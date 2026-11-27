@@ -139,6 +139,8 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 - [XBOW 容器化回归报告](docs/reports/xbow_validation_report.md)
 - [M0 10 场景冒烟报告](docs/reports/m0_smoke_report.md)
 - [M1 12 模板质量与成本报告](docs/reports/m1_pilot_report.md)
+- [WebUI LLM 配置 / 工具审批 / 真实任务下发 E2E 报告](docs/reports/webui_llm_approval_e2e_report.md)
+- [WebUI E2E 实测截图](docs/reports/webui_llm_approval_e2e/)
 - [架构与契约文档](docs/ARCHITECTURE.md)
 - [任务拆解与状态总览](docs/TASKS.md)
 - [逐步完成与交接日志](docs/PROGRESS.md)

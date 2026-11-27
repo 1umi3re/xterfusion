@@ -1,0 +1,78 @@
+{
+  "baseUrl": "http://127.0.0.1:8765",
+  "task_id": "task_6553e5c0e72b",
+  "gate_task_id": "task_19aa687b7afc",
+  "results": [
+    {
+      "name": "LLM 页面展示运行时绑定状态",
+      "ok": true,
+      "detail": "LLM 配置 |  | 激活的 Profile 会实时落入 Agent 运行时（GoalAgent / PlannerAgent / NativeHarness），无需重启服务 |  | 新建配置 | 运行时 LLM 绑定 | 运行时已生效 | 重新加载运行时"
+    },
+    {
+      "name": "LLM 测试连接（真实 API 调用）",
+      "ok": true,
+      "detail": "连接测试通过 | 1759ms · model=deepseek/deepseek-v4.1-flash · in/out=86/19 tokens | {\"ok\": true}"
+    },
+    {
+      "name": "LLM 保存并激活后运行时热绑定",
+      "ok": true,
+      "detail": "source=profile model=deepseek/deepseek-v4.1-flash provider=ProfileLLMProvider bound=true"
+    },
+    {
+      "name": "WebUI 下发实际任务",
+      "ok": true,
+      "detail": "task_id=task_6553e5c0e72b status=pending"
+    },
+    {
+      "name": "真实 LLM 任务执行完成（非确定性引擎）",
+      "ok": true,
+      "detail": "status=completed tokens_in=8152 tokens_out=2744 actions=8 todos=1/3"
+    },
+    {
+      "name": "任务详情展示真实模型思考链与执行轨迹",
+      "ok": true,
+      "detail": "任务列表 | WebUI 真实任务 · LLM 配置验证 · mwyn7b5d | completed | Authorized black-box assessment of the local staging service: map the exposed HTTP surface and verify findings. | "
+    },
+    {
+      "name": "审批门验证任务创建",
+      "ok": true,
+      "detail": "task_id=task_19aa687b7afc"
+    },
+    {
+      "name": "WebUI 创建拦截规则并落入审批引擎",
+      "ok": true,
+      "detail": "rule_id=rule_b111d718f2cb decision=deny path=http_path=__approval_deny__"
+    },
+    {
+      "name": "DENY 拦截规则实时落到 ToolBroker",
+      "ok": true,
+      "detail": "status=denied reason=WebUI 配置的 DENY 规则：命中演示路径即拦截"
+    },
+    {
+      "name": "WebUI 工具默认策略修改（ASK）落入 ToolRegistry",
+      "ok": true,
+      "detail": "default_decision=ask"
+    },
+    {
+      "name": "工具 ASK 策略实时落到审批门（产生待审批卡片）",
+      "ok": true,
+      "detail": "status=pending_approval approval_id=apr_e77300c5a722"
+    },
+    {
+      "name": "WebUI 批准后动作真实执行（审批闭环）",
+      "ok": true,
+      "detail": "action=act_b1b2600092ca status=succeeded evidence=167ea47104dfb394bfc0f6b439ec6386c2ea4fe290ef1149a3fab04823e27ab1"
+    },
+    {
+      "name": "WebUI 删除临时拦截规则（环境恢复）",
+      "ok": true,
+      "detail": "remaining_rules=9"
+    },
+    {
+      "name": "最终运行时 LLM 仍绑定 WebUI 激活配置",
+      "ok": true,
+      "detail": "model=deepseek/deepseek-v4.1-flash"
+    }
+  ],
+  "all_passed": true
+}
