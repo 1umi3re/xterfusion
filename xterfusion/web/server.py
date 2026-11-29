@@ -228,7 +228,20 @@ class WebConsoleServer:
                 )
                 self.jobs.finish_job(jid, result=res)
             except Exception as exc:
-                self.jobs.finish_job(jid, error=str(exc))
+                import traceback
+
+                tb = traceback.format_exc()
+                try:
+                    from pathlib import Path as _Path
+
+                    _p = _Path(".temp") / "task_run_traceback.log"
+                    _p.parent.mkdir(parents=True, exist_ok=True)
+                    with _p.open("a", encoding="utf-8") as _fh:
+                        _fh.write(f"\n=== job={jid} task={task_id} ===\n{tb}\n")
+                except OSError:
+                    pass
+                print(f"TASK_RUN_JOB_FAILED job={jid} task={task_id}\n{tb}", flush=True)
+                self.jobs.finish_job(jid, error=f"{type(exc).__name__}: {exc}")
 
         threading.Thread(target=_worker, daemon=True).start()
         return {"task_id": tid, "benchmark_id": spec.benchmark_id, "job_id": jid, "status": "running"}

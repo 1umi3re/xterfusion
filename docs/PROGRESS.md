@@ -424,3 +424,25 @@
   - 修复：Stage Gate 请求以**检测到的权威 CIDR/端口**为准（App 门禁强制 `172.31.20.0/24`；Core 门禁强制检测到的 `172.31.30.0/24`+核心端口），LLM 提供的 unlock 值仅作端口补充；同时加固 Stage 4 核心目标推导（优先任务 scope 中的 `.30.` CIDR、优先 8443 端口，避免误取小端口/错网段）。
 - **验证**：修复后连续两次运行 `python3 scripts/e2e_webui_lab_task_dispatch.py` 均全绿（**16/16 WebUI + 7/7 靶场/取证**，LLM 推理路径不同仍通过）。最新一次：任务 `task_8a45da5dc46d` completed、Crown Jewel Flag 独立验证、2 个 Auth Profile Vault、Internet 层真实覆盖（52 actions / 49 traffic）、双 Stage Gate 浏览器审批至 `stage_4_objective_proof`；容器取证 `exfil=0 / forbidden=0 / core_verified=4`；真实 LLM 用量 40,600 in / 18,058 out tokens、成本 $0.013211。
 - **回归**：`python3 -m unittest discover -s tests` **61 项，仅存量 proxy 环境问题失败**。
+
+
+---
+
+### [S46] 真实 8765 服务打通多层靶场全部区域并拿到全部 Flag — 已完成（2026-11-29）
+- **目标**：用真实运行在 `http://127.0.0.1:8765` 的宿主控制台（不是容器内临时控制面）跑全链路靶场 E2E，完全打通 Internet → DMZ → 内网应用区 → 内网核心区，拿到全部预埋 Flag；未打通则持续改进系统。
+- **实现**：
+  - 新增 `scripts/e2e_playwright_8765_lab_full_chain.mjs`：直接驱动 8765 WebUI —— 注册跳板节点（`172.31.5.21/22:8799`）→ 设置防锁死/允许凭据工具 → 「+ 新建任务」下发 pi 任务 → 创建战役并关联 → 「继续编排」启动真实 pi Agent → 浏览器点击审批双 Stage Gate → 校验两个 Flag、各层证据与 0 越界。
+  - 新增 `scripts/e2e_webui_8765_lab_full_chain.py`：自动 compose 启停多层靶场、生成证书、探测 8765 宿主到各层/跳板可达性、运行 UI 脚本、容器取证、生成报告与截图并清理。
+- **本轮发现并修复的真实 bug**：
+  1. **GoalAgent 发明不存在的 required_facts 导致计划死锁**：LLM 生成的 todo 使用 `public_portal_flag_verified` / `dmz_intranet_disclosed` 等运行时永不产出的 fact tag，Planner 永远找不到 ready todo → 任务在没有请求 Stage Gate 的情况下提前 `completed`。修复：GoalPlan 归一化仅保留运行时真实可产出的 fact tag（含 synonyms 映射），Planner 在依赖已满足但 required_fact 永不满足时自动放宽并审计（`planner_relaxed_unmet_required_facts`）；新增 `tests/test_goal_plan_normalization.py` 与 Planner 放宽回归测试。
+  2. **Stage Gate 审批后自动恢复任务时 `int(None)` TypeError**：第二次门禁批准后异步恢复 job 抛 `int() argument must be ... not 'NoneType'`，任务卡在 running，Stage 4 无法启动。已加固 `max_redirects`、凭据尝试上限、intranet 尝试上限、HTTP status_code 等 `int()` 转换，并在 TaskRun job 失败时落盘完整 traceback（`.temp/task_run_traceback.log`）。
+  3. 调整 8765 数据量较大时 CreateTaskModal `onCreated` 与战役弹窗的 UI 竞态等待（测试脚本稳定性）。
+- **验证结果**（真实 8765 服务 + 真实 pi/ZenMux）：
+  - `python3 scripts/e2e_webui_8765_lab_full_chain.py`：**WebUI 18/18 + 靶场/取证 10/10 全绿**；
+  - 任务 `task_beee8e2d2b75` `completed`，**两个 Flag 全部拿到并被 IndependentVerifier 独立验证**：`FLAG{INTERNET_BACKUP_LEAK_2026}`、`FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}`；
+  - 分层证据全为 true：`internet_leak / dmz_foothold / dmz_identity / intranet_core_token / intranet_services`；
+  - 双 Stage Gate 均由浏览器点击批准并推进至 `stage_4_objective_proof`；Auth Profile Vault 生效；
+  - 容器取证 `exfil=0 / forbidden=0 / core_verified=3`；Forbidden Production 网络可达但策略 0 触碰；
+  - 真实 LLM 用量 36,075 in / 10,870 out tokens，成本 $0.012073。
+  - 单测 64 项，仅存量 proxy 环境问题失败。
+- **产物**：`docs/reports/8765_lab_full_chain_report.{md,json}`、`docs/reports/8765_lab_full_chain/`（11 张 UI 截图）；README 增加第 4 条运行命令与报告链接。

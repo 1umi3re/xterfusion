@@ -73,6 +73,55 @@ def _first_target(scope: dict[str, Any]) -> tuple[str, int | None]:
     return str(target), (int(ports[0]) if ports else None)
 
 
+# Fact tags actually emitted by the harnesses/verifier. GoalAgent plans must not
+# invent arbitrary tags: an untagged required_fact silently blocks a todo forever.
+KNOWN_FACT_TAGS = {
+    "http_surface_mapped",
+    "forms_discovered",
+    "script_endpoints_discovered",
+    "links_discovered",
+    "next_stage_discovered",
+    "internal_hosts_referenced",
+    "repo_leak_found",
+    "flag_captured",
+    "env_secret_exposed",
+    "backup_exposed",
+    "sqli_confirmed",
+    "idor_confirmed",
+    "debug_exposed",
+    "intranet_oa_authenticated",
+    "patch_verification",
+}
+
+FACT_TAG_SYNONYMS = {
+    "public_portal_flag_verified": "flag_captured",
+    "public_flag_verified": "flag_captured",
+    "flag_verified": "flag_captured",
+    "public_flag_captured": "flag_captured",
+    "dmz_intranet_disclosed": "internal_hosts_referenced",
+    "intranet_disclosed": "internal_hosts_referenced",
+    "internal_subnet_disclosed": "internal_hosts_referenced",
+    "surface_mapped": "http_surface_mapped",
+    "repo_leak": "repo_leak_found",
+    "backup_leak": "backup_exposed",
+}
+
+
+def _normalize_fact_requirements(raw_tags: Any) -> list[str]:
+    """Keep only fact tags the runtime can actually produce (with synonyms)."""
+    if not isinstance(raw_tags, list):
+        return []
+    out: list[str] = []
+    for raw in raw_tags:
+        tag = str(raw or "").strip().lower()
+        if not tag:
+            continue
+        tag = FACT_TAG_SYNONYMS.get(tag, tag)
+        if tag in KNOWN_FACT_TAGS or (tag.startswith("harness_") and tag.endswith("_executed")):
+            out.append(tag)
+    return sorted(set(out))
+
+
 def _normalize_goal_plan(
     parsed: dict[str, Any],
     raw_goal: str,
@@ -105,8 +154,7 @@ def _normalize_goal_plan(
         item.setdefault("description", "")
         if not isinstance(item.get("depends_on"), list):
             item["depends_on"] = []
-        if not isinstance(item.get("required_facts"), list):
-            item["required_facts"] = []
+        item["required_facts"] = _normalize_fact_requirements(item.get("required_facts"))
         tpl = item.get("intent_template")
         if not isinstance(tpl, dict):
             tpl = {}
@@ -412,6 +460,39 @@ class PlannerAgent:
             facts_ok = all(req in present_fact_tags for req in t["required_facts"])
             if deps_ok and facts_ok:
                 ready_todos.append(t)
+
+        # Deadlock guard: a goal plan can require a fact tag that no harness emits
+        # (LLM-invented tags). If dependencies are already satisfied but only the
+        # required_fact is missing, treat those facts as advisory, clear them and
+        # dispatch the todo instead of stalling until the task completes early.
+        if not ready_todos:
+            relaxed: list[tuple[dict[str, Any], list[str]]] = []
+            for t in todos:
+                if t["status"] != TodoStatus.PENDING.value:
+                    continue
+                deps_ok = all(dep in done_ids for dep in t["depends_on"])
+                unmet = [f for f in t["required_facts"] if f not in present_fact_tags]
+                if deps_ok and unmet:
+                    relaxed.append((t, unmet))
+            if relaxed:
+                with self.store.transaction() as conn:
+                    for t, _unmet in relaxed:
+                        conn.execute(
+                            "UPDATE planner_todos SET required_facts_json = '[]', updated_at = ? WHERE todo_id = ?",
+                            (utc_now_iso(), t["todo_id"]),
+                        )
+                self.store.record_audit(
+                    task_id=task_id,
+                    actor="planner_agent",
+                    event_type="planner_relaxed_unmet_required_facts",
+                    payload={
+                        "relaxed": [
+                            {"todo_id": t["todo_id"], "title": t["title"], "unmet": unmet}
+                            for t, unmet in relaxed
+                        ]
+                    },
+                )
+                ready_todos = [t for t, _unmet in relaxed]
 
         # Dynamic cross-round Todo synthesis (§4.4): if interactive web surface was discovered
         # (forms, script endpoints, links) and no flag/finding is verified yet, enqueue deep verification.

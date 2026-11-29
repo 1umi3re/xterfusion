@@ -403,14 +403,18 @@ def run_credential_vault_test(
         (proposal.task_id, principal.lower(), target_key),
     )
     already_used = int(ledger_row["attempt_count"]) if ledger_row else 0
-    remaining = max(0, int(max_attempts_per_account) - already_used)
+    try:
+        max_attempts = int(max_attempts_per_account)
+    except (TypeError, ValueError):
+        max_attempts = 3
+    remaining = max(0, max_attempts - already_used)
     if remaining <= 0:
         return (
             126,
             "",
             (
                 f"防账号锁死熔断触发：账号 '{principal}' 对目标 '{target_key}' 的尝试次数已达上限 "
-                f"({already_used}/{max_attempts_per_account})，禁止继续尝试！"
+                f"({already_used}/{max_attempts})，禁止继续尝试！"
             ),
         )
 

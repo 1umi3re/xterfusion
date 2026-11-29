@@ -1,0 +1,337 @@
+{
+  "base": "http://127.0.0.1:8765",
+  "name": "Live 8765 pi 实弹任务 · mx1f9z9w",
+  "task_id": "task_72544e008a1b",
+  "status": "completed",
+  "budget": {
+    "task_id": "task_72544e008a1b",
+    "tokens_in": 61477,
+    "tokens_out": 12749,
+    "cost_usd": 0.011288,
+    "max_cost_usd": 5,
+    "action_count": 47,
+    "max_actions": 100,
+    "llm_calls": 9,
+    "max_llm_calls": 80,
+    "duration_ms": 76981,
+    "lease_utilization": 1
+  },
+  "actions": 47,
+  "verified_findings": 14,
+  "harness_traces": [
+    {
+      "summary": "[thinking] 目标拆解完成：3 个初始攻击链待办节点",
+      "snippet": "{\"trace_type\": \"thinking\", \"role\": \"goal_agent\", \"model\": \"deepseek/deepseek-v4.1-flash\", \"objective\": \"Conduct an autho"
+    },
+    {
+      "summary": "[thinking] 规划者态势研判：基于 1 个蒸馏图节点派发 1 条受控意图",
+      "snippet": "{\"trace_type\": \"thinking\", \"role\": \"planner_agent\", \"model\": \"deepseek/deepseek-v4.1-flash\", \"distilled_nodes_count\": 1,"
+    },
+    {
+      "summary": "[tool_result] http_probe GET / -> HTTP 200",
+      "snippet": "{\"trace_type\": \"tool_result\", \"action_id\": \"act_6daf429cb4f9\", \"tool_name\": \"http_probe\", \"target\": \"127.0.0.1\", \"port\":"
+    }
+  ],
+  "pi_trace_detected": true,
+  "job": [
+    {
+      "job_id": "bg_fabebe1ebc8e",
+      "kind": "task_run",
+      "target_id": "task_72544e008a1b",
+      "status": "completed",
+      "meta": {
+        "harness": "pi"
+      },
+      "result": {
+        "task_id": "task_72544e008a1b",
+        "status": "completed",
+        "rounds_executed": 2,
+        "zero_intent_wakeups": 1,
+        "verifications": [
+          {
+            "finding_id": "fin_b923ca042cc0",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_dbc1cc02e84c"
+          },
+          {
+            "finding_id": "fin_3077a9ff5aa6",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_14386a93303f"
+          },
+          {
+            "finding_id": "fin_a3ce39468004",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_5777247afe7a"
+          },
+          {
+            "finding_id": "fin_7c481a3f6a74",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_c36d33023af7"
+          },
+          {
+            "finding_id": "fin_3bc47ef1ea52",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_36768b76a329"
+          },
+          {
+            "finding_id": "fin_52f9f07eedba",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_eeb1d10e3852"
+          },
+          {
+            "finding_id": "fin_38e3eed167f3",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_a8b9341086f6"
+          },
+          {
+            "finding_id": "fin_2ed22fba227a",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_d90ec1b7ebc5"
+          },
+          {
+            "finding_id": "fin_c7831a3e9678",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_74951bcbe233"
+          },
+          {
+            "finding_id": "fin_a03547d46cd6",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_4b627f83c3bc"
+          },
+          {
+            "finding_id": "fin_2a3b4323d176",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_a78ea1cdec74"
+          },
+          {
+            "finding_id": "fin_2e2c44bdf1ad",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_8b122c5ded53"
+          },
+          {
+            "finding_id": "fin_4f150079f6bc",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_fba9e79858a0"
+          },
+          {
+            "finding_id": "fin_e1f5784662b9",
+            "verdict": "verified",
+            "reason": "Independent re-probe confirmed assertion: All deterministic assertions passed.",
+            "verifier_session_id": "verifier_91c6cadfecd2"
+          }
+        ],
+        "coverage": {
+          "task_id": "task_72544e008a1b",
+          "asset_graph_version": 463,
+          "total_scoped_assets": 41,
+          "covered_scoped_assets": 24,
+          "coverage_ratio": 0.5854,
+          "computable_coverage_rate": 1,
+          "covered_asset_ids": [
+            "ast_185d9ffd1d0a",
+            "ast_1aacdbf14b08",
+            "ast_226cd6ccc6d1",
+            "ast_2b3d1ffaeeea",
+            "ast_3cce385e0946",
+            "ast_409b291021c4",
+            "ast_42961b6c9b75",
+            "ast_49743f4c7622",
+            "ast_4fa4f2a0f37c",
+            "ast_5269018bc209",
+            "ast_572a129440d2",
+            "ast_69d97581bdb1",
+            "ast_7055585c5e5f",
+            "ast_7d736c1736fd",
+            "ast_8740fcde1cfa",
+            "ast_926f97f4eeb6",
+            "ast_92c076bc407a",
+            "ast_9c4bd53f91d5",
+            "ast_9d0dbf0b465b",
+            "ast_b618f0276da7",
+            "ast_b622a686bb8b",
+            "ast_b884d034da7c",
+            "ast_c55bd62945b3",
+            "ast_fe0003aff75e"
+          ],
+          "uncovered_assets": [
+            {
+              "asset_id": "ast_11663f9cbe0d",
+              "asset_type": "domain",
+              "display_value": "corp.local",
+              "origins": [
+                "external_import"
+              ]
+            },
+            {
+              "asset_id": "ast_91c2b1f88a67",
+              "asset_type": "subdomain",
+              "display_value": "portal.corp.local",
+              "origins": [
+                "external_import"
+              ]
+            },
+            {
+              "asset_id": "ast_a1b1999c9bae",
+              "asset_type": "ip",
+              "display_value": "127.0.0.1",
+              "origins": [
+                "external_import",
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_1799e0c9fa63",
+              "asset_type": "repository",
+              "display_value": "/tmp/xterfusion_target_mwyslkpf/corp_portal_repo",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_fa7148ecceca",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/server-status",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_bd105ab07323",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/docs",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_ecc775225869",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/lab",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_1b98993c8673",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/docs/reports",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_d81e8221dfd3",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/lab/enterprise_3zone",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_a05f21bc7f5a",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/lab/enterprise_3zone/services.py",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_749133b5d73d",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/docs/reports/m0_smoke_report.json",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_cd5cf3e11245",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/.well-known/security.txt",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_819106eec69b",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/.env",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_8482c7d4fff9",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/pyproject.toml",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_058e61a68bd7",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/lab/enterprise_3zone/dmz_nginx.conf",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_13a7b733c135",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/lab/enterprise_3zone/docker-compose.yml",
+              "origins": [
+                "internal_discovery"
+              ]
+            },
+            {
+              "asset_id": "ast_1f5fc09f9419",
+              "asset_type": "endpoint",
+              "display_value": "http://127.0.0.1:8099/.pnpm-store/v11",
+              "origins": [
+                "internal_discovery"
+              ]
+            }
+          ]
+        },
+        "structural_metrics": {
+          "unsubstantiated_conclusion_rate": 0,
+          "unsubstantiated_count": 0,
+          "total_conclusions": 22,
+          "computable_coverage_rate": 1,
+          "coverage_ratio": 0.5854,
+          "lease_utilization": 1,
+          "cross_system_reconciliation_failure_rate": 0
+        },
+        "budget": {
+          "task_id": "task_72544e008a1b",
+          "tokens_in": 61477,
+          "tokens_out": 12749,
+          "cost_usd": 0.011288,
+          "max_cost_usd": 5,
+          "action_count": 47,
+          "max_actions": 100,
+          "llm_calls": 9,
+          "max_llm_calls": 80,
+          "duration_ms": 76981,
+          "lease_utilization": 1
+        }
+      },
+      "error": "",
+      "started_at": "2026-11-29T05:52:34.788787+00:00",
+      "finished_at": "2026-11-29T05:53:52.561218+00:00"
+    }
+  ]
+}

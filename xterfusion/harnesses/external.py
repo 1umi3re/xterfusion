@@ -823,7 +823,10 @@ class SubprocessBridgeHarness(AgentHarness):
                     try:
                         body_info = json.loads(res.stdout)
                         url = str(body_info.get("url", ""))
-                        status_code = int(body_info.get("status_code", 0))
+                        try:
+                            status_code = int(body_info.get("status_code", 0) or 0)
+                        except (TypeError, ValueError):
+                            status_code = 0
                         body_text = str(body_info.get("body", ""))
                         surface = body_info.get("surface", {}) if isinstance(body_info.get("surface"), dict) else {}
                         active_cookies = (

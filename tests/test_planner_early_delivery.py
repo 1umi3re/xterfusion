@@ -127,6 +127,61 @@ class PlannerEarlyDeliveryTests(unittest.TestCase):
             "early-delivery shortcut must not fire while pending goal todos exist",
         )
 
+    def test_unmet_llm_invented_required_fact_is_relaxed_instead_of_deadlocking(self) -> None:
+        now = utc_now_iso()
+        done_id = new_id("todo")
+        pending_id = new_id("todo")
+        with self.app.store.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO planner_todos
+                (todo_id, task_id, title, description, depends_on_json, required_facts_json,
+                 target_hint, intent_template_json, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, '[]', '[]', ?, ?, 'done', ?, ?)
+                """,
+                (
+                    done_id,
+                    self.task_id,
+                    "Internet recon",
+                    "Done recon.",
+                    "172.31.1.10",
+                    json.dumps({"action_kind": "web_recon", "target": "172.31.1.10", "port": 80}),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO planner_todos
+                (todo_id, task_id, title, description, depends_on_json, required_facts_json,
+                 target_hint, intent_template_json, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                """,
+                (
+                    pending_id,
+                    self.task_id,
+                    "Map DMZ edge",
+                    "LLM invented a fact tag that no harness emits.",
+                    json.dumps([done_id]),
+                    json.dumps(["public_portal_flag_verified", "dmz_intranet_disclosed", "made_up_fact_xyz"]),
+                    "172.31.10.10",
+                    json.dumps({"action_kind": "web_recon", "target": "172.31.10.10", "port": 443}),
+                    now,
+                    now,
+                ),
+            )
+        intents = self.app.planner_agent.wakeup_and_plan(self.task_id)
+        self.assertTrue(intents, "Planner must relax unmet required_facts and dispatch the todo")
+        todos = self.app.planner_agent.list_todos(self.task_id)
+        pending = next(t for t in todos if t["todo_id"] == pending_id)
+        self.assertEqual(pending["status"], TodoStatus.DISPATCHED.value)
+        self.assertEqual(pending["required_facts"], [])
+        audit = self.app.store.get_audit_events(self.task_id, limit=50)
+        self.assertTrue(
+            any(e["event_type"] == "planner_relaxed_unmet_required_facts" for e in audit),
+            "relaxation must be audited",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

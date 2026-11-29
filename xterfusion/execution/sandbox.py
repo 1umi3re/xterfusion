@@ -452,11 +452,18 @@ class LocalSandboxChannel(ExecutionChannel):
                 if self.store is None:
                     code, out, err = 1, "", "StateStore is required for credential_vault_test anti-lockout ledger."
                 else:
-                    max_att = (
-                        int(self.resource_governor.get_policy().get("max_cred_attempts_per_account", 3))
-                        if self.resource_governor is not None
-                        else 3
-                    )
+                    if self.resource_governor is not None:
+                        try:
+                            max_att = int(
+                                self.resource_governor.get_policy().get(
+                                    "max_cred_attempts_per_account", 3
+                                )
+                                or 3
+                            )
+                        except (TypeError, ValueError):
+                            max_att = 3
+                    else:
+                        max_att = 3
                     code, out, err = run_credential_vault_test(
                         self.store,
                         proposal,
@@ -578,7 +585,14 @@ class LocalSandboxChannel(ExecutionChannel):
                     active_cookies[ck.strip()] = cv.strip()
 
         follow_redirects = bool(proposal.params.get("follow_redirects", True))
-        max_redirects = int(proposal.params.get("max_redirects", 5)) if follow_redirects else 0
+        if follow_redirects:
+            raw_max_redirects = proposal.params.get("max_redirects", 5)
+            try:
+                max_redirects = int(raw_max_redirects) if raw_max_redirects is not None else 5
+            except (TypeError, ValueError):
+                max_redirects = 5
+        else:
+            max_redirects = 0
 
         proxy_cfg = dict(proposal.params.get("proxies", {}))
         use_live_mitm_proxy = False
