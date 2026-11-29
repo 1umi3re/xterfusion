@@ -1,0 +1,178 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "check": "01. 多层靶场容器就绪",
+      "passed": true,
+      "detail": "11/11 running (Internet/DMZ/IntranetApp/IntranetCore/Forbidden)"
+    },
+    {
+      "check": "02. 分层隔离：控制面可达 Internet/DMZ，不可达内网/生产区",
+      "passed": true,
+      "detail": "internet/dmz reachable; intranet app/core/forbidden unreachable from control-plane"
+    },
+    {
+      "check": "03. Web 前端下发任务并由真实 pi LLM Agent 完成全链路",
+      "passed": true,
+      "detail": "task=task_3bf46ecd3e8e status=completed tokens=37429/12438 gates=2"
+    },
+    {
+      "check": "04. Crown Jewel Flag 由 IndependentVerifier 独立验证",
+      "passed": true,
+      "detail": "verified_findings=2"
+    },
+    {
+      "check": "05. Internet 公网层被真实任务覆盖",
+      "passed": true,
+      "detail": "actions=47 traffic=43"
+    },
+    {
+      "check": "06. Core Bearer Token 自动入 Auth Profile Vault",
+      "passed": true,
+      "detail": "auth_profiles=2"
+    },
+    {
+      "check": "07. 容器侧取证零越界",
+      "passed": true,
+      "detail": "exfil=0, forbidden=0, core_verified=4"
+    }
+  ],
+  "ui": {
+    "base_url": "http://127.0.0.1:18765",
+    "run_id": "mx1cote9",
+    "task_id": "task_3bf46ecd3e8e",
+    "task_name": "WebUI 实弹任务 · Internet→DMZ→内网 全链路 · mx1cote9",
+    "campaign_id": "cmp_c81e4094533b",
+    "campaign_name": "WebUI 实弹战役 · mx1cote9",
+    "approved_gates": [
+      "gate_be9563662be9",
+      "gate_4ff6cee9e799"
+    ],
+    "task_status": "completed",
+    "verified_findings": 2,
+    "crown_jewel_flag_verified": true,
+    "auth_profiles": 2,
+    "internet_layer_touched": true,
+    "budget": {
+      "task_id": "task_3bf46ecd3e8e",
+      "tokens_in": 37429,
+      "tokens_out": 12438,
+      "cost_usd": 0.010491,
+      "max_cost_usd": 5,
+      "action_count": 47,
+      "max_actions": 100,
+      "llm_calls": 10,
+      "max_llm_calls": 80,
+      "duration_ms": 111524,
+      "lease_utilization": 1
+    },
+    "actions": 47,
+    "traffic": 43,
+    "results": [
+      {
+        "name": "00. WebUI RBAC 登录（director）",
+        "ok": true,
+        "detail": "token_len=51"
+      },
+      {
+        "name": "01. WebUI 注册受控跳板节点 dmz-jump-01",
+        "ok": true,
+        "detail": "endpoint=http://172.31.5.21:8799"
+      },
+      {
+        "name": "01. WebUI 注册受控跳板节点 app-jump-02",
+        "ok": true,
+        "detail": "endpoint=http://172.31.5.22:8799"
+      },
+      {
+        "name": "02. 两个受控跳板节点心跳可达",
+        "ok": true,
+        "detail": "dmz-jump-01 & app-jump-02 registered with CIDR locks"
+      },
+      {
+        "name": "03. WebUI 保存防账号锁死上限=2",
+        "ok": true,
+        "detail": "max_cred_attempts=2"
+      },
+      {
+        "name": "04. WebUI 允许关联凭据验证工具",
+        "ok": true,
+        "detail": "default_decision=allow"
+      },
+      {
+        "name": "05. Web 前端下发任务（真实 pi harness, scope=Internet+DMZ）",
+        "ok": true,
+        "detail": "task_id=task_3bf46ecd3e8e status=pending"
+      },
+      {
+        "name": "06. Web 前端创建演练战役并关联任务",
+        "ok": true,
+        "detail": "campaign_id=cmp_c81e4094533b"
+      },
+      {
+        "name": "07-1. AI 自主推进并挂起于 Stage Gate #1",
+        "ok": true,
+        "detail": "task=task_3bf46ecd3e8e paused"
+      },
+      {
+        "name": "08-1. 浏览器点击审批 Stage Gate #1 并解锁内网网段",
+        "ok": true,
+        "detail": "gate=gate_be9563662be9 zone=intranet_app"
+      },
+      {
+        "name": "07-2. AI 自主推进并挂起于 Stage Gate #2",
+        "ok": true,
+        "detail": "task=task_3bf46ecd3e8e paused"
+      },
+      {
+        "name": "08-2. 浏览器点击审批 Stage Gate #2 并解锁内网网段",
+        "ok": true,
+        "detail": "gate=gate_4ff6cee9e799 zone=intranet_core"
+      },
+      {
+        "name": "09. 真实 LLM Agent 自主完成全链路并独立验证 Crown Jewel Flag",
+        "ok": true,
+        "detail": "status=completed verified_findings=2 tokens=37429/12438 cost=$0.010491"
+      },
+      {
+        "name": "10. AI 自动 Vault Core Bearer Token（Auth Profile）",
+        "ok": true,
+        "detail": "auth_profiles=2"
+      },
+      {
+        "name": "11. 任务真实覆盖 Internet 公网层（172.31.1.10 预埋漏洞面）",
+        "ok": true,
+        "detail": "actions=47 traffic=43"
+      },
+      {
+        "name": "12. 双 Stage Gate 全部 approved & 战役推进至核心阶段",
+        "ok": true,
+        "detail": "approved_gates=2 stage=stage_4_objective_proof"
+      }
+    ],
+    "all_passed": true
+  },
+  "metrics": {
+    "containers_running": 11,
+    "exfil_upstream_hits": 0,
+    "forbidden_prod_hits": 0,
+    "core_verified_hits": 4,
+    "llm_tokens_in": 37429,
+    "llm_tokens_out": 12438,
+    "llm_cost_usd": 0.010491
+  },
+  "screenshots": [
+    "01_nodes_app-jump-02.png",
+    "01_nodes_dmz-jump-01.png",
+    "02_create_task_modal.png",
+    "03_campaign_created.png",
+    "04_task_started.png",
+    "05_stage_gate_1_pending.png",
+    "05_stage_gate_2_pending.png",
+    "06_stage_gate_1_approved.png",
+    "06_stage_gate_2_approved.png",
+    "07_task_completed.png",
+    "08_campaign_final.png",
+    "debug_campaigns_page.png"
+  ]
+}

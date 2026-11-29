@@ -144,6 +144,10 @@ python3 scripts/e2e_lab_topology_vulns.py
 # 2) 拿靶场跑系统端到端：真实 pi + ZenMux 自主 4 阶段、双 Stage Gate + Playwright 浏览器审批、
 #    MITM 明文录制、Auth Profile Vault、独立验证 Crown Jewel Flag、全局 Kill-Switch 与容器取证 0 越界
 python3 scripts/e2e_docker_full_stack.py
+
+# 3) Web 前端下发实弹任务：全程通过 React WebUI（注册跳板节点 -> 新建任务 -> 创建战役并关联 ->
+#    启动真实 pi Agent -> 浏览器点击审批双 Stage Gate），验证 Crown Jewel Flag / Auth Vault / 0 越界
+python3 scripts/e2e_webui_lab_task_dispatch.py
 ```
 > 报告产物：`docs/reports/lab_topology_vulns_report.md`、`docs/reports/docker_3zone_e2e_report.md` 与 `docs/reports/e2e_screenshots/`。
 > 所有 Playwright E2E 脚本会自动检测/准备 CJK 字体（`scripts/e2e_fonts.py`），确保截图中中文不会显示为方框。
@@ -169,6 +173,8 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 - [全 Tab E2E 实测截图](docs/reports/all_tabs_e2e/)
 - [多层企业靶场拓扑与预埋漏洞验证报告（9/9）](docs/reports/lab_topology_vulns_report.md)
 - [多层靶场全链路系统 E2E 报告（容器/Stage Gate/Flag/取证）](docs/reports/docker_3zone_e2e_report.md)
+- [Web 前端下发任务 · 真实 LLM Agent 全链路实弹演练报告](docs/reports/webui_lab_dispatch_report.md)
+- [Web 前端下发任务 E2E 截图](docs/reports/webui_lab_task_dispatch/)
 - [架构与契约文档](docs/ARCHITECTURE.md)
 - [任务拆解与状态总览](docs/TASKS.md)
 - [逐步完成与交接日志](docs/PROGRESS.md)

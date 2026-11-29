@@ -70,6 +70,16 @@ export function CampaignsPage({ tasks, onOpenTask, onOpenEvidence }: CampaignsPa
     load();
   }, [tasks.length]);
 
+  // AI agents request Stage Gates from background task runs. Keep this page
+  // live so an operator already looking at the campaign sees a new pending
+  // gate (and its approve button) without a manual page refresh.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) load();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [tasks.length]);
+
   const current = campaigns.find((c) => c.campaign_id === selectedId) ?? campaigns[0] ?? null;
 
   const handleCreateCampaign = async (e: FormEvent) => {

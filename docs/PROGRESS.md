@@ -394,3 +394,18 @@
   - 新增 `tests/test_stage3_credential_vault.py`（2 项：JSON authenticated=true 覆盖错误 indicator；错误凭据仍失败）。
   - 回归：`python3 -m unittest discover -s tests` **60 项，仅存量 proxy 环境问题失败**；`scripts/e2e_all_web_apis.py --with-playwright` **95/95 API + 17/17 Playwright UI** 全绿；`scripts/e2e_docker_full_stack.py` 修复后 **12/12** 全链路通过（真实 pi+ZenMux、双 Stage Gate、Auth Vault、Crown Jewel Flag、0 越界取证；LLM 18,076 in / 6,773 out tokens、成本 $0.0075）。
   - 更新 `docs/reports/web_frontend_all_apis_e2e_report.{json,md}`（95/95 + 17/17 + 字体修复说明）与 README 说明。
+
+
+---
+
+### [S44] Web 前端下发实弹任务（真实 pi LLM Agent）全链路 E2E + Campaign 实时刷新修复 — 已完成（2026-11-29）
+- **目标**：基于全链路靶场 E2E 脚本，把「任务下发」动作完全搬到 Web 前端（CreateTaskModal），在真实 LLM Agent（`pi` + ZenMux `deepseek/deepseek-v4.1-flash`）场景下让 Agent 自主完成 Internet→DMZ→内网应用区→内网核心区全链路任务，并修复过程中暴露的所有问题。
+- **新增脚本**：
+  - `scripts/e2e_playwright_lab_webui_dispatch.mjs`：全程 Chromium 操作——director RBAC 登录、NodesPage 注册双跳板节点、InterceptRulesPage 设置防锁死上限、ToolsPage 允许关联凭据工具、TasksPage「+ 新建任务」弹窗下发 pi 任务、CampaignsPage「新建红队战役」关联任务、任务详情「继续编排」启动、双 Stage Gate 浏览器点击审批、任务完成后校验 Flag/Auth Vault/Internet 层证据。
+  - `scripts/e2e_webui_lab_task_dispatch.py`：自动 compose up/证书生成/健康等待/分层隔离探测/Node UI 脚本编排/容器侧取证/compose down -v，并生成 `docs/reports/webui_lab_dispatch_report.{json,md}` 与 UI 截图。
+- **发现并修复的问题**：
+  1. **产品缺陷（真实用户可见）**：CampaignsPage 仅在挂载时拉取一次数据，AI Agent 在后台请求新的 Stage Gate 后，已经停留在该页面的操作员看不到「批准并解锁内网网段」按钮，必须手动刷新/切页。已在 `CampaignsPage.tsx` 增加 5 秒静默轮询（页面不可见时暂停），并在 E2E 中移除手动 reload 验证该修复真实有效。
+  2. E2E 编排缺陷：RBAC 登录 modal 与 React 渲染竞态导致导航被遮罩拦截；CreateTaskModal 的 `onCreated` 异步回调会在测试切页后把 tab 抢回任务详情；均已修复。
+  3. 交接自上一轮的 Stage-3 修复（Planner action_kind 漂移、credential_vault_test JSON authenticated 判定）在本轮实弹任务中验证生效。
+- **验证结果**：`python3 scripts/e2e_webui_lab_task_dispatch.py` 全绿——7/7 靶场/取证检查 + 16/16 WebUI 操作检查；任务 `completed`，Crown Jewel Flag `FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}` 由 IndependentVerifier 独立验证；Internet 公网层被真实覆盖（47 actions / 43 traffic）；2 个 Auth Profile 自动 Vault；双 Stage Gate 均由浏览器点击批准并推进至 `stage_4_objective_proof`；容器取证 `exfil=0 / forbidden=0 / core_verified=4`；真实 LLM 用量 37,429 in / 12,438 out tokens、成本 $0.010491。
+- **产物**：`docs/reports/webui_lab_dispatch_report.md`、`docs/reports/webui_lab_task_dispatch/`（11 张 UI 截图）、`docs/reports/webui_lab_dispatch_report.json`；README 增加第 3 条运行命令与报告链接。
