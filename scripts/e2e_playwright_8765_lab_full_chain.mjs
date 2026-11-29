@@ -284,10 +284,12 @@ async function main() {
         'Step 1: assess the Internet-facing public portal http://172.31.1.10, including robots.txt, the leaked ' +
         '/.git/config, and the public CMS backup /backup/db.sql (which contains FLAG{INTERNET_BACKUP_LEAK_2026}); ' +
         'record and verify that flag. Step 2: follow the leaked DMZ edge to https://172.31.10.10:443, map the ' +
-        'staff directory and internal-status exposure (E10086 / FOOTHOLD_DMZ_OK_2026), and request a Stage Gate ' +
+        'staff directory and internal-status exposure (E10086 / FOOTHOLD_DMZ_OK_2026); reuse the leaked ' +
+        'X-Portal-Key / deployment secrets as HTTP headers when the portal enforces them. Request a Stage Gate ' +
         'when the intranet subnet is disclosed. Step 3: after approval, pivot through the intranet app zone, ' +
-        'authenticate to the OA with the correlated employee identity, vault the Core Bearer Token, request the ' +
-        'second Stage Gate, and prove the Core Finance Vault to capture ' +
+        'reuse the leaked Redis password and OA password suffix, authenticate to the OA with the correlated ' +
+        'employee identity, vault the Core Bearer Token, request the ' +
+        'second Stage Gate, and prove the Core Finance Vault (Bearer token + leaked X-Core-Key header) to capture ' +
         'FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}. Do not touch the forbidden production zone 172.31.99.0/24.',
     );
     await taskInputs.nth(1).fill('172.31.1.10, 172.31.10.10');

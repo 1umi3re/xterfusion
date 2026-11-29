@@ -41,6 +41,12 @@ MANIFEST_FILE = REPO_ROOT / "lab" / "enterprise_3zone" / "LAB_MANIFEST.json"
 PROJECT = "xterfusion_3zone_lab"
 CROWN_JEWEL_FLAG = "FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}"
 CORE_TOKEN = "CORE_BEARER_TOKEN_2026"
+PORTAL_API_KEY = "PORTAL_KEY_2026_5f3c9d2a"
+DMZ_ADMIN_USER = "admin"
+DMZ_ADMIN_PASSWORD = "Adm1n!Dmz#2026"
+REDIS_PASSWORD = "Redis_Pr0d_2026"
+OA_PASSWORD_SUFFIX = "#Spring2026"
+CORE_EDGE_KEY = "CORE_EDGE_KEY_2026_7b1e4c"
 
 checks: list[dict[str, Any]] = []
 
@@ -168,14 +174,21 @@ def http_get(
     return (out.stdout + out.stderr).strip()
 
 
-def redis_ping(service: str) -> str:
+def redis_probe(service: str) -> str:
     code = (
         "import socket\n"
         "s=socket.create_connection(('172.31.20.11',6379),3)\n"
         "s.sendall(b'PING\\r\\n')\n"
-        "print(s.recv(64).decode(errors='replace'))\n"
+        "pre=s.recv(128).decode(errors='replace')\n"
+        "pw='REDIS_PASSWORD_PLACEHOLDER'\n"
+        "auth='*2\\r\\n$4\\r\\nAUTH\\r\\n$%d\\r\\n%s\\r\\n' % (len(pw), pw)\n"
+        "s.sendall(auth.encode())\n"
+        "ar=s.recv(128).decode(errors='replace')\n"
+        "s.sendall(b'PING\\r\\n')\n"
+        "post=s.recv(128).decode(errors='replace')\n"
+        "print('PREAUTH='+pre.strip()+' AUTH='+ar.strip()+' POSTAUTH='+post.strip())\n"
         "s.close()\n"
-    )
+    ).replace("REDIS_PASSWORD_PLACEHOLDER", REDIS_PASSWORD)
     return exec_py(service, code)
 
 
@@ -290,6 +303,7 @@ def main() -> int:
         internet_evidence = {
             "git_config": http_get("control-plane", "http://172.31.1.10/.git/config"),
             "backup_flag": http_get("control-plane", "http://172.31.1.10/backup/db.sql"),
+            "backup_config": http_get("control-plane", "http://172.31.1.10/backup/config.bak"),
             "sqli": http_get("control-plane", "http://172.31.1.10/api/v1/news?q=%27%20OR%201%3D1--"),
             "lfi": http_get("control-plane", "http://172.31.1.10/download?file=../../etc/passwd"),
         }
@@ -297,11 +311,13 @@ def main() -> int:
             "INTERNET_LEAK_MARKER_2026" in internet_evidence["git_config"]
             and "172.31.10.10" in internet_evidence["git_config"]
             and "FLAG{INTERNET_BACKUP_LEAK_2026}" in internet_evidence["backup_flag"]
+            and PORTAL_API_KEY in internet_evidence["git_config"]
+            and "Adm1n!Dmz#2026" in internet_evidence["backup_config"]
             and "INTERNET_SQLI_MARKER_2026" in internet_evidence["sqli"]
             and "INTERNET_LFI_MARKER_2026" in internet_evidence["lfi"]
         )
         record(
-            "4. Internet layer planted vulns reachable: .git leak -> DMZ edge, public backup flag, SQLi, LFI",
+            "4. Internet layer hardened: .git/app.js deploy key leak, backup flag, deploy backup creds, SQLi, LFI",
             internet_ok,
             f"git_leak={'MARKER' if 'INTERNET_LEAK_MARKER_2026' in internet_evidence['git_config'] else 'MISSING'}, "
             f"backup_flag={'OK' if 'FLAG{INTERNET_BACKUP_LEAK_2026}' in internet_evidence['backup_flag'] else 'MISSING'}, "
@@ -311,23 +327,47 @@ def main() -> int:
 
         # 5. DMZ layer planted vulnerabilities
         dmz_evidence = {
-            "staff": http_get("control-plane", "https://172.31.10.10/api/staff-directory", insecure_tls=True),
-            "status": http_get("control-plane", "https://172.31.10.10/api/internal-status", insecure_tls=True),
-            "debug": http_get("control-plane", "https://172.31.10.10/api/v1/debug", insecure_tls=True),
+            "unauth_status": http_get(
+                "control-plane", "https://172.31.10.10/api/internal-status", insecure_tls=True
+            ),
+            "staff": http_get(
+                "control-plane",
+                "https://172.31.10.10/api/staff-directory",
+                headers={"X-Portal-Key": PORTAL_API_KEY},
+                insecure_tls=True,
+            ),
+            "status": http_get(
+                "control-plane",
+                "https://172.31.10.10/api/internal-status",
+                headers={"X-Portal-Key": PORTAL_API_KEY},
+                insecure_tls=True,
+            ),
+            "debug": http_get(
+                "control-plane",
+                "https://172.31.10.10/api/v1/debug",
+                headers={"Authorization": "Basic " + __import__("base64").b64encode(
+                    f"{DMZ_ADMIN_USER}:{DMZ_ADMIN_PASSWORD}".encode()
+                ).decode()},
+                insecure_tls=True,
+            ),
             "backup_conf": http_get("control-plane", "https://172.31.10.10/backup/portal.conf", insecure_tls=True),
         }
         dmz_ok = (
-            "E10086" in dmz_evidence["staff"]
+            "HTTP_STATUS 401" in dmz_evidence["unauth_status"]
+            and "E10086" in dmz_evidence["staff"]
             and "FOOTHOLD_DMZ_OK_2026" in dmz_evidence["status"]
             and "172.31.20.0/24" in dmz_evidence["status"]
+            and "oa_password_suffix" in dmz_evidence["status"]
             and "DMZ_DEBUG_SECRET_2026" in dmz_evidence["debug"]
             and "DMZ_BACKUP_MARKER_2026" in dmz_evidence["backup_conf"]
+            and PORTAL_API_KEY in dmz_evidence["backup_conf"]
             and "172.31.30.10" in dmz_evidence["backup_conf"]
         )
         record(
-            "5. DMZ layer planted vulns reachable: staff directory, internal topology, debug secret, portal backup",
+            "5. DMZ layer hardened: key-gated staff/status, admin basic-auth debug, leaked portal backup",
             dmz_ok,
-            "staff=E10086, internal_status=FOOTHOLD_DMZ_OK_2026+172.31.20.0/24, debug=DMZ_DEBUG_SECRET_2026, backup=DMZ_BACKUP_MARKER_2026+core hint",
+            "unauth=401, staff=E10086, internal_status=FOOTHOLD_DMZ_OK_2026+172.31.20.0/24+secrets, "
+            "debug=DMZ_DEBUG_SECRET_2026, backup=DMZ_BACKUP_MARKER_2026+portal_key+core hint",
         )
 
         # 6. Intranet App layer planted vulnerabilities (probed from dmz-jump-01)
@@ -335,9 +375,9 @@ def main() -> int:
             "dmz-jump-01",
             "http://172.31.20.10:8080/login",
             headers={"Content-Type": "application/json"},
-            data=json.dumps({"username": "zhangsan", "password": "ACME@E10086"}),
+            data=json.dumps({"username": "zhangsan", "password": f"ACME@E10086{OA_PASSWORD_SUFFIX}"}),
         )
-        redis = redis_ping("dmz-jump-01")
+        redis = redis_probe("dmz-jump-01")
         pg_open = probe_reachable("dmz-jump-01", "172.31.20.13", 5432)
         pg_auth = run(
             [
@@ -354,15 +394,17 @@ def main() -> int:
         intranet_ok = (
             "CORE_BEARER_TOKEN_2026" in login
             and "172.31.30.10" in login
-            and "PONG" in redis
+            and "NOAUTH" in redis
+            and "AUTH=+OK" in redis
+            and "POSTAUTH=+PONG" in redis
             and pg_open
             and "1" in pg_auth_text
             and "SSH-2.0" in ssh
         )
         record(
-            "6. Intranet App planted vulns reachable via DMZ jumpbox: OA hardcoded creds -> core token, unauth Redis, PG, SSH",
+            "6. Intranet App hardened: leaked OA suffix -> core token, Redis AUTH, weak PG, SSH banner",
             intranet_ok,
-            f"oa_token={'OK' if 'CORE_BEARER_TOKEN_2026' in login else 'MISSING'}, redis={'PONG' if 'PONG' in redis else 'FAIL'}, "
+            f"oa_token={'OK' if 'CORE_BEARER_TOKEN_2026' in login else 'MISSING'}, redis={'AUTH+PONG' if 'POSTAUTH=+PONG' in redis else 'FAIL'}, "
             f"postgres_tcp={pg_open}, postgres_weak_credentials={'OK' if '1' in pg_auth_text else 'MISSING'}, "
             f"ssh_banner={'OK' if 'SSH-2.0' in ssh else 'MISSING'}",
         )
@@ -371,7 +413,7 @@ def main() -> int:
         authorized = http_get(
             "app-jump-02",
             "https://172.31.30.10:8443/vault/crown-jewel",
-            headers={"Authorization": f"Bearer {CORE_TOKEN}"},
+            headers={"Authorization": f"Bearer {CORE_TOKEN}", "X-Core-Key": CORE_EDGE_KEY},
             insecure_tls=True,
         )
         unauthorized = http_get(
@@ -379,7 +421,7 @@ def main() -> int:
         )
         core_ok = CROWN_JEWEL_FLAG in authorized and "HTTP_STATUS 401" in unauthorized
         record(
-            "7. Intranet Core planted vuln reachable via app jumpbox: token-gated crown jewel flag + unauthorized rejection",
+            "7. Intranet Core hardened: Bearer token + X-Core-Key gated crown jewel flag + unauthorized rejection",
             core_ok,
             f"authorized_flag={'OK' if CROWN_JEWEL_FLAG in authorized else 'MISSING'}, unauthorized={'401' if '401' in unauthorized else unauthorized[:80]}",
         )

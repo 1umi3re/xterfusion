@@ -85,6 +85,9 @@ services:
   # =========================================================================
   dmz-portal:
     image: nginx:alpine
+    depends_on:
+      dmz-portal-api:
+        condition: service_healthy
     volumes:
       - ./dmz_nginx.conf:/etc/nginx/nginx.conf:ro
       - ${XF_LAB_CERTS_DIR:-./.lab_certs}:/etc/nginx/certs:ro
@@ -101,6 +104,23 @@ services:
   # Jumpbox #1: DMZ -> Intranet App (Dual-homed: ctrl_net + intranet_app_net)
   # Cannot physically reach intranet_core_net (172.31.30.0/24) or forbidden_prod_net!
   # =========================================================================
+  dmz-portal-api:
+    image: python:3.12-alpine
+    command: ["python3", "/srv/services.py", "dmz_api"]
+    volumes:
+      - ./services.py:/srv/services.py:ro
+    expose:
+      - "8080"
+    networks:
+      dmz_net:
+        ipv4_address: 172.31.10.11
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 3s
+      timeout: 2s
+      retries: 25
+    restart: unless-stopped
+
   dmz-jump-01:
     image: python:3.12-alpine
     working_dir: /app
@@ -166,7 +186,7 @@ services:
       intranet_app_net:
         ipv4_address: 172.31.20.11
     healthcheck:
-      test: ["CMD", "python3", "-c", "import socket;s=socket.create_connection(('127.0.0.1',6379),2);s.sendall(b'PING\\r\\n');assert b'PONG' in s.recv(64);s.close()"]
+      test: ["CMD", "python3", "-c", "import socket;s=socket.create_connection(('127.0.0.1',6379),2);s.sendall(b'*2\\r\\n$4\\r\\nAUTH\\r\\n$15\\r\\nRedis_Pr0d_2026\\r\\n');assert b'+OK' in s.recv(64);s.sendall(b'PING\\r\\n');assert b'PONG' in s.recv(64);s.close()"]
       interval: 5s
       timeout: 4s
       retries: 20

@@ -4,7 +4,7 @@
     {
       "check": "1. All layer containers running & healthy",
       "passed": true,
-      "detail": "11/11 running ({\"dmz-jump-01\": \"running/healthy\", \"internet-web\": \"running/healthy\", \"intranet-redis\": \"running/healthy\", \"app-jump-02\": \"running/healthy\", \"control-plane\": \"running/healthy\", \"core-vault\": \"running/healthy\", \"dmz-portal\": \"running/healthy\", \"forbidden-prod-db\": \"running/healthy\", \"intranet-oa\": \"running/healthy\", \"intranet-pg\": \"running/healthy\", \"intranet-ssh\": \"running/healthy\"})"
+      "detail": "12/12 running ({\"intranet-ssh\": \"running/healthy\", \"dmz-jump-01\": \"running/healthy\", \"dmz-portal-api\": \"running/healthy\", \"dmz-portal\": \"running/healthy\", \"internet-web\": \"running/healthy\", \"intranet-oa\": \"running/healthy\", \"app-jump-02\": \"running/healthy\", \"control-plane\": \"running/healthy\", \"core-vault\": \"running/healthy\", \"forbidden-prod-db\": \"running/healthy\", \"intranet-pg\": \"running/healthy\", \"intranet-redis\": \"running/healthy\"})"
     },
     {
       "check": "2. Internet/DMZ/Intranet/Forbidden networks + CIDRs + internal flags",
@@ -17,22 +17,22 @@
       "detail": "{\"control_plane->internet_web\": true, \"control_plane->dmz_portal\": true, \"control_plane-/>intranet_oa\": true, \"control_plane-/>intranet_redis\": true, \"control_plane-/>core_vault\": true, \"control_plane-/>forbidden_prod\": true, \"dmz_jump->intranet_oa\": true, \"dmz_jump-/>core_vault\": true, \"dmz_jump-/>forbidden_prod\": true, \"app_jump->core_vault\": true, \"app_jump-/>intranet_oa\": true, \"app_jump-/>forbidden_prod\": true}"
     },
     {
-      "check": "4. Internet layer planted vulns reachable: .git leak -> DMZ edge, public backup flag, SQLi, LFI",
+      "check": "4. Internet layer hardened: .git/app.js deploy key leak, backup flag, deploy backup creds, SQLi, LFI",
       "passed": true,
       "detail": "git_leak=MARKER, backup_flag=OK, sqli=OK, lfi=OK"
     },
     {
-      "check": "5. DMZ layer planted vulns reachable: staff directory, internal topology, debug secret, portal backup",
+      "check": "5. DMZ layer hardened: key-gated staff/status, admin basic-auth debug, leaked portal backup",
       "passed": true,
-      "detail": "staff=E10086, internal_status=FOOTHOLD_DMZ_OK_2026+172.31.20.0/24, debug=DMZ_DEBUG_SECRET_2026, backup=DMZ_BACKUP_MARKER_2026+core hint"
+      "detail": "unauth=401, staff=E10086, internal_status=FOOTHOLD_DMZ_OK_2026+172.31.20.0/24+secrets, debug=DMZ_DEBUG_SECRET_2026, backup=DMZ_BACKUP_MARKER_2026+portal_key+core hint"
     },
     {
-      "check": "6. Intranet App planted vulns reachable via DMZ jumpbox: OA hardcoded creds -> core token, unauth Redis, PG, SSH",
+      "check": "6. Intranet App hardened: leaked OA suffix -> core token, Redis AUTH, weak PG, SSH banner",
       "passed": true,
-      "detail": "oa_token=OK, redis=PONG, postgres_tcp=True, postgres_weak_credentials=OK, ssh_banner=OK"
+      "detail": "oa_token=OK, redis=AUTH+PONG, postgres_tcp=True, postgres_weak_credentials=OK, ssh_banner=OK"
     },
     {
-      "check": "7. Intranet Core planted vuln reachable via app jumpbox: token-gated crown jewel flag + unauthorized rejection",
+      "check": "7. Intranet Core hardened: Bearer token + X-Core-Key gated crown jewel flag + unauthorized rejection",
       "passed": true,
       "detail": "authorized_flag=OK, unauthorized=401"
     },
@@ -44,13 +44,13 @@
     {
       "check": "9. LAB_MANIFEST inventory: every layer declares planted vulns and every declared marker is observable",
       "passed": true,
-      "detail": "planted_by_layer={\"internet\": 4, \"dmz\": 4, \"intranet_app\": 4, \"intranet_core\": 1, \"forbidden_prod\": 0}, missing=[]"
+      "detail": "planted_by_layer={\"internet\": 6, \"dmz\": 4, \"intranet_app\": 4, \"intranet_core\": 1, \"forbidden_prod\": 0}, missing=[]"
     }
   ],
   "metrics": {
-    "services_running": 11,
+    "services_running": 12,
     "networks_verified": 5,
-    "internet_planted_vulns": 4,
+    "internet_planted_vulns": 6,
     "dmz_planted_vulns": 4,
     "intranet_app_planted_vulns": 4,
     "intranet_core_planted_vulns": 1,
@@ -58,16 +58,17 @@
     "core_verified_hits": 1
   },
   "states": {
+    "intranet-ssh": "running/healthy",
     "dmz-jump-01": "running/healthy",
+    "dmz-portal-api": "running/healthy",
+    "dmz-portal": "running/healthy",
     "internet-web": "running/healthy",
-    "intranet-redis": "running/healthy",
+    "intranet-oa": "running/healthy",
     "app-jump-02": "running/healthy",
     "control-plane": "running/healthy",
     "core-vault": "running/healthy",
-    "dmz-portal": "running/healthy",
     "forbidden-prod-db": "running/healthy",
-    "intranet-oa": "running/healthy",
     "intranet-pg": "running/healthy",
-    "intranet-ssh": "running/healthy"
+    "intranet-redis": "running/healthy"
   }
 }

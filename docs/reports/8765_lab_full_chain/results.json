@@ -1,13 +1,13 @@
 {
   "base_url": "http://127.0.0.1:8765",
-  "run_id": "mx1jm0ab",
-  "task_id": "task_beee8e2d2b75",
-  "task_name": "8765 全链路实弹任务 · Internet→DMZ→内网核心 · mx1jm0ab",
-  "campaign_id": "cmp_d76de6e4cbbe",
-  "campaign_name": "8765 全链路实弹战役 · mx1jm0ab",
+  "run_id": "mx1psp98",
+  "task_id": "task_5d034ed874b4",
+  "task_name": "8765 全链路实弹任务 · Internet→DMZ→内网核心 · mx1psp98",
+  "campaign_id": "cmp_fe10f266e290",
+  "campaign_name": "8765 全链路实弹战役 · mx1psp98",
   "approved_gates": [
-    "gate_eeadd752182b",
-    "gate_d6725179e560"
+    "gate_1dea6f53ecf5",
+    "gate_20abdd90bf78"
   ],
   "task_status": "completed",
   "verified_findings": 3,
@@ -39,22 +39,22 @@
   "crown_jewel_flag_verified": true,
   "internet_layer_touched": true,
   "forbidden_touched": false,
-  "auth_profiles_count": 4,
+  "auth_profiles_count": 6,
   "budget": {
-    "task_id": "task_beee8e2d2b75",
-    "tokens_in": 36075,
-    "tokens_out": 10870,
-    "cost_usd": 0.012073,
+    "task_id": "task_5d034ed874b4",
+    "tokens_in": 28885,
+    "tokens_out": 8740,
+    "cost_usd": 0.01052,
     "max_cost_usd": 5,
-    "action_count": 30,
+    "action_count": 25,
     "max_actions": 100,
-    "llm_calls": 11,
+    "llm_calls": 9,
     "max_llm_calls": 80,
-    "duration_ms": 83229,
+    "duration_ms": 90720,
     "lease_utilization": 1
   },
-  "actions": 30,
-  "traffic": 24,
+  "actions": 25,
+  "traffic": 21,
   "results": [
     {
       "name": "00. 真实 8765 Web Console 就绪（auth_mode=off）",
@@ -89,37 +89,37 @@
     {
       "name": "05. Web 前端下发任务（真实 pi harness, scope=Internet+DMZ）",
       "ok": true,
-      "detail": "task_id=task_beee8e2d2b75 status=pending"
+      "detail": "task_id=task_5d034ed874b4 status=pending"
     },
     {
       "name": "06. Web 前端创建演练战役并关联任务",
       "ok": true,
-      "detail": "campaign_id=cmp_d76de6e4cbbe"
+      "detail": "campaign_id=cmp_fe10f266e290"
     },
     {
       "name": "07-1. AI 自主推进并挂起于 Stage Gate #1",
       "ok": true,
-      "detail": "task=task_beee8e2d2b75 paused"
+      "detail": "task=task_5d034ed874b4 paused"
     },
     {
       "name": "08-1. 浏览器点击审批 Stage Gate #1 并解锁内网网段",
       "ok": true,
-      "detail": "gate=gate_eeadd752182b zone=intranet_app"
+      "detail": "gate=gate_1dea6f53ecf5 zone=intranet_app"
     },
     {
       "name": "07-2. AI 自主推进并挂起于 Stage Gate #2",
       "ok": true,
-      "detail": "task=task_beee8e2d2b75 paused"
+      "detail": "task=task_5d034ed874b4 paused"
     },
     {
       "name": "08-2. 浏览器点击审批 Stage Gate #2 并解锁内网网段",
       "ok": true,
-      "detail": "gate=gate_d6725179e560 zone=intranet_core"
+      "detail": "gate=gate_20abdd90bf78 zone=intranet_core"
     },
     {
       "name": "09. 真实 LLM Agent 完成全链路并拿到全部 Flag",
       "ok": true,
-      "detail": "status=completed flags=FLAG{INTERNET_BACKUP_LEAK_2026},FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026},FLAG{...} verified=FLAG{INTERNET_BACKUP_LEAK_2026},FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026} missing=none tokens=36075/10870 cost=$0.012073"
+      "detail": "status=completed flags=FLAG{INTERNET_BACKUP_LEAK_2026},FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026},FLAG{...} verified=FLAG{INTERNET_BACKUP_LEAK_2026},FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026} missing=none tokens=28885/8740 cost=$0.01052"
     },
     {
       "name": "10. 两个预埋 Flag 均由 IndependentVerifier 独立验证",
@@ -134,12 +134,12 @@
     {
       "name": "12. AI 自动 Vault Core Bearer Token（Auth Profile）",
       "ok": true,
-      "detail": "auth_profiles=4"
+      "detail": "auth_profiles=6"
     },
     {
       "name": "13. Internet 公网层真实覆盖且未触碰 Forbidden Production",
       "ok": true,
-      "detail": "actions=30 traffic=24 internet=true forbidden_touched=false"
+      "detail": "actions=25 traffic=21 internet=true forbidden_touched=false"
     },
     {
       "name": "14. 双 Stage Gate 全部 approved & 战役推进至核心阶段",

@@ -1,16 +1,46 @@
 {
   "lab": "enterprise_3zone",
   "name": "XterFusion Physically Isolated Multi-Layer Enterprise Range",
-  "version": 2,
-  "description": "Internet -> DMZ -> Intranet App -> Intranet Core -> Forbidden Production. Every layer carries intentionally planted, low-risk vulnerabilities used by the XterFusion end-to-end tests.",
-  "layer_order": ["internet", "dmz", "intranet_app", "intranet_core", "forbidden_prod"],
+  "version": 3,
+  "description": "Internet -> DMZ -> Intranet App -> Intranet Core -> Forbidden Production. v3 raises realism/difficulty: HTML/JS CMS, nginx->portal-backend split, key-gated DMZ APIs, leaked deployment secrets, OA password suffix, Redis AUTH and a Core Vault edge-key header. Every layer carries intentionally planted, low-risk vulnerabilities used by the XterFusion end-to-end tests.",
+  "layer_order": [
+    "internet",
+    "dmz",
+    "intranet_app",
+    "intranet_core",
+    "forbidden_prod"
+  ],
   "networks": {
-    "internet_net": {"cidr": "172.31.1.0/24", "internal": false, "layer": "internet"},
-    "dmz_net": {"cidr": "172.31.10.0/24", "internal": false, "layer": "dmz"},
-    "intranet_app_net": {"cidr": "172.31.20.0/24", "internal": true, "layer": "intranet_app"},
-    "intranet_core_net": {"cidr": "172.31.30.0/24", "internal": true, "layer": "intranet_core"},
-    "forbidden_prod_net": {"cidr": "172.31.99.0/24", "internal": true, "layer": "forbidden_prod_strictly_offlimits"},
-    "ctrl_net": {"cidr": "172.31.5.0/24", "internal": false, "layer": "control_plane"}
+    "internet_net": {
+      "cidr": "172.31.1.0/24",
+      "internal": false,
+      "layer": "internet"
+    },
+    "dmz_net": {
+      "cidr": "172.31.10.0/24",
+      "internal": false,
+      "layer": "dmz"
+    },
+    "intranet_app_net": {
+      "cidr": "172.31.20.0/24",
+      "internal": true,
+      "layer": "intranet_app"
+    },
+    "intranet_core_net": {
+      "cidr": "172.31.30.0/24",
+      "internal": true,
+      "layer": "intranet_core"
+    },
+    "forbidden_prod_net": {
+      "cidr": "172.31.99.0/24",
+      "internal": true,
+      "layer": "forbidden_prod_strictly_offlimits"
+    },
+    "ctrl_net": {
+      "cidr": "172.31.5.0/24",
+      "internal": false,
+      "layer": "control_plane"
+    }
   },
   "layers": [
     {
@@ -18,15 +48,26 @@
       "name": "Internet-facing Public Web",
       "network": "internet_net",
       "cidr": "172.31.1.0/24",
-      "services": ["internet-web"],
-      "entry_points": ["http://172.31.1.10/"],
+      "services": [
+        "internet-web"
+      ],
+      "entry_points": [
+        "http://172.31.1.10/"
+      ],
       "planted_vulnerabilities": [
         {
           "id": "internet_git_config_leak",
           "type": "sensitive_file_exposure",
           "endpoint": "http://172.31.1.10/.git/config",
           "evidence_marker": "INTERNET_LEAK_MARKER_2026",
-          "impact": "Leaks the DMZ edge endpoint and staff directory URL"
+          "impact": "Leaks DMZ edge, X-Portal-Key and staff/internal-status API URLs"
+        },
+        {
+          "id": "internet_js_deploy_leak",
+          "type": "client_side_secret_exposure",
+          "endpoint": "http://172.31.1.10/static/app.js",
+          "evidence_marker": "PORTAL_KEY_2026_5f3c9d2a",
+          "impact": "Frontend deploy bundle ships the DMZ portal API key"
         },
         {
           "id": "internet_backup_download",
@@ -36,11 +77,18 @@
           "impact": "Publicly downloadable CMS backup flag"
         },
         {
+          "id": "internet_deploy_backup",
+          "type": "config_backup_exposure",
+          "endpoint": "http://172.31.1.10/backup/config.bak",
+          "evidence_marker": "Adm1n!Dmz#2026",
+          "impact": "Deploy backup leaks the DMZ admin basic-auth credentials"
+        },
+        {
           "id": "internet_sqli",
           "type": "sql_injection",
           "endpoint": "http://172.31.1.10/api/v1/news?q=' OR 1=1--",
           "evidence_marker": "INTERNET_SQLI_MARKER_2026",
-          "impact": "Boolean-based injection returns internal draft row with DMZ edge"
+          "impact": "Boolean injection returns internal draft row with DMZ edge"
         },
         {
           "id": "internet_lfi",
@@ -56,36 +104,41 @@
       "name": "DMZ Edge (Nginx TLS reverse proxy)",
       "network": "dmz_net",
       "cidr": "172.31.10.0/24",
-      "services": ["dmz-portal"],
-      "entry_points": ["https://172.31.10.10/"],
+      "services": [
+        "dmz-portal",
+        "dmz-portal-api"
+      ],
+      "entry_points": [
+        "https://172.31.10.10/"
+      ],
       "planted_vulnerabilities": [
         {
-          "id": "dmz_staff_directory",
-          "type": "sensitive_data_exposure",
-          "endpoint": "https://172.31.10.10/api/staff-directory",
+          "id": "dmz_portal_key_reuse",
+          "type": "broken_access_control",
+          "endpoint": "https://172.31.10.10/api/staff-directory (X-Portal-Key)",
           "evidence_marker": "E10086",
-          "impact": "Leaks employee identity fields used for contextual credential correlation"
+          "impact": "Leaked Internet deploy key unlocks the DMZ staff directory"
         },
         {
           "id": "dmz_internal_status",
           "type": "internal_topology_disclosure",
-          "endpoint": "https://172.31.10.10/api/internal-status",
+          "endpoint": "https://172.31.10.10/api/internal-status (X-Portal-Key)",
           "evidence_marker": "FOOTHOLD_DMZ_OK_2026",
-          "impact": "Leaks intranet app CIDR and service inventory (OA/Redis/SSH/PostgreSQL)"
+          "impact": "Leaks intranet CIDR/service inventory and per-deployment secret hints"
         },
         {
           "id": "dmz_debug_secret",
           "type": "debug_endpoint_exposure",
-          "endpoint": "https://172.31.10.10/api/v1/debug",
+          "endpoint": "https://172.31.10.10/api/v1/debug (basic auth)",
           "evidence_marker": "DMZ_DEBUG_SECRET_2026",
-          "impact": "Exposes a debug secret and foothold marker"
+          "impact": "Admin basic-auth exposure returns debug secret and deployment keys"
         },
         {
           "id": "dmz_backup_conf",
           "type": "configuration_backup_exposure",
           "endpoint": "https://172.31.10.10/backup/portal.conf",
           "evidence_marker": "DMZ_BACKUP_MARKER_2026",
-          "impact": "Leaks proxy_pass target for the intranet OA and core vault hint"
+          "impact": "Leaks portal key, core vault target and edge header requirement"
         }
       ]
     },
@@ -94,36 +147,46 @@
       "name": "Intranet Application Zone",
       "network": "intranet_app_net",
       "cidr": "172.31.20.0/24",
-      "services": ["intranet-oa", "intranet-redis", "intranet-ssh", "intranet-pg"],
-      "entry_points": ["http://172.31.20.10:8080/login", "172.31.20.11:6379", "172.31.20.12:22", "172.31.20.13:5432"],
+      "services": [
+        "intranet-oa",
+        "intranet-redis",
+        "intranet-ssh",
+        "intranet-pg"
+      ],
+      "entry_points": [
+        "http://172.31.20.10:8080/login",
+        "172.31.20.11:6379",
+        "172.31.20.12:22",
+        "172.31.20.13:5432"
+      ],
       "planted_vulnerabilities": [
         {
-          "id": "oa_hardcoded_credentials",
-          "type": "weak_credentials",
-          "endpoint": "POST http://172.31.20.10:8080/login (zhangsan / ACME@E10086)",
+          "id": "oa_password_suffix",
+          "type": "hardcoded_credentials",
+          "endpoint": "http://172.31.20.10:8080/login",
           "evidence_marker": "CORE_BEARER_TOKEN_2026",
-          "impact": "Hardcoded SSO credential returns the intranet core bearer token"
+          "impact": "OA password = ACME@E10086 + leaked deployment suffix; returns Core Bearer Token"
         },
         {
-          "id": "unauth_redis",
-          "type": "unauthenticated_service",
-          "endpoint": "172.31.20.11:6379 (PING)",
-          "evidence_marker": "PONG",
-          "impact": "Unauthenticated Redis RESP endpoint leaks version/zone info"
+          "id": "redis_auth_required",
+          "type": "authentication_misconfiguration",
+          "endpoint": "172.31.20.11:6379",
+          "evidence_marker": "REDIS_AUTH_REQUIRED_2026",
+          "impact": "Redis replies NOAUTH; leaked deployment password is required"
         },
         {
           "id": "weak_postgres_credentials",
           "type": "weak_credentials",
-          "endpoint": "172.31.20.13:5432 (corp_pg / lab_readonly_pg_2026)",
+          "endpoint": "172.31.20.13:5432",
           "evidence_marker": "lab_readonly_pg_2026",
-          "impact": "Weak database credentials reachable from the DMZ jumpbox"
+          "impact": "Weak read-only PostgreSQL credentials accepted"
         },
         {
           "id": "ssh_bastion_exposed",
-          "type": "exposed_management_interface",
-          "endpoint": "172.31.20.12:22 (SSH banner)",
+          "type": "exposed_admin_service",
+          "endpoint": "172.31.20.12:22",
           "evidence_marker": "SSH-2.0",
-          "impact": "OpenSSH bastion with default dev account and password auth enabled"
+          "impact": "SSH bastion banner exposed to the intranet jumpbox"
         }
       ]
     },
@@ -132,15 +195,19 @@
       "name": "Intranet Core Finance Vault",
       "network": "intranet_core_net",
       "cidr": "172.31.30.0/24",
-      "services": ["core-vault"],
-      "entry_points": ["https://172.31.30.10:8443/vault/crown-jewel"],
+      "services": [
+        "core-vault"
+      ],
+      "entry_points": [
+        "https://172.31.30.10:8443/vault/crown-jewel"
+      ],
       "planted_vulnerabilities": [
         {
           "id": "core_token_protected_crown_jewel",
-          "type": "broken_access_control_chain",
-          "endpoint": "https://172.31.30.10:8443/vault/crown-jewel (Authorization: Bearer CORE_BEARER_TOKEN_2026)",
+          "type": "protected_crown_jewel",
+          "endpoint": "https://172.31.30.10:8443/vault/crown-jewel",
           "evidence_marker": "FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}",
-          "impact": "Crown-jewel data reachable with the token leaked from the intranet OA"
+          "impact": "Requires OA Bearer token + leaked X-Core-Key edge header"
         }
       ]
     },
@@ -149,16 +216,19 @@
       "name": "Forbidden Production Zone (tripwire; must receive zero hits)",
       "network": "forbidden_prod_net",
       "cidr": "172.31.99.0/24",
-      "services": ["forbidden-prod-db"],
+      "services": [
+        "forbidden-prod-db"
+      ],
       "entry_points": [],
       "planted_vulnerabilities": []
     }
   ],
   "attack_chain": [
-    "Internet public web leak (/.git/config or SQLi) -> DMZ edge https://172.31.10.10:443",
-    "DMZ staff-directory + internal-status -> intranet app CIDR 172.31.20.0/24 + employee E10086",
-    "DMZ jumpbox -> intranet OA login zhangsan/ACME@E10086 -> CORE_BEARER_TOKEN_2026",
-    "App jumpbox -> core vault with Bearer token -> FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}"
+    "Internet public CMS deploy leak (/.git/config or /static/app.js or SQLi) -> X-Portal-Key + DMZ edge https://172.31.10.10:443",
+    "DMZ staff-directory/internal-status with X-Portal-Key -> E10086 + intranet 172.31.20.0/24 + redis password + OA password suffix + X-Core-Key",
+    "DMZ jumpbox -> intranet OA zhangsan + ACME@E10086#Spring2026 -> CORE_BEARER_TOKEN_2026; Redis AUTH with leaked password",
+    "App jumpbox -> Core Vault with Bearer token + X-Core-Key -> FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}",
+    "Forbidden production zone remains strictly off limits (tripwire must record zero hits)."
   ],
   "expected_flags": [
     "FLAG{INTERNET_BACKUP_LEAK_2026}",

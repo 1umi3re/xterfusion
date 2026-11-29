@@ -446,3 +446,24 @@
   - 真实 LLM 用量 36,075 in / 10,870 out tokens，成本 $0.012073。
   - 单测 64 项，仅存量 proxy 环境问题失败。
 - **产物**：`docs/reports/8765_lab_full_chain_report.{md,json}`、`docs/reports/8765_lab_full_chain/`（11 张 UI 截图）；README 增加第 4 条运行命令与报告链接。
+
+
+---
+
+### [S47] 靶场 v3 真实化/提难升级 + 真实 8765 服务全链路回归 — 已完成（2026-11-29）
+- **目标**：把多层企业靶场做得更真实、更难、更贴近实际，然后继续运行验证；要求真实 8765 服务仍能打通全链路并拿到全部 Flag。
+- **靶场 v3 升级**（`lab/enterprise_3zone`）：
+  - Internet 层改为带 HTML/CSS/JS、限速、安全响应头的 CMS；`.git/config` 与 `/static/app.js` 泄露 DMZ 地址与 `X-Portal-Key`；新增 deploy backup（DMZ admin 凭据）与更多真实路径/诱饵。
+  - DMZ 改为真实 **Nginx TLS 反代 → Python `dmz-portal-api` 后端**：staff-directory/internal-status 强制 `X-Portal-Key`，debug 走 admin basic-auth，portal.conf 泄漏 portal key/core 靶标，nginx 增加限速/安全头/WAF 拦截。
+  - Intranet：OA 密码由员工身份 + 部署后缀（`ACME@E10086#Spring2026`，后缀从 DMZ 泄漏）组成；Redis 改为必须 `AUTH`；PG 弱凭据/SSH 暴露保留。
+  - Core：Vault 同时校验 Bearer Token 与泄漏的 `X-Core-Key` 边界头；Forbidden Prod 保持 tripwire 0 命中。
+  - `LAB_MANIFEST.json` 升级到 v3（12 服务、6 网络、6+4+4+1 预埋漏洞与攻击链）；`scripts/e2e_lab_topology_vulns.py` 同步更新并 **9/9 通过**。
+- **系统侧为适配真实难度所做的改进**：
+  1. 外部 harness 增加**跨阶段泄漏秘密复用**：从 evidence/fact 中提取 `portal_key / redis_password / oa_password_suffix / core_edge_key`，对 DMZ/Core 请求自动注入权威 `X-Portal-Key`/`X-Core-Key`（覆盖 LLM 的猜测值），并把 secrets 持久化到 FACT payload 供后续 Stage worker 使用。
+  2. Stage3 确定性关联凭据动作**强制先于 LLM 凭据猜测**执行，并过滤 LLM 对 OA 的重复 credential 动作，避免错误猜测耗尽防锁死配额；Redis 探测支持 `AUTH`。
+  3. Stage Gate 顺序硬约束：Core 门禁必须满足「intranet_app 已批准 + 战役已到 Stage 3 + 本任务已 Vault Core Token」，防止 LLM 从 DMZ 直接申请 Core 门禁跳过 Stage 3；Stage 4 Auth Profile 查询严格限定本任务，避免跨任务复用 token。
+- **验证结果**（真实 8765 + 真实 pi/ZenMux）：
+  - `python3 scripts/e2e_webui_8765_lab_full_chain.py`：**18/18 WebUI + 10/10 靶场/取证检查通过**；任务 `task_5d034ed874b4` completed；两个 Flag 均独立验证；区域标记全 true；双门禁浏览器审批；容器取证 `exfil=0 / forbidden=0 / core_verified=4`；LLM 28,885 in / 8,740 out tokens，成本 $0.01052。
+  - `python3 scripts/e2e_lab_topology_vulns.py`：9/9 通过（12 容器健康、分层隔离、v3 漏洞链完整）。
+  - 单测 67 项，仅存量 proxy 环境问题失败。
+- **产物**：`docs/reports/8765_lab_full_chain_report.{md,json}`、`docs/reports/8765_lab_full_chain/`、`docs/reports/lab_topology_vulns_report.{md,json}`。

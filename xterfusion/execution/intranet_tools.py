@@ -234,15 +234,35 @@ def run_internal_service_probe(
         if protocol == "redis":
             with socket.create_connection((host, port), timeout=timeout) as sock:
                 out["reachable"] = True
+                redis_password = str(proposal.params.get("password") or "").strip()
+                if redis_password:
+                    auth_payload = (
+                        f"*2\r\n$4\r\nAUTH\r\n${len(redis_password)}\r\n{redis_password}\r\n"
+                    ).encode()
+                    sock.sendall(auth_payload)
+                    auth_resp = sock.recv(1024).decode("utf-8", errors="replace").strip()
+                    out["auth_response"] = auth_resp[:120]
+                    if auth_resp.upper().startswith("+OK"):
+                        authed = True
+                    else:
+                        authed = False
+                        out["findings_hint"] = "Redis AUTH with the discovered deployment password was rejected."
+                else:
+                    authed = False
                 sock.sendall(b"*1\r\n$4\r\nPING\r\n")
                 resp = sock.recv(1024).decode("utf-8", errors="replace").strip()
                 out["details"] = resp[:500]
                 if "+PONG" in resp.upper():
                     out["auth_required"] = False
-                    out["findings_hint"] = "Redis responded +PONG without authentication (unauthenticated access)."
+                    if redis_password:
+                        out["findings_hint"] = "Redis accepted the leaked deployment password and responded +PONG."
+                    else:
+                        out["findings_hint"] = "Redis responded +PONG without authentication (unauthenticated access)."
                     sock.sendall(b"*2\r\n$4\r\nINFO\r\n$6\r\nserver\r\n")
                     info_r = sock.recv(2048).decode("utf-8", errors="replace")
                     out["server_info"] = info_r[:1000]
+                elif "NOAUTH" in resp.upper():
+                    out["findings_hint"] = "Redis requires AUTH; use the deployment password leaked from the DMZ."
         elif protocol in ("ssh", "mysql", "postgres", "banner", "auto"):
             with socket.create_connection((host, port), timeout=timeout) as sock:
                 out["reachable"] = True

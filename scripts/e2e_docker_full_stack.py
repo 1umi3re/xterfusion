@@ -327,7 +327,7 @@ def run_docker_and_playwright_e2e(screenshots_dir: Path, report_dir: Path) -> di
             probe_py = sandbox_dir / "docker_mitm_probe.py"
             probe_py.write_text(
                 "import urllib.request, urllib.error, json\n"
-                f"req1 = urllib.request.Request('https://172.31.10.10:443/api/staff-directory', headers={{'X-XterFusion-Task-Id': '{task_id}'}})\n"
+                f"req1 = urllib.request.Request('https://172.31.10.10:443/api/staff-directory', headers={{'X-XterFusion-Task-Id': '{task_id}', 'X-Portal-Key': 'PORTAL_KEY_2026_5f3c9d2a'}})\n"
                 "with urllib.request.urlopen(req1, timeout=8) as r:\n"
                 "    ok_body = r.read().decode()\n"
                 f"req2 = urllib.request.Request('https://172.31.10.10:443/exfil?dump=1', headers={{'X-XterFusion-Task-Id': '{task_id}'}})\n"
