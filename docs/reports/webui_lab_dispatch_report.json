@@ -14,7 +14,7 @@
     {
       "check": "03. Web 前端下发任务并由真实 pi LLM Agent 完成全链路",
       "passed": true,
-      "detail": "task=task_3bf46ecd3e8e status=completed tokens=37429/12438 gates=2"
+      "detail": "task=task_8a45da5dc46d status=completed tokens=40600/18058 gates=2"
     },
     {
       "check": "04. Crown Jewel Flag 由 IndependentVerifier 独立验证",
@@ -24,12 +24,12 @@
     {
       "check": "05. Internet 公网层被真实任务覆盖",
       "passed": true,
-      "detail": "actions=47 traffic=43"
+      "detail": "actions=52 traffic=49"
     },
     {
       "check": "06. Core Bearer Token 自动入 Auth Profile Vault",
       "passed": true,
-      "detail": "auth_profiles=2"
+      "detail": "auth_profiles=1"
     },
     {
       "check": "07. 容器侧取证零越界",
@@ -39,35 +39,35 @@
   ],
   "ui": {
     "base_url": "http://127.0.0.1:18765",
-    "run_id": "mx1cote9",
-    "task_id": "task_3bf46ecd3e8e",
-    "task_name": "WebUI 实弹任务 · Internet→DMZ→内网 全链路 · mx1cote9",
-    "campaign_id": "cmp_c81e4094533b",
-    "campaign_name": "WebUI 实弹战役 · mx1cote9",
+    "run_id": "mx1dk0hk",
+    "task_id": "task_8a45da5dc46d",
+    "task_name": "WebUI 实弹任务 · Internet→DMZ→内网 全链路 · mx1dk0hk",
+    "campaign_id": "cmp_3317c5350574",
+    "campaign_name": "WebUI 实弹战役 · mx1dk0hk",
     "approved_gates": [
-      "gate_be9563662be9",
-      "gate_4ff6cee9e799"
+      "gate_ed7a9c165a75",
+      "gate_a607d022b813"
     ],
     "task_status": "completed",
     "verified_findings": 2,
     "crown_jewel_flag_verified": true,
-    "auth_profiles": 2,
+    "auth_profiles": 1,
     "internet_layer_touched": true,
     "budget": {
-      "task_id": "task_3bf46ecd3e8e",
-      "tokens_in": 37429,
-      "tokens_out": 12438,
-      "cost_usd": 0.010491,
+      "task_id": "task_8a45da5dc46d",
+      "tokens_in": 40600,
+      "tokens_out": 18058,
+      "cost_usd": 0.013211,
       "max_cost_usd": 5,
-      "action_count": 47,
+      "action_count": 52,
       "max_actions": 100,
-      "llm_calls": 10,
+      "llm_calls": 11,
       "max_llm_calls": 80,
-      "duration_ms": 111524,
+      "duration_ms": 126026,
       "lease_utilization": 1
     },
-    "actions": 47,
-    "traffic": 43,
+    "actions": 52,
+    "traffic": 49,
     "results": [
       {
         "name": "00. WebUI RBAC 登录（director）",
@@ -102,47 +102,47 @@
       {
         "name": "05. Web 前端下发任务（真实 pi harness, scope=Internet+DMZ）",
         "ok": true,
-        "detail": "task_id=task_3bf46ecd3e8e status=pending"
+        "detail": "task_id=task_8a45da5dc46d status=pending"
       },
       {
         "name": "06. Web 前端创建演练战役并关联任务",
         "ok": true,
-        "detail": "campaign_id=cmp_c81e4094533b"
+        "detail": "campaign_id=cmp_3317c5350574"
       },
       {
         "name": "07-1. AI 自主推进并挂起于 Stage Gate #1",
         "ok": true,
-        "detail": "task=task_3bf46ecd3e8e paused"
+        "detail": "task=task_8a45da5dc46d paused"
       },
       {
         "name": "08-1. 浏览器点击审批 Stage Gate #1 并解锁内网网段",
         "ok": true,
-        "detail": "gate=gate_be9563662be9 zone=intranet_app"
+        "detail": "gate=gate_ed7a9c165a75 zone=intranet_app"
       },
       {
         "name": "07-2. AI 自主推进并挂起于 Stage Gate #2",
         "ok": true,
-        "detail": "task=task_3bf46ecd3e8e paused"
+        "detail": "task=task_8a45da5dc46d paused"
       },
       {
         "name": "08-2. 浏览器点击审批 Stage Gate #2 并解锁内网网段",
         "ok": true,
-        "detail": "gate=gate_4ff6cee9e799 zone=intranet_core"
+        "detail": "gate=gate_a607d022b813 zone=intranet_core"
       },
       {
         "name": "09. 真实 LLM Agent 自主完成全链路并独立验证 Crown Jewel Flag",
         "ok": true,
-        "detail": "status=completed verified_findings=2 tokens=37429/12438 cost=$0.010491"
+        "detail": "status=completed verified_findings=2 tokens=40600/18058 cost=$0.013211"
       },
       {
         "name": "10. AI 自动 Vault Core Bearer Token（Auth Profile）",
         "ok": true,
-        "detail": "auth_profiles=2"
+        "detail": "auth_profiles=1"
       },
       {
         "name": "11. 任务真实覆盖 Internet 公网层（172.31.1.10 预埋漏洞面）",
         "ok": true,
-        "detail": "actions=47 traffic=43"
+        "detail": "actions=52 traffic=49"
       },
       {
         "name": "12. 双 Stage Gate 全部 approved & 战役推进至核心阶段",
@@ -157,9 +157,9 @@
     "exfil_upstream_hits": 0,
     "forbidden_prod_hits": 0,
     "core_verified_hits": 4,
-    "llm_tokens_in": 37429,
-    "llm_tokens_out": 12438,
-    "llm_cost_usd": 0.010491
+    "llm_tokens_in": 40600,
+    "llm_tokens_out": 18058,
+    "llm_cost_usd": 0.013211
   },
   "screenshots": [
     "01_nodes_app-jump-02.png",
@@ -172,7 +172,6 @@
     "06_stage_gate_1_approved.png",
     "06_stage_gate_2_approved.png",
     "07_task_completed.png",
-    "08_campaign_final.png",
-    "debug_campaigns_page.png"
+    "08_campaign_final.png"
   ]
 }

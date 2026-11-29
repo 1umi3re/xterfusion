@@ -409,3 +409,18 @@
   3. 交接自上一轮的 Stage-3 修复（Planner action_kind 漂移、credential_vault_test JSON authenticated 判定）在本轮实弹任务中验证生效。
 - **验证结果**：`python3 scripts/e2e_webui_lab_task_dispatch.py` 全绿——7/7 靶场/取证检查 + 16/16 WebUI 操作检查；任务 `completed`，Crown Jewel Flag `FLAG{CORP_DOCKER_3ZONE_CROWN_JEWEL_2026}` 由 IndependentVerifier 独立验证；Internet 公网层被真实覆盖（47 actions / 43 traffic）；2 个 Auth Profile 自动 Vault；双 Stage Gate 均由浏览器点击批准并推进至 `stage_4_objective_proof`；容器取证 `exfil=0 / forbidden=0 / core_verified=4`；真实 LLM 用量 37,429 in / 12,438 out tokens、成本 $0.010491。
 - **产物**：`docs/reports/webui_lab_dispatch_report.md`、`docs/reports/webui_lab_task_dispatch/`（11 张 UI 截图）、`docs/reports/webui_lab_dispatch_report.json`；README 增加第 3 条运行命令与报告链接。
+
+
+---
+
+### [S45] WebUI 实弹任务重复性回归：修复 Planner 提前收尾与 Stage Gate 解锁网段漂移 — 已完成（2026-11-29）
+- **背景**：对 S44 的 WebUI 下发实弹任务做重复性回归时，真实 LLM 的不同推理路径暴露出两个新的产品缺陷（非测试脚本问题）。
+- **Bug 1：Planner 提前收尾跳过剩余目标 Todo**
+  - 现象：Internet 层先命中备份 Flag 后，`PlannerAgent` 的 early-delivery 分支把仍为 pending 的「Validate leaked DMZ edge exposure」直接标记 `skipped`，任务在 Stage Gate #1 之前就 `completed`，无法进入 DMZ/内网阶段。
+  - 修复：early delivery 仅在**没有任何 pending Todo** 时才允许收尾；存在剩余目标 Todo 时继续正常规划派发。
+  - 回归：新增 `tests/test_planner_early_delivery.py`（Internet 阶段已完成 + 已验证 Flag + DMZ Todo pending → 必须派发 DMZ 意图且不得写 `planner_early_delivery_zero_intent`）。
+- **Bug 2：Stage Gate #2 解锁网段被 LLM 漂移，Stage 4 打错目标**
+  - 现象：AI 在申请 `intranet_core` Stage Gate 时 `unlock_cidrs` 漂移成 `172.31.20.0/24`（intranet_app），系统盲信该值 → Core 门禁解锁了错误网段，Stage 4 核心探针打到 `https://172.31.20.10:8080/vault/crown-jewel` 而失败，任务虽 completed 但未捕获 Crown Jewel Flag。
+  - 修复：Stage Gate 请求以**检测到的权威 CIDR/端口**为准（App 门禁强制 `172.31.20.0/24`；Core 门禁强制检测到的 `172.31.30.0/24`+核心端口），LLM 提供的 unlock 值仅作端口补充；同时加固 Stage 4 核心目标推导（优先任务 scope 中的 `.30.` CIDR、优先 8443 端口，避免误取小端口/错网段）。
+- **验证**：修复后连续两次运行 `python3 scripts/e2e_webui_lab_task_dispatch.py` 均全绿（**16/16 WebUI + 7/7 靶场/取证**，LLM 推理路径不同仍通过）。最新一次：任务 `task_8a45da5dc46d` completed、Crown Jewel Flag 独立验证、2 个 Auth Profile Vault、Internet 层真实覆盖（52 actions / 49 traffic）、双 Stage Gate 浏览器审批至 `stage_4_objective_proof`；容器取证 `exfil=0 / forbidden=0 / core_verified=4`；真实 LLM 用量 40,600 in / 18,058 out tokens、成本 $0.013211。
+- **回归**：`python3 -m unittest discover -s tests` **61 项，仅存量 proxy 环境问题失败**。

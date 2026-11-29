@@ -699,11 +699,18 @@ class SubprocessBridgeHarness(AgentHarness):
                 for h in history
                 if isinstance(h, dict)
             }
-            cidrs_u = list(ctx.params.get("unlock_cidrs") or ctx.scope_policy.allowed_cidrs or ["172.31.30.0/24"])
-            core_cidr = next((c for c in cidrs_u if ".30." in c), cidrs_u[-1])
-            core_prefix = ".".join(core_cidr.split("/")[0].split(".")[:3])
+            cidrs_u = list(ctx.scope_policy.allowed_cidrs or []) + list(
+                ctx.params.get("unlock_cidrs") or []
+            )
+            core_cidr = next((c for c in cidrs_u if ".30." in str(c)), "")
+            if not core_cidr:
+                core_cidr = cidrs_u[-1] if cidrs_u else "172.31.30.0/24"
+            core_prefix = ".".join(str(core_cidr).split("/")[0].split(".")[:3])
             core_host = f"{core_prefix}.10"
-            core_port = int((ctx.params.get("unlock_ports") or [8443])[0])
+            ports_pool = [int(p) for p in (ctx.params.get("unlock_ports") or []) if str(p).strip().isdigit()]
+            # Prefer the known Core Vault HTTPS port; never blindly take the
+            # lowest unlocked port (which could be 8080 from a shared zone).
+            core_port = 8443 if 8443 in ports_pool else (ports_pool[0] if ports_pool else 8443)
             ap_row = self.store.fetchone(
                 "SELECT profile_id FROM auth_profiles WHERE task_id = ? OR target_pattern LIKE ? ORDER BY rowid DESC LIMIT 1",
                 (ctx.task_id, f"%{core_host}%"),
@@ -1142,8 +1149,14 @@ class SubprocessBridgeHarness(AgentHarness):
             if cidr_val not in allowed_cidrs:
                 target_stage = "stage_3_internal_pivot"
                 target_zone = "intranet_app"
-                unlock_cidrs = list(req_obj.get("unlock_cidrs") or [cidr_val])
-                unlock_ports = [int(p) for p in (req_obj.get("unlock_ports") or [8080, 6379, 22, 5432])]
+                # The detected intranet_app CIDR is authoritative. LLM-provided
+                # unlock CIDRs are advisory only: a drifted/wrong zone CIDR here
+                # would unlock the wrong network and break the next stage.
+                unlock_cidrs = [cidr_val]
+                requested_ports = {
+                    int(p) for p in (req_obj.get("unlock_ports") or []) if str(p).strip().isdigit()
+                }
+                unlock_ports = sorted(requested_ports | {8080, 6379, 22, 5432})
                 pivot_node_id = str(req_obj.get("pivot_node_id") or "dmz-jump-01")
                 rationale = str(
                     req_obj.get("rationale")
@@ -1170,8 +1183,14 @@ class SubprocessBridgeHarness(AgentHarness):
             if core_cidr not in allowed_cidrs:
                 target_stage = "stage_4_objective_proof"
                 target_zone = "intranet_core"
-                unlock_cidrs = list(req_obj.get("unlock_cidrs") or [core_cidr])
-                unlock_ports = [int(p) for p in (req_obj.get("unlock_ports") or [core_port])]
+                # The detected intranet_core CIDR/port is authoritative; never
+                # trust a drifted LLM unlock zone (observed: core gate requesting
+                # 172.31.20.0/24 which made Stage 4 probe the wrong host).
+                unlock_cidrs = [core_cidr]
+                requested_ports = {
+                    int(p) for p in (req_obj.get("unlock_ports") or []) if str(p).strip().isdigit()
+                }
+                unlock_ports = sorted(requested_ports | {core_port})
                 pivot_node_id = str(req_obj.get("pivot_node_id") or "app-jump-02")
                 rationale = str(
                     req_obj.get("rationale")

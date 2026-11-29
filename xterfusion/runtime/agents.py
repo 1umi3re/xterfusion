@@ -384,15 +384,18 @@ class PlannerAgent:
         has_verified_flag = any(
             bool(vf.payload.get("captured_flag")) for vf in verified_findings
         )
+        pending_todos = [t for t in todos if t["status"] == TodoStatus.PENDING.value]
+        # Early delivery may only stop when NOTHING actionable is left. A verified
+        # flag from an early (e.g. Internet/DMZ) stage must never silently skip the
+        # remaining goal todos of a multi-stage campaign: that prevented the task
+        # from reaching its Stage Gate and completing the full kill chain.
         if (
             has_verified_flag
             and not hints
+            and not pending_todos
             and "internal_hosts_referenced" not in present_fact_tags
             and "repo_leak_found" not in present_fact_tags
         ):
-            for t in todos:
-                if t["status"] == TodoStatus.PENDING.value:
-                    self.mark_todo_status(t["todo_id"], TodoStatus.SKIPPED)
             self.store.record_audit(
                 task_id=task_id,
                 actor="planner_agent",

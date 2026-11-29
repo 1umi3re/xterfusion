@@ -300,7 +300,6 @@ async function main() {
     // ----------------------------------------------------- create campaign (UI)
     await clickNav(page, '演练战役');
     await page.waitForTimeout(1200);
-    await snap(page, 'debug_campaigns_page.png');
     const newCampBtn = page.getByRole('button', { name: /新建红队战役/ });
     if ((await newCampBtn.count()) === 0) {
       await page.getByRole('button', { name: /立即创建首场红队演练战役/ }).click();
