@@ -454,6 +454,92 @@ class DeterministicRuleProvider(LLMProvider):
     def _goal_response(payload: dict[str, Any]) -> dict[str, Any]:
         raw_goal = str(payload.get("raw_goal", ""))
         scope = payload.get("scope", {})
+        ctf_meta = payload.get("ctf_meta")
+        if isinstance(ctf_meta, dict) and ctf_meta:
+            category = str(ctf_meta.get("category") or "auto").strip().lower()
+            target_url = str(ctf_meta.get("target_url") or "").strip()
+            tcp_host = str(ctf_meta.get("tcp_host") or "").strip()
+            tcp_port = ctf_meta.get("tcp_port")
+            attachments = list(ctf_meta.get("attachments") or [])
+
+            targets_c: list[str] = list(scope.get("allowed_hosts", [])) + list(
+                scope.get("allowed_domains", [])
+            )
+            ports_c: list[int] = list(scope.get("allowed_ports", []))
+            primary_host = tcp_host or (targets_c[0] if targets_c else "workspace://local")
+            primary_port = tcp_port if tcp_port is not None else (ports_c[0] if ports_c else None)
+
+            cat_action_map = {
+                "web": "ctf_web_solve",
+                "pwn": "ctf_pwn_solve",
+                "reverse": "ctf_reverse_solve",
+                "crypto": "ctf_crypto_solve",
+                "forensics": "ctf_forensics_misc_solve",
+                "misc": "ctf_forensics_misc_solve",
+            }
+            solve_kind = cat_action_map.get(category, "ctf_forensics_misc_solve")
+            if category == "auto":
+                if target_url:
+                    solve_kind = "ctf_web_solve"
+                elif tcp_host and any("ELF" in str(a.get("magic", "")) for a in attachments):
+                    solve_kind = "ctf_pwn_solve"
+                elif any("ELF" in str(a.get("magic", "")) for a in attachments):
+                    solve_kind = "ctf_reverse_solve"
+                elif any("PCAP" in str(a.get("magic", "")) or "PNG" in str(a.get("magic", "")) for a in attachments):
+                    solve_kind = "ctf_forensics_misc_solve"
+
+            todos_ctf: list[dict[str, Any]] = []
+            if attachments or solve_kind != "ctf_web_solve":
+                todos_ctf.append(
+                    {
+                        "key": "ctf_triage",
+                        "title": f"CTF 题目附件分诊与工作区初始化 ({category.upper()})",
+                        "description": "列举题目附件、识别文件 Magic/熵值、安全解压压缩包并检索初步线索。",
+                        "depends_on": [],
+                        "required_facts": [],
+                        "target_hint": "workspace://local",
+                        "intent_template": {
+                            "action_kind": "ctf_triage",
+                            "target": "workspace://local",
+                            "category": category,
+                            "attachments": [a.get("rel_path") for a in attachments if isinstance(a, dict) and a.get("rel_path")],
+                        },
+                    }
+                )
+            solve_target = primary_host if solve_kind in ("ctf_web_solve", "ctf_pwn_solve") else "workspace://local"
+            if solve_kind == "ctf_pwn_solve" and not tcp_host:
+                solve_target = "workspace://local"
+            todos_ctf.append(
+                {
+                    "key": "ctf_solve",
+                    "title": f"CTF [{category.upper()}] 核心漏洞/逆向/密码/取证求解与脚本验证",
+                    "description": f"执行 {solve_kind} 专项求解链路，编写 Git 版本化解题脚本并捕获可复现 Flag。",
+                    "depends_on": ["ctf_triage"] if todos_ctf else [],
+                    "required_facts": [],
+                    "target_hint": solve_target,
+                    "intent_template": {
+                        "action_kind": solve_kind,
+                        "target": solve_target,
+                        "port": primary_port if solve_target != "workspace://local" else None,
+                        "target_url": target_url,
+                        "tcp_host": tcp_host,
+                        "tcp_port": tcp_port,
+                        "category": category,
+                        "attachments": [a.get("rel_path") for a in attachments if isinstance(a, dict) and a.get("rel_path")],
+                    },
+                }
+            )
+            return {
+                "objective": f"CTF [{category.upper()}] 题目自动分析与可复现 Flag 求解: {raw_goal}",
+                "success_criteria": [
+                    "完成题目附件静态/动态分诊并将产物归档至统一资产图",
+                    "所有解题脚本通过 sandbox_write_script 纳入 Git 版本控制后再执行",
+                    "捕获符合 flag_regex 约束的真实 Flag 并通过 IndependentVerifier 独立洁净复现",
+                ],
+                "initial_todos": todos_ctf,
+                "ctf_meta": ctf_meta,
+            }
+
         targets: list[str] = list(scope.get("allowed_hosts", [])) + list(
             scope.get("allowed_domains", [])
         )

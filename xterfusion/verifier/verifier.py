@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -15,8 +16,10 @@ from xterfusion.models import (
     EvidenceStrength,
     ExplorationNodeType,
     NodeStatus,
+    ScopePolicy,
     TodoStatus,
     VerificationOutcome,
+    compile_flag_regex,
     new_id,
     utc_now_iso,
 )
@@ -85,6 +88,35 @@ class IndependentVerifier:
                 valid_hashes=valid_hashes,
                 create_followup=create_followup_on_insufficient,
             )
+
+        # 1.5 CTF Flag format & optional zero-leak expected_flag_sha256 validation
+        captured_flag = str(node.payload.get("captured_flag") or "").strip()
+        task_row = self.store.fetchone(
+            "SELECT scope_json, parsed_goal_json FROM tasks WHERE task_id = ?",
+            (node.task_id,),
+        )
+        task_scope = ScopePolicy.from_dict(json.loads(task_row["scope_json"])) if task_row else ScopePolicy()
+        parsed_goal = json.loads(task_row["parsed_goal_json"] or "{}") if task_row else {}
+        ctf_meta = parsed_goal.get("ctf_meta") if isinstance(parsed_goal, dict) else None
+        if captured_flag:
+            flag_re = compile_flag_regex(task_scope.flag_regex)
+            if not flag_re.search(captured_flag):
+                return self._finalize_rejected(
+                    node=node,
+                    verifier_session=verifier_session,
+                    reason=f"Captured flag '{captured_flag}' does not match authorized flag_regex '{task_scope.flag_regex}'.",
+                    evidence_hashes=valid_hashes,
+                )
+            expected_sha = str((ctf_meta or {}).get("expected_flag_sha256") or "").strip().lower()
+            if expected_sha:
+                actual_sha = hashlib.sha256(captured_flag.encode("utf-8")).hexdigest().lower()
+                if actual_sha != expected_sha:
+                    return self._finalize_rejected(
+                        node=node,
+                        verifier_session=verifier_session,
+                        reason=f"Captured flag SHA-256 ({actual_sha[:12]}) does not match benchmark expected_flag_sha256 ({expected_sha[:12]}).",
+                        evidence_hashes=valid_hashes,
+                    )
 
         # 2. Isolated re-probe if finding carries a deterministic verification_probe or verification_steps
         probe_steps = node.payload.get("verification_steps")
@@ -365,6 +397,28 @@ class IndependentVerifier:
                 }
             },
         )
+        # If this is a CTF task and a flag was verified, persist verified status onto task ctf_meta
+        captured_flag = str(node.payload.get("captured_flag") or "").strip()
+        if captured_flag:
+            row = self.store.fetchone(
+                "SELECT parsed_goal_json FROM tasks WHERE task_id = ?",
+                (node.task_id,),
+            )
+            if row:
+                try:
+                    pg = json.loads(row["parsed_goal_json"] or "{}")
+                except json.JSONDecodeError:
+                    pg = {}
+                if isinstance(pg, dict) and isinstance(pg.get("ctf_meta"), dict):
+                    pg["ctf_meta"]["flag_verified"] = True
+                    pg["ctf_meta"]["captured_flag"] = captured_flag
+                    pg["ctf_meta"]["verified_finding_id"] = node.node_id
+                    pg["ctf_meta"]["verified_at"] = utc_now_iso()
+                    with self.store.transaction() as conn:
+                        conn.execute(
+                            "UPDATE tasks SET parsed_goal_json = ?, updated_at = ? WHERE task_id = ?",
+                            (json.dumps(pg, ensure_ascii=False), utc_now_iso(), node.task_id),
+                        )
         return VerificationOutcome(
             finding_id=node.node_id,
             verdict=NodeStatus.VERIFIED,

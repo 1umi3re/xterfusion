@@ -54,14 +54,20 @@ LANGUAGE_EXTENSIONS: dict[str, tuple[str, ...]] = {
     "python": (".py",),
     "node": (".js", ".mjs", ".cjs"),
     "sh": (".sh",),
+    "gdb": (".gdb",),
+    "c": (".c",),
 }
 
-ALLOWED_SCRIPT_EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".sh"}
+ALLOWED_SCRIPT_EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".sh", ".gdb", ".c"}
 
 # Static patterns that are never allowed in sandbox scripts
 DANGEROUS_SCRIPT_PATTERNS = [
     (r"(?i)\brm\s+-rf\s+/", "Destructive root filesystem deletion pattern detected"),
     (r"(?i)\b(mkfs|dd\s+if=/dev/zero|shutdown\s+-h|reboot)\b", "Destructive system command detected"),
+]
+
+DANGEROUS_GDB_SCRIPT_PATTERNS = [
+    (r"(?im)^\s*(shell|!)\b", "Forbidden GDB shell escape pattern detected"),
 ]
 
 
@@ -249,10 +255,14 @@ class ScriptVersionStore:
         return rel_from_sandbox, target_abs
 
     @staticmethod
-    def static_scan_content(content: str) -> tuple[bool, str]:
+    def static_scan_content(content: str, language: str = "") -> tuple[bool, str]:
         for pat, msg in DANGEROUS_SCRIPT_PATTERNS:
             if re.search(pat, content):
                 return False, msg
+        if language.strip().lower() == "gdb":
+            for pat, msg in DANGEROUS_GDB_SCRIPT_PATTERNS:
+                if re.search(pat, content):
+                    return False, msg
         return True, "Static scan passed."
 
     def write_and_commit_script(
@@ -273,7 +283,7 @@ class ScriptVersionStore:
         if lang not in LANGUAGE_EXTENSIONS:
             raise ValueError(f"Unsupported script language '{lang}'. Allowed: {sorted(LANGUAGE_EXTENSIONS)}")
 
-        ok_scan, scan_reason = self.static_scan_content(content)
+        ok_scan, scan_reason = self.static_scan_content(content, language=lang)
         if not ok_scan:
             raise ValueError(f"Script static safety check failed: {scan_reason}")
 

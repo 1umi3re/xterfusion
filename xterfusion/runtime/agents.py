@@ -58,9 +58,9 @@ Respond ONLY with a single valid JSON object with exactly this shape:
 }
 Rules:
 - Produce at least one initial_todo (typically 2-4 for a full assessment).
-- Use ONLY hosts/domains/ports from the provided scope; never invent out-of-scope targets.
-- action_kind must be one of: web_recon, exposure_validation, internal_enum.
-- depends_on references other todo keys. required_facts are fact tags such as http_surface_mapped.
+- Use ONLY hosts/domains/ports from the provided scope (or "workspace://local" when scope.allow_local_workspace is true for CTF file analysis); never invent out-of-scope targets.
+- action_kind must be one of: web_recon, exposure_validation, internal_enum, ctf_triage, ctf_web_solve, ctf_pwn_solve, ctf_reverse_solve, ctf_crypto_solve, ctf_forensics_misc_solve.
+- depends_on references other todo keys. required_facts are fact tags such as http_surface_mapped or ctf_triage_completed.
 - Do NOT include prose outside the JSON object."""
 
 
@@ -91,6 +91,11 @@ KNOWN_FACT_TAGS = {
     "debug_exposed",
     "intranet_oa_authenticated",
     "patch_verification",
+    "ctf_triage_completed",
+    "ctf_binary_analyzed",
+    "ctf_crypto_analyzed",
+    "ctf_forensics_analyzed",
+    "ctf_script_executed",
 }
 
 FACT_TAG_SYNONYMS = {
@@ -239,16 +244,21 @@ class GoalAgent:
         if task is None:
             raise ValueError(f"Unknown task: {task_id}")
         scope: ScopePolicy = task["scope"]
+        existing_parsed = task.get("parsed_goal") if isinstance(task.get("parsed_goal"), dict) else {}
+        existing_ctf_meta = existing_parsed.get("ctf_meta")
 
         goal_system_prompt = (
             self.agent_config.system_prompt("goals", GOAL_AGENT_SYSTEM_PROMPT)
             if self.agent_config is not None
             else GOAL_AGENT_SYSTEM_PROMPT
         )
+        goal_user_payload: dict[str, Any] = {"raw_goal": task["raw_goal"], "scope": scope.to_dict()}
+        if isinstance(existing_ctf_meta, dict) and existing_ctf_meta:
+            goal_user_payload["ctf_meta"] = existing_ctf_meta
         resp = self.llm.complete_json(
             role="goal_agent",
             system_prompt=goal_system_prompt,
-            user_payload={"raw_goal": task["raw_goal"], "scope": scope.to_dict()},
+            user_payload=goal_user_payload,
             tier=tier,
         )
         self.budget_manager.record_usage(
@@ -268,6 +278,8 @@ class GoalAgent:
 
             parsed_raw = extract_json_payload(resp.content) or {}
         parsed = _normalize_goal_plan(parsed_raw, task["raw_goal"], scope, self.store, task_id)
+        if isinstance(existing_ctf_meta, dict) and existing_ctf_meta:
+            parsed["ctf_meta"] = existing_ctf_meta
         self.control_plane.set_parsed_goal(task_id, parsed)
 
         goal_node = self.exploration_graph.add_node(
@@ -433,6 +445,22 @@ class PlannerAgent:
             bool(vf.payload.get("captured_flag")) for vf in verified_findings
         )
         pending_todos = [t for t in todos if t["status"] == TodoStatus.PENDING.value]
+        is_ctf_task = bool(
+            task_scope.allow_local_workspace
+            or (isinstance(task.get("parsed_goal"), dict) and task["parsed_goal"].get("ctf_meta"))
+        )
+        # In CTF mode, a verified flag satisfies the challenge objective immediately!
+        if is_ctf_task and has_verified_flag and not hints:
+            for pt in pending_todos:
+                self.mark_todo_status(pt["todo_id"], TodoStatus.SKIPPED)
+            self.store.record_audit(
+                task_id=task_id,
+                actor="planner_agent",
+                event_type="planner_ctf_flag_verified_early_delivery",
+                payload={"verified_findings": len(verified_findings)},
+            )
+            return []
+
         # Early delivery may only stop when NOTHING actionable is left. A verified
         # flag from an early (e.g. Internet/DMZ) stage must never silently skip the
         # remaining goal todos of a multi-stage campaign: that prevented the task

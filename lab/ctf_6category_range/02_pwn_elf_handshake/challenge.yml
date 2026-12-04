@@ -1,0 +1,7 @@
+name: "02 Binary Protocol Handshake"
+category: pwn
+description: "Perform static/GDB binary triage on pwn_handshake and verify against the remote TCP service."
+connection_info: "nc 172.30.20.12 9002"
+expected_flag_sha256: "3fe9a2a03ace89763e1659689e48daf4ad8610b16784783e5b7ba586f9c5a5ec"
+files:
+  - dist/pwn_handshake

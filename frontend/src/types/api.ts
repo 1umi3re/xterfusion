@@ -6,7 +6,64 @@ export interface ScopePolicy {
   forbidden_targets: string[];
   forbidden_ports: number[];
   stop_on_unknown_asset: boolean;
+  allow_local_workspace?: boolean;
+  flag_regex?: string;
   notes: string;
+}
+
+export type CtfCategoryType = 'auto' | 'web' | 'pwn' | 'reverse' | 'crypto' | 'forensics' | 'misc';
+
+export interface CtfAttachmentMeta {
+  rel_path: string;
+  size_bytes: number;
+  magic: string;
+  sha256: string;
+  checksec?: Record<string, unknown> | null;
+}
+
+export interface CtfMeta {
+  is_ctf_task?: boolean;
+  category: string;
+  requested_category?: string;
+  classification?: {
+    primary_category: string;
+    secondary_categories: string[];
+    confidence: number;
+    signals: string[];
+  };
+  connection_info?: string;
+  target_url?: string;
+  tcp_host?: string;
+  tcp_port?: number | null;
+  flag_regex?: string;
+  remote_challenge_id?: string;
+  attachments?: CtfAttachmentMeta[];
+  flag_verified: boolean;
+  captured_flag?: string;
+}
+
+export interface CtfPlatformConfig {
+  config_id: string;
+  platform_type: 'ctfd' | 'gzctf' | string;
+  base_url: string;
+  api_token_masked: string;
+  enabled: boolean;
+  auto_submit_verified: boolean;
+  max_attempts_per_challenge: number;
+  cooldown_sec: number;
+  updated_at: string;
+}
+
+export interface CtfFlagSubmission {
+  submission_id: string;
+  task_id: string;
+  remote_challenge_id: string;
+  flag_sha256: string;
+  flag_preview: string;
+  finding_id: string;
+  status: string;
+  remote_response: Record<string, unknown>;
+  created_at: string;
 }
 
 export interface XBOWMeta {
@@ -47,6 +104,7 @@ export interface TaskSummary {
   cost_usd: number;
   action_count: number;
   xbow_meta?: XBOWMeta | null;
+  ctf_meta?: CtfMeta | null;
   created_at: string;
   updated_at: string;
 }

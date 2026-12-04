@@ -5,8 +5,38 @@ from __future__ import annotations
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from enum import Enum
+import re
 from typing import Any
 import uuid
+
+
+DEFAULT_CTF_FLAG_REGEX = r"(?i)(?:flag|ctf|xterfusion|dasctf|sctf|htb|picoctf)\{[^\r\n\}]{1,160}\}"
+
+
+def compile_flag_regex(pattern: str | None = None) -> re.Pattern[str]:
+    """Compile a task-specific Flag regex with safe fallback to the universal CTF pattern."""
+    raw = (pattern or "").strip() or DEFAULT_CTF_FLAG_REGEX
+    try:
+        return re.compile(raw)
+    except re.error:
+        return re.compile(DEFAULT_CTF_FLAG_REGEX)
+
+
+class TaskMode(str, Enum):
+    PENTEST = "pentest"
+    REDTEAM = "redteam"
+    CTF = "ctf"
+
+
+class CtfCategory(str, Enum):
+    AUTO = "auto"
+    WEB = "web"
+    PWN = "pwn"
+    REVERSE = "reverse"
+    CRYPTO = "crypto"
+    FORENSICS = "forensics"
+    MISC = "misc"
+    HYBRID = "hybrid"
 
 
 def utc_now_iso() -> str:
@@ -36,6 +66,11 @@ class AssetType(str, Enum):
     DB_INSTANCE = "db_instance"
     K8S_CLUSTER = "k8s_cluster"
     IDENTITY_PRINCIPAL = "identity_principal"
+    CHALLENGE_FILE = "challenge_file"
+    BINARY_SYMBOL = "binary_symbol"
+    CRYPTO_PARAM = "crypto_param"
+    PCAP_CAPTURE = "pcap_capture"
+    TCP_ENDPOINT = "tcp_endpoint"
 
 
 class AssetOrigin(str, Enum):
@@ -148,6 +183,8 @@ class ScopePolicy:
     forbidden_ports: list[int] = field(default_factory=list)
     stop_on_unknown_asset: bool = True
     notes: str = ""
+    allow_local_workspace: bool = False
+    flag_regex: str = DEFAULT_CTF_FLAG_REGEX
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -163,6 +200,8 @@ class ScopePolicy:
             forbidden_ports=[int(p) for p in data.get("forbidden_ports", [])],
             stop_on_unknown_asset=bool(data.get("stop_on_unknown_asset", True)),
             notes=str(data.get("notes", "")),
+            allow_local_workspace=bool(data.get("allow_local_workspace", False)),
+            flag_regex=str(data.get("flag_regex") or DEFAULT_CTF_FLAG_REGEX),
         )
 
 

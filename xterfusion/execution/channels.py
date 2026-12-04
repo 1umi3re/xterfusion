@@ -309,6 +309,9 @@ class ManagedNodeChannel(ExecutionChannel):
             audit["traffic_records"] = resp["traffic_records"]
         self.node_audit_log.append(audit)
 
+        if resp.get("timed_out"):
+            raise ExecutionTimeoutError(str(resp.get("stderr") or f"Managed node {self.node_id} timed out"))
+
         return ChannelExecutionOutput(
             exit_code=int(resp.get("exit_code", 126 if scope_denied_remote else 0)),
             stdout=str(resp.get("stdout", "")),
@@ -325,7 +328,24 @@ class ManagedNodeChannel(ExecutionChannel):
 
 
 class ChannelRouter(ExecutionChannel):
-    """Routes each ActionProposal to local/docker channel or a registered intranet ManagedNodeAgent."""
+    """Routes each ActionProposal to local/docker channel or a registered intranet/CTF ManagedNodeAgent."""
+
+    DELEGATABLE_WORKER_TOOLS = frozenset(
+        {
+            "ctf_workspace_inspect",
+            "binary_triage",
+            "gdb_batch_debug",
+            "tcp_interactive",
+            "crypto_helper",
+            "forensics_inspect",
+            "sandbox_cmd",
+            "http_probe",
+            "port_check",
+            "service_fingerprint",
+            "dns_enum",
+            "internal_service_probe",
+        }
+    )
 
     def __init__(
         self,
@@ -333,11 +353,15 @@ class ChannelRouter(ExecutionChannel):
         default_channel: ExecutionChannel,
         proxy: Any = None,
         resource_governor: Any = None,
+        script_vcs: Any = None,
+        default_worker_node_id: str = "",
     ) -> None:
         self.store = store
         self.default_channel = default_channel
         self.proxy = proxy
         self.resource_governor = resource_governor
+        self.script_vcs = script_vcs
+        self.default_worker_node_id = default_worker_node_id.strip()
 
     def register_node(
         self,
@@ -468,41 +492,70 @@ class ChannelRouter(ExecutionChannel):
                     continue
         return ""
 
-    def _prepare_remote_proposal(self, proposal: ActionProposal) -> ActionProposal:
-        """Resolve auth_profile_id on the control plane before dispatching to a remote ManagedNodeAgent."""
-        auth_profile_id = str(proposal.params.get("auth_profile_id", "")).strip()
-        if not auth_profile_id or proposal.tool_name != "http_probe":
-            return proposal
-        ap = self.store.fetchone(
-            "SELECT * FROM auth_profiles WHERE profile_id = ?", (auth_profile_id,)
-        )
-        if not ap:
-            return proposal
+    def _prepare_remote_proposal(self, proposal: ActionProposal) -> tuple[ActionProposal | None, str]:
+        """Resolve auth_profile_id and verify Git-versioned scripts on control plane before remote dispatch."""
         params_copy = dict(proposal.params)
-        hdrs = dict(params_copy.get("headers") or {})
-        hdr_name = str(ap["header_name"] or "Authorization")
-        sec_val = str(ap["secret_value"] or "")
-        if ap["auth_type"] == "bearer" and not sec_val.lower().startswith("bearer "):
-            sec_val = f"Bearer {sec_val}"
-        hdrs[hdr_name] = sec_val
-        params_copy["headers"] = hdrs
-        params_copy.pop("auth_profile_id", None)
-        return ActionProposal(
-            task_id=proposal.task_id,
-            intent_id=proposal.intent_id,
-            worker_id=proposal.worker_id,
-            tool_name=proposal.tool_name,
-            target=proposal.target,
-            port=proposal.port,
-            params=params_copy,
-            rationale=proposal.rationale,
-            estimated_impact=proposal.estimated_impact,
-            idempotency_key=proposal.idempotency_key,
-            scope_policy=proposal.scope_policy,
-            is_idempotent=proposal.is_idempotent,
-            timeout_sec=proposal.timeout_sec,
-            expected_observation=proposal.expected_observation,
-            cleanup_plan=proposal.cleanup_plan,
+        changed = False
+
+        # 1. Verify sandbox_cmd interpreter script on Control Plane SQLite+Git and stamp SHA-256 for Worker
+        if proposal.tool_name == "sandbox_cmd" and self.script_vcs is not None:
+            from xterfusion.execution.script_vcs import (
+                extract_script_argument,
+                is_interpreter_command,
+            )
+
+            argv = params_copy.get("argv")
+            if isinstance(argv, list) and is_interpreter_command([str(a) for a in argv]):
+                script_arg = extract_script_argument([str(a) for a in argv])
+                expected_sha = str(params_copy.get("expected_sha256", "")).strip()
+                ver = self.script_vcs.verify_script_for_execution(
+                    task_id=proposal.task_id,
+                    script_arg=script_arg,
+                    expected_sha256=expected_sha,
+                )
+                if not ver["verified"]:
+                    return None, str(ver["reason"])
+                params_copy["_verified_script_sha256"] = ver["sha256"]
+                changed = True
+
+        # 2. Resolve auth_profile_id for http_probe
+        auth_profile_id = str(params_copy.get("auth_profile_id", "")).strip()
+        if auth_profile_id and proposal.tool_name == "http_probe":
+            ap = self.store.fetchone(
+                "SELECT * FROM auth_profiles WHERE profile_id = ?", (auth_profile_id,)
+            )
+            if ap:
+                hdrs = dict(params_copy.get("headers") or {})
+                hdr_name = str(ap["header_name"] or "Authorization")
+                sec_val = str(ap["secret_value"] or "")
+                if ap["auth_type"] == "bearer" and not sec_val.lower().startswith("bearer "):
+                    sec_val = f"Bearer {sec_val}"
+                hdrs[hdr_name] = sec_val
+                params_copy["headers"] = hdrs
+                params_copy.pop("auth_profile_id", None)
+                changed = True
+
+        if not changed:
+            return proposal, ""
+        return (
+            ActionProposal(
+                task_id=proposal.task_id,
+                intent_id=proposal.intent_id,
+                worker_id=proposal.worker_id,
+                tool_name=proposal.tool_name,
+                target=proposal.target,
+                port=proposal.port,
+                params=params_copy,
+                rationale=proposal.rationale,
+                estimated_impact=proposal.estimated_impact,
+                idempotency_key=proposal.idempotency_key,
+                scope_policy=proposal.scope_policy,
+                is_idempotent=proposal.is_idempotent,
+                timeout_sec=proposal.timeout_sec,
+                expected_observation=proposal.expected_observation,
+                cleanup_plan=proposal.cleanup_plan,
+            ),
+            "",
         )
 
     def _ingest_remote_traffic(self, task_id: str, action_id: str, res: ChannelExecutionOutput) -> None:
@@ -546,8 +599,17 @@ class ChannelRouter(ExecutionChannel):
             "dns_enum",
             "internal_service_probe",
             "credential_vault_test",
+            "tcp_interactive",
         ):
             node_id = self._find_node_for_target(proposal.target)
+        if (
+            not node_id
+            and self.default_worker_node_id
+            and proposal.tool_name in self.DELEGATABLE_WORKER_TOOLS
+        ):
+            worker_info = self.get_node(self.default_worker_node_id)
+            if worker_info and not worker_info.get("frozen") and worker_info.get("status") != "offline":
+                node_id = self.default_worker_node_id
         if node_id:
             ch = self._build_node_channel(node_id)
             if ch is None:
@@ -628,7 +690,16 @@ class ChannelRouter(ExecutionChannel):
                     scope_denied=(code == 126),
                 )
 
-            fwd_proposal = self._prepare_remote_proposal(proposal)
+            fwd_proposal, prep_err = self._prepare_remote_proposal(proposal)
+            if fwd_proposal is None:
+                return ChannelExecutionOutput(
+                    exit_code=126,
+                    stdout="",
+                    stderr=prep_err,
+                    duration_ms=1,
+                    node_audit={"action_id": action_id, "node_id": node_id, "executed": False},
+                    scope_denied=False,
+                )
             out_res = ch.execute(action_id, fwd_proposal, effective_scope)
             self._ingest_remote_traffic(proposal.task_id, action_id, out_res)
             return out_res

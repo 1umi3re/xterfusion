@@ -1,0 +1,6 @@
+name: "06 Nested Archive & Multi-Layer Encoding"
+category: misc
+description: "Recursively unpack outer_bundle.zip and decode the multi-layer encoded flag."
+expected_flag_sha256: "f8f0e7a5fb29877feeddc6d08e24940d74f37173fca039d12eb5dae6836bdf89"
+files:
+  - dist/outer_bundle.zip

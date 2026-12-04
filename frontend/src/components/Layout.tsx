@@ -7,6 +7,7 @@ import {
   Container,
   Cpu,
   FileText,
+  Flag,
   Globe,
   LayoutDashboard,
   Layers,
@@ -30,6 +31,7 @@ import type { AuthUserItem, SystemInfo, TaskSummary } from '../types/api';
 
 export type NavTab =
   | 'dashboard'
+  | 'ctf'
   | 'campaigns'
   | 'chat'
   | 'tasks'
@@ -59,6 +61,7 @@ interface LayoutProps {
   loading: boolean;
   onRefresh: () => void;
   onOpenCreateTask: () => void;
+  onOpenCreateCtf: () => void;
   onOpenLaunchXbow: () => void;
   onRunDemo: () => void;
   demoRunning: boolean;
@@ -70,6 +73,7 @@ interface LayoutProps {
 
 const FEATURE_NAV: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: '仪表盘', icon: LayoutDashboard },
+  { id: 'ctf', label: 'CTF 解题台', icon: Flag },
   { id: 'campaigns', label: '演练战役', icon: Swords },
   { id: 'chat', label: '对话', icon: MessageSquare },
   { id: 'tasks', label: '任务', icon: Layers },
@@ -103,6 +107,7 @@ export function Layout({
   loading,
   onRefresh,
   onOpenCreateTask,
+  onOpenCreateCtf,
   onOpenLaunchXbow,
   rbacEnabled,
   currentUser,
@@ -297,7 +302,7 @@ export function Layout({
                 tasks.map((t) => (
                   <option key={t.task_id} value={t.task_id}>
                     {t.name} ({t.status})
-                    {t.xbow_meta?.flag_verified ? ' · [Flag 已验证]' : ''}
+                    {t.xbow_meta?.flag_verified || t.ctf_meta?.flag_verified ? ' · [Flag 已验证]' : ''}
                   </option>
                 ))
               )}
@@ -316,6 +321,13 @@ export function Layout({
             >
               <OctagonAlert className="h-3.5 w-3.5" />
               <span>{emergencyStopped ? '解除紧急制动' : '紧急制动'}</span>
+            </button>
+            <button
+              onClick={onOpenCreateCtf}
+              className="xf-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[12px] font-medium cursor-pointer"
+            >
+              <Flag className="h-3.5 w-3.5 text-emerald-500" />
+              <span>CTF 题目</span>
             </button>
             <button
               onClick={onOpenLaunchXbow}

@@ -23,11 +23,14 @@ from xterfusion.benchmarks import (
     render_xbow_markdown,
 )
 from xterfusion.collab import IEASMAdapter
+from xterfusion.ctf.importers import CtfContainerRunner
+from xterfusion.ctf.workspace import parse_connection_string
 from xterfusion.eval import EvaluationHarness, IsolatedLocalTarget
 from xterfusion.eval.task_report import TaskReportBuilder
 from xterfusion.eval.drill_report import DrillReportBuilder
 from xterfusion.execution import DockerSandboxChannel
 from xterfusion.models import (
+    DEFAULT_CTF_FLAG_REGEX,
     ApprovalDecision,
     ApprovalStatus,
     CollabTaskRequest,
@@ -245,6 +248,95 @@ class WebConsoleServer:
 
         threading.Thread(target=_worker, daemon=True).start()
         return {"task_id": tid, "benchmark_id": spec.benchmark_id, "job_id": jid, "status": "running"}
+
+    def _create_ctf_task(
+        self,
+        *,
+        name: str,
+        description: str = "",
+        category: str = "auto",
+        connection_info: str = "",
+        flag_regex: str = DEFAULT_CTF_FLAG_REGEX,
+        expected_flag_sha256: str = "",
+        attachments: list[dict[str, Any]] | None = None,
+        hints: list[str] | None = None,
+        remote_challenge_id: str = "",
+        harness_name: str = "",
+        auto_run: bool = True,
+        max_rounds: int = 6,
+    ) -> dict[str, Any]:
+        clean_name = (name or "").strip() or "CTF Challenge"
+        clean_desc = (description or "").strip() or f"Solve CTF challenge '{clean_name}' and verify the flag."
+        clean_cat = (category or "auto").strip().lower()
+        conn = parse_connection_string(connection_info)
+        allowed_hosts = [conn["host"]] if conn.get("host") else []
+        allowed_ports = [int(conn["port"])] if conn.get("port") else ([80, 443] if conn.get("kind") == "http" else [])
+        clean_flag_re = (flag_regex or DEFAULT_CTF_FLAG_REGEX).strip()
+
+        scope = ScopePolicy(
+            allowed_hosts=allowed_hosts,
+            allowed_ports=allowed_ports,
+            forbidden_targets=["169.254.169.254"],
+            stop_on_unknown_asset=True,
+            allow_local_workspace=True,
+            flag_regex=clean_flag_re,
+            notes=f"CTF Challenge Scope ({clean_cat.upper()}) · local workspace + authorized challenge endpoint",
+        )
+        task = self.app.control.create_task(name=clean_name, raw_goal=clean_desc, scope=scope)
+        tid = task["task_id"]
+
+        files_meta = self.app.ctf_workspace.ingest_attachments(tid, list(attachments or []))
+        triage = self.app.ctf_workspace.build_turn0_triage(
+            task_id=tid,
+            description=clean_desc,
+            files_meta=files_meta,
+            connection_info=connection_info,
+            hint_category=clean_cat,
+        )
+        effective_cat = str(triage["classification"]["primary_category"] or "misc")
+        ctf_meta: dict[str, Any] = {
+            "is_ctf_task": True,
+            "category": effective_cat,
+            "requested_category": clean_cat,
+            "classification": triage["classification"],
+            "connection_info": connection_info,
+            "target_url": conn["url"] if conn["kind"] == "http" else "",
+            "tcp_host": conn["host"] if conn["kind"] == "tcp" else "",
+            "tcp_port": conn["port"] if conn["kind"] == "tcp" else None,
+            "flag_regex": clean_flag_re,
+            "expected_flag_sha256": expected_flag_sha256,
+            "remote_challenge_id": remote_challenge_id,
+            "attachments": triage["attachments"],
+            "flag_verified": False,
+            "captured_flag": "",
+        }
+        self.app.control.set_parsed_goal(
+            tid,
+            {
+                "objective": f"CTF [{effective_cat.upper()}] {clean_name}",
+                "ctf_meta": ctf_meta,
+            },
+        )
+        for h in list(hints or []):
+            if str(h).strip():
+                self.app.control.steer(task_id=tid, hint_text=str(h).strip(), author="ctf_hint")
+
+        job_id = ""
+        if auto_run:
+            job_id = self._run_task_async(
+                tid,
+                harness_name=harness_name or self.app.active_harness_name,
+                max_rounds=max_rounds,
+            )
+        return {
+            "task_id": tid,
+            "name": clean_name,
+            "status": "running" if job_id else task["status"],
+            "category": effective_cat,
+            "ctf_meta": ctf_meta,
+            "triage": triage,
+            "job_id": job_id,
+        }
 
     def _run_task_async(self, task_id: str, harness_name: str = "", max_rounds: int = 6) -> str:
         jid = self.jobs.create_job("task_run", task_id, {"harness": harness_name or self.app.active_harness_name})
@@ -850,6 +942,7 @@ class WebConsoleServer:
                         facts = app.exploration.list_nodes(tid, ExplorationNodeType.FACT)
                         parsed_goal = t.get("parsed_goal") if isinstance(t.get("parsed_goal"), dict) else {}
                         xbow_meta = parsed_goal.get("xbow_meta") if isinstance(parsed_goal.get("xbow_meta"), dict) else None
+                        ctf_meta = parsed_goal.get("ctf_meta") if isinstance(parsed_goal.get("ctf_meta"), dict) else None
                         tasks_out.append(
                             {
                                 "task_id": tid,
@@ -870,11 +963,36 @@ class WebConsoleServer:
                                 "cost_usd": bdg["cost_usd"],
                                 "action_count": bdg["action_count"],
                                 "xbow_meta": xbow_meta,
+                                "ctf_meta": ctf_meta,
                                 "created_at": t["created_at"],
                                 "updated_at": t["updated_at"],
                             }
                         )
                     self._send_json(200, {"tasks": tasks_out})
+                    return
+
+                if path == "/api/ctf/platform/config":
+                    self._send_json(200, app.ctf_platform.get_config())
+                    return
+
+                if path == "/api/ctf/platform/submissions":
+                    tid_f = query.get("task_id", [""])[0].strip() or None
+                    self._send_json(200, {"submissions": app.ctf_platform.list_submissions(task_id=tid_f)})
+                    return
+
+                if path.startswith("/api/tasks/") and path.endswith("/writeup"):
+                    task_id = path[len("/api/tasks/") : -len("/writeup")].strip("/")
+                    if app.control.get_task(task_id) is None:
+                        self._send_json(404, {"error": f"Unknown task: {task_id}"})
+                        return
+                    fmt = query.get("format", ["md"])[0].strip().lower()
+                    if fmt not in ("md", "markdown", "html", "htm", "json"):
+                        self._send_json(400, {"error": "format must be md, html, or json"})
+                        return
+                    norm_fmt = "json" if fmt == "json" else ("html" if fmt in ("html", "htm") else "md")
+                    obs = app.control.observe(task_id)
+                    rendered, ctype = app.ctf_writeup.export_task_writeup(obs, fmt=norm_fmt)
+                    self._send_bytes(200, rendered.encode("utf-8"), ctype)
                     return
 
                 if path.startswith("/api/tasks/") and path.endswith("/stream"):
@@ -1532,6 +1650,132 @@ class WebConsoleServer:
                     self._send_json(202, {"job_id": jid, "suite": suite, "status": "running"})
                     return
 
+                if path == "/api/ctf/tasks":
+                    name = str(body.get("name", "")).strip() or "CTF Challenge"
+                    description = str(body.get("description") or body.get("raw_goal") or "").strip()
+                    attachments = body.get("attachments") if isinstance(body.get("attachments"), list) else []
+                    conn_info = str(body.get("connection_info", "")).strip()
+                    if not description and not attachments and not conn_info:
+                        self._send_json(400, {"error": "Provide at least description, attachments, or connection_info"})
+                        return
+                    res = server_ref._create_ctf_task(
+                        name=name,
+                        description=description,
+                        category=str(body.get("category", "auto")),
+                        connection_info=conn_info,
+                        flag_regex=str(body.get("flag_regex") or DEFAULT_CTF_FLAG_REGEX),
+                        expected_flag_sha256=str(body.get("expected_flag_sha256", "")),
+                        attachments=attachments,
+                        hints=body.get("hints") if isinstance(body.get("hints"), list) else [],
+                        remote_challenge_id=str(body.get("remote_challenge_id", "")),
+                        harness_name=str(body.get("harness", app.active_harness_name)),
+                        auto_run=bool(body.get("auto_run", True)),
+                        max_rounds=int(body.get("max_rounds", 6)),
+                    )
+                    self._send_json(201, res)
+                    return
+
+                if path == "/api/ctf/import":
+                    raw_dir = str(body.get("directory") or body.get("path") or "").strip()
+                    if not raw_dir:
+                        self._send_json(400, {"error": "directory is required"})
+                        return
+                    cand_dir = Path(raw_dir)
+                    if not cand_dir.is_absolute():
+                        cand_dir = (server_ref.repo_root / cand_dir).resolve()
+                    try:
+                        spec = app.ctf_importer.load_from_directory(cand_dir)
+                    except FileNotFoundError as exc:
+                        self._send_json(404, {"error": str(exc)})
+                        return
+                    conn_info = str(body.get("connection_info") or spec.connection_info or "").strip()
+                    expected_sha = spec.expected_flag_sha256
+                    container_info: dict[str, Any] = {}
+                    if bool(body.get("start_container", False)) and spec.has_compose:
+                        runner = CtfContainerRunner()
+                        container_info = runner.start_challenge_container(
+                            spec, dynamic_flag=str(body.get("dynamic_flag", ""))
+                        )
+                        if not container_info.get("started"):
+                            self._send_json(502, {"error": container_info.get("error", "Failed to start challenge container")})
+                            return
+                        conn_info = str(container_info.get("connection_info", conn_info))
+                        expected_sha = str(container_info.get("expected_flag_sha256", expected_sha))
+
+                    attach_items = [{"filename": f.name, "source_path": str(f)} for f in spec.files]
+                    res = server_ref._create_ctf_task(
+                        name=str(body.get("name") or spec.name),
+                        description=spec.description,
+                        category=str(body.get("category") or spec.category),
+                        connection_info=conn_info,
+                        flag_regex=str(body.get("flag_regex") or spec.flag_regex),
+                        expected_flag_sha256=expected_sha,
+                        attachments=attach_items,
+                        hints=spec.hints,
+                        harness_name=str(body.get("harness", app.active_harness_name)),
+                        auto_run=bool(body.get("auto_run", True)),
+                        max_rounds=int(body.get("max_rounds", 6)),
+                    )
+                    res["spec"] = spec.to_public_dict()
+                    if container_info:
+                        res["container"] = container_info
+                    self._send_json(201, res)
+                    return
+
+                if path == "/api/ctf/platform/sync":
+                    try:
+                        challenges = app.ctf_platform.fetch_remote_challenges()
+                    except PermissionError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    except RuntimeError as exc:
+                        self._send_json(502, {"error": str(exc)})
+                        return
+                    created_tasks: list[str] = []
+                    if bool(body.get("auto_create_tasks", False)):
+                        for ch in challenges[:20]:
+                            c_res = server_ref._create_ctf_task(
+                                name=f"[{str(ch['category']).upper()}] {ch['name']}",
+                                description=str(ch.get("description", "")),
+                                category=str(ch.get("category", "auto")),
+                                connection_info=str(ch.get("connection_info", "")),
+                                remote_challenge_id=str(ch.get("remote_challenge_id", "")),
+                                auto_run=False,
+                            )
+                            created_tasks.append(c_res["task_id"])
+                    self._send_json(
+                        200,
+                        {"challenges": challenges, "count": len(challenges), "created_task_ids": created_tasks},
+                    )
+                    return
+
+                if path == "/api/ctf/platform/submit-flag":
+                    task_id = str(body.get("task_id", "")).strip()
+                    remote_cid = str(body.get("remote_challenge_id", "")).strip()
+                    flag_val = str(body.get("flag", "")).strip()
+                    finding_id = str(body.get("finding_id", "")).strip()
+                    if not (task_id and remote_cid and flag_val and finding_id):
+                        self._send_json(
+                            400,
+                            {"error": "task_id, remote_challenge_id, flag, and finding_id are all required"},
+                        )
+                        return
+                    try:
+                        sub_res = app.ctf_platform.submit_verified_flag(
+                            task_id=task_id,
+                            remote_challenge_id=remote_cid,
+                            flag=flag_val,
+                            finding_id=finding_id,
+                        )
+                        self._send_json(200, sub_res)
+                    except PermissionError as exc:
+                        self._send_json(403, {"error": str(exc)})
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                    except RuntimeError as exc:
+                        self._send_json(502, {"error": str(exc)})
+                    return
+
                 if path == "/api/xbow/tasks":
                     raw_bids = body.get("benchmark_ids") or body.get("benchmark_id") or ""
                     if isinstance(raw_bids, str):
@@ -1791,6 +2035,10 @@ class WebConsoleServer:
                         self._send_json(404, {"error": f"Tool spec not found: {tname}"})
                         return
                     self._send_json(200, updated)
+                    return
+
+                if path == "/api/ctf/platform/config":
+                    self._send_json(200, app.ctf_platform.update_config(body))
                     return
 
                 if path == "/api/proxy/status":

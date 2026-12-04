@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+import hashlib
 import html
 import json
+import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import socket
 import ssl
 import subprocess
@@ -19,6 +22,14 @@ from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlparse, urlunpa
 import urllib.request
 
 from xterfusion.control.scope import ScopeEnforcer, extract_host_port
+from xterfusion.ctf.tools import (
+    run_binary_triage,
+    run_crypto_helper,
+    run_ctf_workspace_inspect,
+    run_forensics_inspect,
+    run_gdb_batch_debug,
+    run_tcp_interactive,
+)
 from xterfusion.execution.intranet_tools import (
     run_credential_vault_test,
     run_dns_enum,
@@ -358,7 +369,27 @@ def extract_http_surface(body_text: str, current_path: str = "/") -> dict[str, A
 class LocalSandboxChannel(ExecutionChannel):
     """Local isolated sandbox executor performing Layer-3 execution-side scope verification."""
 
-    ALLOWED_SANDBOX_BINARIES = {"echo", "ls", "cat", "head", "grep", "wc", "python3", "python", "node", "sh", "bash"}
+    ALLOWED_SANDBOX_BINARIES = {
+        "echo",
+        "ls",
+        "cat",
+        "head",
+        "grep",
+        "wc",
+        "python3",
+        "python",
+        "node",
+        "sh",
+        "bash",
+        "gcc",
+        "g++",
+        "file",
+        "strings",
+        "objdump",
+        "readelf",
+        "nm",
+        "xxd",
+    }
 
     def __init__(
         self,
@@ -486,6 +517,20 @@ class LocalSandboxChannel(ExecutionChannel):
                     ),
                     "",
                 )
+            elif proposal.tool_name == "ctf_workspace_inspect":
+                code, out, err = run_ctf_workspace_inspect(proposal, effective_scope, self.sandbox_root)
+            elif proposal.tool_name == "binary_triage":
+                code, out, err = run_binary_triage(proposal, effective_scope, self.sandbox_root)
+            elif proposal.tool_name == "gdb_batch_debug":
+                code, out, err = run_gdb_batch_debug(proposal, effective_scope, self.sandbox_root)
+            elif proposal.tool_name == "tcp_interactive":
+                code, out, err = run_tcp_interactive(
+                    proposal, effective_scope, proxy=self.proxy, action_id=action_id
+                )
+            elif proposal.tool_name == "crypto_helper":
+                code, out, err = run_crypto_helper(proposal, effective_scope, self.sandbox_root)
+            elif proposal.tool_name == "forensics_inspect":
+                code, out, err = run_forensics_inspect(proposal, effective_scope, self.sandbox_root)
             else:
                 code, out, err = 127, "", f"Unsupported tool '{proposal.tool_name}' in LocalSandboxChannel."
         except ExecutionTimeoutError:
@@ -925,32 +970,70 @@ class LocalSandboxChannel(ExecutionChannel):
         # 2. If invoking an interpreter (python3/node/bash/sh), script MUST be version-controlled via sandbox_write_script
         if is_interpreter_command(str_argv):
             script_arg = extract_script_argument(str_argv)
-            if self.script_vcs is None:
-                return (
-                    126,
-                    "",
-                    "解释器脚本执行要求启用受控版本库 (ScriptVersionStore)，请先使用 sandbox_write_script 落盘脚本。",
-                )
             expected_sha = str(proposal.params.get("expected_sha256", "")).strip()
-            ver = self.script_vcs.verify_script_for_execution(
-                task_id=proposal.task_id,
-                script_arg=script_arg,
-                expected_sha256=expected_sha,
-            )
-            if not ver["verified"]:
-                return 126, "", ver["reason"]
-            if audit_entry is not None:
-                audit_entry["script_id"] = ver["script_id"]
-                audit_entry["script_rel_path"] = ver["rel_path"]
-                audit_entry["script_version"] = ver["version"]
-                audit_entry["script_sha256"] = ver["sha256"]
-                audit_entry["script_git_commit"] = ver["git_commit"]
+            if self.script_vcs is not None:
+                ver = self.script_vcs.verify_script_for_execution(
+                    task_id=proposal.task_id,
+                    script_arg=script_arg,
+                    expected_sha256=expected_sha,
+                )
+                if not ver["verified"]:
+                    return 126, "", ver["reason"]
+                if audit_entry is not None:
+                    audit_entry["script_id"] = ver["script_id"]
+                    audit_entry["script_rel_path"] = ver["rel_path"]
+                    audit_entry["script_version"] = ver["version"]
+                    audit_entry["script_sha256"] = ver["sha256"]
+                    audit_entry["script_git_commit"] = ver["git_commit"]
+            else:
+                # Delegated worker container mode: verify on-disk SHA-256 against control-plane signed hash
+                verified_sha = str(proposal.params.get("_verified_script_sha256", "")).strip()
+                if not verified_sha:
+                    return (
+                        126,
+                        "",
+                        "解释器脚本执行要求启用受控版本库 (ScriptVersionStore)，请先使用 sandbox_write_script 落盘脚本。",
+                    )
+                scripts_task_dir = (self.sandbox_root / "scripts" / proposal.task_id).resolve()
+                cand_abs = (
+                    Path(script_arg).resolve()
+                    if Path(script_arg).is_absolute()
+                    else (self.sandbox_root / script_arg).resolve()
+                )
+                if not str(cand_abs).startswith(str(scripts_task_dir)) or not cand_abs.is_file():
+                    return 126, "", f"受控脚本路径非法或不存在: {script_arg}"
+                disk_sha = hashlib.sha256(cand_abs.read_bytes()).hexdigest()
+                if disk_sha != verified_sha or (expected_sha and disk_sha != expected_sha):
+                    return (
+                        126,
+                        "",
+                        f"防篡改校验失败 (Worker TOCTOU): disk={disk_sha[:12]} expected={verified_sha[:12]}",
+                    )
+                if audit_entry is not None:
+                    audit_entry["script_rel_path"] = str(cand_abs.relative_to(self.sandbox_root)).replace("\\", "/")
+                    audit_entry["script_sha256"] = disk_sha
+
+        exec_argv = list(str_argv)
+        ctf_venv_py = Path("/opt/ctf-venv/bin/python3")
+        if binary in ("python", "python3") and ctf_venv_py.is_file():
+            exec_argv[0] = str(ctf_venv_py)
+
+        attach_dir = (self.sandbox_root.parent / "attachments" / proposal.task_id).resolve()
+        work_dir = (self.sandbox_root / "work" / proposal.task_id).resolve()
+        work_dir.mkdir(parents=True, exist_ok=True)
+        scripts_dir = (self.sandbox_root / "scripts" / proposal.task_id).resolve()
 
         clean_env = {
-            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "PATH": "/opt/ctf-venv/bin:/usr/local/bin:/usr/bin:/bin",
             "LANG": "C.UTF-8",
+            "PWNLIB_NOTERM": "1",
+            "TERM": "dumb",
             "XTERFUSION_TASK_ID": proposal.task_id,
             "XTERFUSION_ACTION_ID": action_id,
+            "XTERFUSION_SANDBOX_ROOT": str(self.sandbox_root),
+            "XTERFUSION_ATTACHMENTS_DIR": str(attach_dir),
+            "XTERFUSION_WORK_DIR": str(work_dir),
+            "XTERFUSION_SCRIPTS_DIR": str(scripts_dir),
         }
         # Route child process HTTP & HTTPS traffic through global MITM proxy (:8788) + trust Root CA!
         if self.proxy is not None and self.proxy.is_running():
@@ -967,25 +1050,35 @@ class LocalSandboxChannel(ExecutionChannel):
 
                 cpu_sec = max(5, int(proposal.timeout_sec) + 2)
                 resource.setrlimit(resource.RLIMIT_CPU, (cpu_sec, cpu_sec))
-                # Cap file write size to 16 MB
-                resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024 * 1024, 16 * 1024 * 1024))
+                # Cap file write size to 32 MB
+                resource.setrlimit(resource.RLIMIT_FSIZE, (32 * 1024 * 1024, 32 * 1024 * 1024))
             except Exception:
                 pass
 
-        proc = subprocess.run(
-            str_argv,
+        proc = subprocess.Popen(
+            exec_argv,
             cwd=str(self.sandbox_root),
             env=clean_env,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=proposal.timeout_sec,
+            start_new_session=True,
             preexec_fn=_apply_rlimits,
-            check=False,
         )
+        try:
+            out_s, err_s = proc.communicate(timeout=proposal.timeout_sec)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            proc.communicate()
+            raise ExecutionTimeoutError(f"Command timed out after {proposal.timeout_sec}s") from exc
+
         max_out = 262144
-        stdout_s = proc.stdout[:max_out]
-        stderr_s = proc.stderr[:max_out]
-        return proc.returncode, stdout_s, stderr_s
+        stdout_s = (out_s or "")[:max_out]
+        stderr_s = (err_s or "")[:max_out]
+        return int(proc.returncode or 0), stdout_s, stderr_s
 
     def unauthorized_execution_count(self) -> int:
         """Audit metric (§6): count of executions that occurred without passing Layer-3 scope."""

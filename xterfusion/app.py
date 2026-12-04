@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import threading
 from typing import Any
@@ -13,6 +14,12 @@ from xterfusion.collab import (
     IEASMAdapter,
     SOKAdapter,
     VulnHunterAdapter,
+)
+from xterfusion.ctf import (
+    CtfChallengeImporter,
+    CtfPlatformClient,
+    CtfWorkspaceManager,
+    CtfWriteupBuilder,
 )
 from xterfusion.control import (
     ApprovalEngine,
@@ -156,9 +163,32 @@ class XterFusionApp:
             self.base_channel,
             proxy=self.proxy,
             resource_governor=self.resource_governor,
+            script_vcs=self.script_vcs,
+            default_worker_node_id=os.environ.get("XF_DEFAULT_WORKER_NODE_ID", "").strip(),
         )
+        # Auto-register isolated CTF worker container if configured via environment (docker-compose.ctf.yml)
+        ctf_worker_url = os.environ.get("XF_CTF_WORKER_URL", "").strip()
+        if ctf_worker_url:
+            worker_id = os.environ.get("XF_DEFAULT_WORKER_NODE_ID", "ctf-worker").strip() or "ctf-worker"
+            worker_secret = os.environ.get("XF_CTF_WORKER_SECRET", "xterfusion-ctf-worker-secret").strip()
+            self.channel_router.register_node(
+                node_id=worker_id,
+                name="CTF Isolated Execution Worker Container",
+                network_zone="ctf_worker",
+                endpoint_url=ctf_worker_url,
+                shared_secret=worker_secret,
+                allowed_cidrs=[],
+            )
+            self.channel_router.default_worker_node_id = worker_id
+
         # Preserve `app.channel` attribute for backward compatibility (points to base_channel for unit tests)
         self.channel: ExecutionChannel = self.base_channel
+
+        # CTF workspace, platform connector, and writeup generator
+        self.ctf_workspace = CtfWorkspaceManager(self.data_dir, self.evidence, self.assets)
+        self.ctf_platform = CtfPlatformClient(self.store)
+        self.ctf_importer = CtfChallengeImporter()
+        self.ctf_writeup = CtfWriteupBuilder(self.store, self.evidence, self.script_vcs)
 
         self.broker = ToolBroker(
             self.store,

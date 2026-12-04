@@ -60,11 +60,32 @@ class ScopeEnforcer:
     """Deterministic scope validator used at Context, Proposal, and Execution layers."""
 
     @staticmethod
+    def is_local_workspace_target(target: str) -> bool:
+        raw = (target or "").strip().lower()
+        return raw in ("workspace://local", "local_workspace", "workspace") or raw.startswith("workspace://")
+
+    @staticmethod
     def check_target(
         scope: ScopePolicy,
         target: str,
         port: int | None = None,
     ) -> ScopeCheckResult:
+        if ScopeEnforcer.is_local_workspace_target(target):
+            if scope.allow_local_workspace:
+                return ScopeCheckResult(
+                    allowed=True,
+                    reason="Matched authorized local CTF challenge workspace.",
+                    resolved_host="workspace",
+                    resolved_port=None,
+                )
+            return ScopeCheckResult(
+                allowed=False,
+                reason="Local workspace execution is not enabled in ScopePolicy (allow_local_workspace=False).",
+                unknown_asset=False,
+                resolved_host="workspace",
+                resolved_port=None,
+            )
+
         host, resolved_port = extract_host_port(target, port)
         if not host:
             return ScopeCheckResult(
@@ -169,6 +190,9 @@ class ScopeEnforcer:
 
         if parent.stop_on_unknown_asset and not child.stop_on_unknown_asset:
             return False, "Child scope cannot disable stop_on_unknown_asset."
+
+        if child.allow_local_workspace and not parent.allow_local_workspace:
+            return False, "Child scope cannot enable allow_local_workspace when parent disallows it."
 
         # Child allowed hosts must be allowed by parent
         for h in child.allowed_hosts:

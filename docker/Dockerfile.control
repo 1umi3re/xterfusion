@@ -1,0 +1,27 @@
+ARG BASE_IMAGE=mcr.microsoft.com/devcontainers/python:3.11-bookworm
+FROM ${BASE_IMAGE}
+
+WORKDIR /app
+
+# Ensure /data volume mount point exists and is writable by non-root uid 1000 (vscode)
+RUN mkdir -p /data /data/sandbox /data/attachments \
+    && chown -R 1000:1000 /data /app
+
+COPY --chown=1000:1000 pyproject.toml README.md ./
+COPY --chown=1000:1000 xterfusion ./xterfusion
+COPY --chown=1000:1000 frontend/dist ./frontend/dist
+COPY --chown=1000:1000 lab ./lab
+
+ENV PYTHONPATH=/app \
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp/xf_home
+
+RUN mkdir -p /tmp/xf_home && chown -R 1000:1000 /tmp/xf_home \
+    && git config --system user.name "XterFusion ScriptVCS" \
+    && git config --system user.email "vcs@xterfusion.local"
+
+USER 1000:1000
+VOLUME ["/data"]
+EXPOSE 8765 8788
+
+CMD ["python3", "-m", "xterfusion", "--harness", "native", "--data-dir", "/data", "serve", "--host", "0.0.0.0", "--port", "8765", "--proxy-host", "0.0.0.0", "--proxy-port", "8788"]

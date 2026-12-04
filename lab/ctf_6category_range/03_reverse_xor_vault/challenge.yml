@@ -1,0 +1,6 @@
+name: "03 Reverse XOR Vault"
+category: reverse
+description: "Reverse engineer the rev_vault ELF binary and decode its embedded verification table."
+expected_flag_sha256: "54ecefeabfdcdaaec2cf0b514a4a45908d8ef75eedc880c03f899bb11953bf32"
+files:
+  - dist/rev_vault

@@ -1,0 +1,7 @@
+name: "04 RSA Close-Primes PEM"
+category: crypto
+description: "Parse pubkey.pem and recover the RSA-encrypted flag from output.txt."
+expected_flag_sha256: "59686e4d763a973d1eac83aad83abd517e0926e56277edfd9e8b8c6b419ef3bc"
+files:
+  - dist/pubkey.pem
+  - dist/output.txt

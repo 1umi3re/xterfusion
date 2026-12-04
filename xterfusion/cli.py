@@ -94,14 +94,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Enable 4-role RBAC with separation of duties (default: off)",
     )
 
-    p_node = sub.add_parser("node-agent", help="Start a deployable controlled intranet ManagedNodeAgent jumpbox")
+    p_node = sub.add_parser("node-agent", help="Start a deployable controlled intranet / CTF-worker ManagedNodeAgent")
     p_node.add_argument("--node-id", default="dmz-jump-01")
     p_node.add_argument("--zone", default="intranet_app")
+    p_node.add_argument("--mode", default="intranet", choices=["intranet", "ctf-worker"])
     p_node.add_argument("--host", default="127.0.0.1")
     p_node.add_argument("--port", type=int, default=8799)
     p_node.add_argument("--secret", default="xterfusion-node-secret")
     p_node.add_argument("--allowed-cidrs", default="127.0.0.1/32,10.50.0.0/24")
+    p_node.add_argument("--allowed-hosts", default="")
+    p_node.add_argument("--allowed-domains", default="")
+    p_node.add_argument("--allow-local-workspace", action="store_true")
     p_node.add_argument("--forbidden-targets", default="169.254.169.254,10.99.99.99")
+    p_node.add_argument("--sandbox-root", default="", help="Override sandbox root (defaults to <data-dir>/sandbox in ctf-worker mode)")
     p_node.add_argument("--proxy-url", default="")
     p_node.add_argument("--ca-cert", default="", help="Path to XterFusion Root CA PEM for Scheme B HTTPS MITM trust")
 
@@ -217,12 +222,24 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "node-agent":
         cidrs = [c.strip() for c in args.allowed_cidrs.split(",") if c.strip()]
+        hosts = [h.strip() for h in args.allowed_hosts.split(",") if h.strip()]
+        domains = [d.strip() for d in args.allowed_domains.split(",") if d.strip()]
+        if "127.0.0.1/32" in cidrs and "127.0.0.1" not in hosts:
+            hosts.append("127.0.0.1")
         forb = [f.strip() for f in args.forbidden_targets.split(",") if f.strip()]
+        allow_ws = bool(args.allow_local_workspace or args.mode == "ctf-worker")
+        sandbox_root = (
+            Path(args.sandbox_root)
+            if args.sandbox_root
+            else (Path(args.data_dir) / "sandbox" if args.mode == "ctf-worker" else Path("/tmp/xterfusion_node_sandbox"))
+        )
         node_scope = ScopePolicy(
             allowed_cidrs=cidrs,
-            allowed_hosts=["127.0.0.1"] if "127.0.0.1/32" in cidrs else [],
+            allowed_hosts=hosts,
+            allowed_domains=domains,
             forbidden_targets=forb,
             forbidden_ports=[],
+            allow_local_workspace=allow_ws,
         )
         agent = ManagedNodeAgentServer(
             node_id=args.node_id,
@@ -231,12 +248,14 @@ def main(argv: list[str] | None = None) -> int:
             port=args.port,
             shared_secret=args.secret,
             node_scope=node_scope,
+            sandbox_root=sandbox_root,
             proxy_url=args.proxy_url,
             ca_cert_path=args.ca_cert,
+            mode=args.mode,
         )
         print(
-            f"XterFusion ManagedNodeAgent [{args.node_id} · zone={args.zone}] listening on http://{args.host}:{args.port} "
-            f"(local CIDR lock: {cidrs})",
+            f"XterFusion ManagedNodeAgent [{args.node_id} · mode={args.mode} · zone={args.zone}] listening on http://{args.host}:{args.port} "
+            f"(sandbox={sandbox_root}, local_workspace={allow_ws}, cidrs={cidrs}, hosts={hosts})",
             flush=True,
         )
         agent.start(blocking=True)

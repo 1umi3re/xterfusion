@@ -12,6 +12,10 @@ import type {
   ChatSessionItem,
   CollabAdapterInfo,
   CollabJob,
+  CtfCategoryType,
+  CtfFlagSubmission,
+  CtfMeta,
+  CtfPlatformConfig,
   EnterpriseItem,
   EvidenceRecord,
   GlobalOverview,
@@ -519,6 +523,98 @@ export const api = {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.text();
   },
+
+  getTaskWriteup: async (taskId: string, format: 'json' | 'md' | 'html' = 'md') => {
+    const res = await fetch(
+      `/api/tasks/${encodeURIComponent(taskId)}/writeup?format=${format}`,
+      { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} },
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  },
+
+  createCtfTask: (payload: {
+    name: string;
+    description: string;
+    category?: CtfCategoryType | string;
+    connection_info?: string;
+    flag_regex?: string;
+    attachments?: Array<{ filename: string; content_b64: string }>;
+    hints?: string[];
+    remote_challenge_id?: string;
+    harness?: string;
+    auto_run?: boolean;
+    max_rounds?: number;
+  }) =>
+    request<{
+      task_id: string;
+      name: string;
+      status: string;
+      category: string;
+      ctf_meta: CtfMeta;
+      job_id: string;
+    }>('/api/ctf/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  importCtfChallenge: (payload: {
+    directory: string;
+    category?: string;
+    connection_info?: string;
+    start_container?: boolean;
+    harness?: string;
+    auto_run?: boolean;
+    max_rounds?: number;
+  }) =>
+    request<{
+      task_id: string;
+      name: string;
+      status: string;
+      category: string;
+      ctf_meta: CtfMeta;
+      job_id: string;
+    }>('/api/ctf/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getCtfPlatformConfig: () => request<CtfPlatformConfig>('/api/ctf/platform/config'),
+  updateCtfPlatformConfig: (patch: Partial<CtfPlatformConfig> & { api_token?: string }) =>
+    request<CtfPlatformConfig>('/api/ctf/platform/config', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  syncCtfPlatform: (autoCreateTasks = false) =>
+    request<{
+      challenges: Array<Record<string, unknown>>;
+      count: number;
+      created_task_ids: string[];
+    }>('/api/ctf/platform/sync', {
+      method: 'POST',
+      body: JSON.stringify({ auto_create_tasks: autoCreateTasks }),
+    }),
+  submitCtfFlag: (payload: {
+    task_id: string;
+    remote_challenge_id: string;
+    flag: string;
+    finding_id: string;
+  }) =>
+    request<{
+      submission_id: string;
+      status: string;
+      accepted?: boolean;
+      deduplicated: boolean;
+    }>('/api/ctf/platform/submit-flag', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listCtfSubmissions: (taskId = '') =>
+    request<{ submissions: CtfFlagSubmission[] }>(
+      taskId
+        ? `/api/ctf/platform/submissions?task_id=${encodeURIComponent(taskId)}`
+        : '/api/ctf/platform/submissions',
+    ),
 
   listLogs: () => request<{ logs: LogEntryItem[] }>('/api/logs'),
 };

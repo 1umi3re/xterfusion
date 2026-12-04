@@ -1,0 +1,158 @@
+name: xterfusion_ctf_stack
+
+services:
+  # =========================================================================
+  # 1. Containerized XterFusion Control Plane (Web Console :8765 + MITM :8788)
+  # =========================================================================
+  xterfusion-control:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.control
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+      - XF_CTF_WORKER_ID=ctf-worker-01
+      - XF_CTF_WORKER_URL=http://172.30.10.20:8799
+      - XF_CTF_WORKER_SECRET=${XF_CTF_WORKER_SECRET:-xf_ctf_hmac_secret_2026}
+      - HTTP_PROXY=${XF_EGRESS_PROXY:-}
+      - HTTPS_PROXY=${XF_EGRESS_PROXY:-}
+      - NO_PROXY=localhost,127.0.0.1,172.30.0.0/16,ctf-worker-01,ctf-target-web,ctf-target-pwn,::1
+      - no_proxy=localhost,127.0.0.1,172.30.0.0/16,ctf-worker-01,ctf-target-web,ctf-target-pwn,::1
+    volumes:
+      - xf_ctf_data:/data:rw
+    ports:
+      - "127.0.0.1:${XF_WEB_PORT:-18765}:8765"
+      - "127.0.0.1:${XF_PROXY_PORT:-18788}:8788"
+    depends_on:
+      xterfusion-ctf-worker:
+        condition: service_healthy
+    networks:
+      xf_ctrl_net:
+        ipv4_address: 172.30.10.10
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; opener=urllib.request.build_opener(urllib.request.ProxyHandler({})); opener.open('http://127.0.0.1:8765/api/health', timeout=3)"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+
+  # =========================================================================
+  # 2. Hardened Containerized CTF Execution Worker (ManagedNodeAgent :8799)
+  #    Non-root uid=1000, cap_drop=[ALL], cap_add=[SYS_PTRACE], no-new-privileges
+  # =========================================================================
+  xterfusion-ctf-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.ctf-worker
+      args:
+        HTTP_PROXY: ${XF_BUILD_PROXY:-}
+        HTTPS_PROXY: ${XF_BUILD_PROXY:-}
+        INSTALL_EXTRA_TOOLS: ${XF_INSTALL_EXTRA_TOOLS:-1}
+    cap_drop:
+      - ALL
+    cap_add:
+      - SYS_PTRACE
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 2g
+    cpus: 2.0
+    environment:
+      - PYTHONPATH=/app
+      - PYTHONUNBUFFERED=1
+      - PWNLIB_NOTERM=1
+      - NO_PROXY=localhost,127.0.0.1,172.30.0.0/16,ctf-target-web,ctf-target-pwn,::1
+      - no_proxy=localhost,127.0.0.1,172.30.0.0/16,ctf-target-web,ctf-target-pwn,::1
+    command:
+      - python3
+      - -m
+      - xterfusion
+      - --data-dir
+      - /data
+      - node-agent
+      - --mode
+      - ctf-worker
+      - --node-id
+      - ctf-worker-01
+      - --zone
+      - ctf_worker
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8799"
+      - --secret
+      - ${XF_CTF_WORKER_SECRET:-xf_ctf_hmac_secret_2026}
+      - --allowed-cidrs
+      - 172.30.20.0/24,127.0.0.0/8
+      - --allowed-hosts
+      - 127.0.0.1,172.30.20.11,172.30.20.12,ctf-target-web,ctf-target-pwn
+      - --forbidden-targets
+      - 169.254.169.254,172.30.10.10
+      - --allow-local-workspace
+      - --sandbox-root
+      - /data/sandbox
+    volumes:
+      - xf_ctf_data:/data:rw
+    networks:
+      xf_ctrl_net:
+        ipv4_address: 172.30.10.20
+      xf_target_net:
+        ipv4_address: 172.30.20.5
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; opener=urllib.request.build_opener(urllib.request.ProxyHandler({})); opener.open('http://127.0.0.1:8799/health', timeout=3)"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+
+  # =========================================================================
+  # 3. Live CTF Target #1 (Web Category): Multi-step Header Handshake Service
+  # =========================================================================
+  ctf-target-web:
+    image: python:3.12-alpine
+    command: ["python3", "/srv/services.py", "web", "--host", "0.0.0.0", "--port", "8080"]
+    environment:
+      - CTF_WEB_FLAG=${CTF_WEB_FLAG:-flag{xter_web_header_gate_verified_01}}
+    volumes:
+      - ./lab/ctf_6category_range/services.py:/srv/services.py:ro
+    networks:
+      xf_target_net:
+        ipv4_address: 172.30.20.11
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 4s
+      timeout: 3s
+      retries: 10
+
+  # =========================================================================
+  # 4. Live CTF Target #2 (Pwn/Binary TCP Category): ELF Binary TCP Service
+  # =========================================================================
+  ctf-target-pwn:
+    image: mcr.microsoft.com/devcontainers/python:3.11-bookworm
+    command: ["python3", "/srv/services.py", "pwn_tcp", "--host", "0.0.0.0", "--port", "9002", "--elf", "/srv/pwn_handshake"]
+    environment:
+      - CTF_PWN_FLAG=${CTF_PWN_FLAG:-flag{xter_pwn_binary_tcp_verified_02}}
+    volumes:
+      - ./lab/ctf_6category_range/services.py:/srv/services.py:ro
+      - ./lab/ctf_6category_range/02_pwn_elf_handshake/dist/pwn_handshake:/srv/pwn_handshake:ro
+    networks:
+      xf_target_net:
+        ipv4_address: 172.30.20.12
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 9002), 2); s.close()"]
+      interval: 4s
+      timeout: 3s
+      retries: 10
+
+networks:
+  xf_ctrl_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24
+  xf_target_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.20.0/24
+
+volumes:
+  xf_ctf_data:

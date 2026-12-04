@@ -1,0 +1,7 @@
+name: "05 Network PCAP & PNG Forensics"
+category: forensics
+description: "Inspect the captured network traffic and PNG structure to extract the telemetry flag."
+expected_flag_sha256: "29c378159b8733e68c06c3d07f40a42f409df542903a40f219c4c9636e6ea873"
+files:
+  - dist/capture.pcap
+  - dist/corrupted_ihdr.png

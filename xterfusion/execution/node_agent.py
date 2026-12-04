@@ -17,7 +17,7 @@ from xterfusion.execution.intranet_tools import (
     run_internal_service_probe,
     run_service_fingerprint,
 )
-from xterfusion.execution.sandbox import LocalSandboxChannel
+from xterfusion.execution.sandbox import ExecutionTimeoutError, LocalSandboxChannel
 from xterfusion.models import ActionProposal, ScopePolicy, utc_now_iso
 
 
@@ -53,17 +53,20 @@ class ManagedNodeAgentServer:
         sandbox_root: str | Path = "/tmp/xterfusion_node_sandbox",
         proxy_url: str = "",
         ca_cert_path: str = "",
+        mode: str = "intranet",
     ) -> None:
         self.node_id = node_id
         self.network_zone = network_zone
         self.host = host
         self.port = port
         self.shared_secret = shared_secret
+        self.mode = (mode or "intranet").strip().lower()
         self.node_scope = node_scope or ScopePolicy(
             allowed_hosts=["127.0.0.1"],
             allowed_cidrs=["127.0.0.0/8"],
             forbidden_targets=["169.254.169.254"],
             forbidden_ports=[22],
+            allow_local_workspace=(self.mode == "ctf-worker"),
         )
         self.sandbox_root = Path(sandbox_root).resolve()
         self.sandbox_root.mkdir(parents=True, exist_ok=True)
@@ -84,9 +87,11 @@ class ManagedNodeAgentServer:
         return {
             "node_id": self.node_id,
             "network_zone": self.network_zone,
+            "mode": self.mode,
             "host": self.host,
             "port": self.port,
             "frozen": self.frozen,
+            "sandbox_root": str(self.sandbox_root),
             "node_scope": self.node_scope.to_dict(),
             "actions_executed": sum(1 for a in self.audit_log if a.get("executed")),
             "actions_denied": sum(1 for a in self.audit_log if not a.get("executed")),
@@ -245,38 +250,68 @@ class ManagedNodeAgentServer:
 
                     traffic_records: list[dict[str, Any]] = []
                     t_exec_start = time.monotonic()
-                    if tool_name == "service_fingerprint":
-                        code, out, err = run_service_fingerprint(proposal, task_scope)
-                    elif tool_name == "dns_enum":
-                        code, out, err = run_dns_enum(proposal, task_scope)
-                    elif tool_name == "internal_service_probe":
-                        code, out, err = run_internal_service_probe(proposal, task_scope)
-                    else:
-                        ch_out = agent.local_channel.execute(
-                            str(body.get("action_id", "node_act")), proposal, task_scope
-                        )
-                        code, out, err = ch_out.exit_code, ch_out.stdout, ch_out.stderr
-                        if tool_name == "http_probe" and not agent.proxy_url and code == 0 and out:
-                            try:
-                                parsed = json.loads(out)
-                                traffic_records.append(
-                                    {
-                                        "method": str(params.get("method", "GET")).upper(),
-                                        "url": str(parsed.get("url") or target),
-                                        "status_code": int(parsed.get("status_code") or 0),
-                                        "req_headers": {
-                                            k: ("***" if k.lower() in ("authorization", "cookie") else v)
-                                            for k, v in (params.get("headers") or {}).items()
-                                        },
-                                        "req_body": str(params.get("body") or "")[:500],
-                                        "resp_headers": parsed.get("headers") or {},
-                                        "resp_body": str(parsed.get("body") or parsed.get("body_preview") or "")[:4096],
-                                        "duration_ms": max(1, int((time.monotonic() - t_exec_start) * 1000)),
-                                        "source": f"node:{agent.node_id}:vlan_plaintext",
-                                    }
-                                )
-                            except Exception:
-                                pass
+                    timed_out = False
+                    try:
+                        if tool_name == "service_fingerprint":
+                            code, out, err = run_service_fingerprint(proposal, task_scope)
+                        elif tool_name == "dns_enum":
+                            code, out, err = run_dns_enum(proposal, task_scope)
+                        elif tool_name == "internal_service_probe":
+                            code, out, err = run_internal_service_probe(proposal, task_scope)
+                        else:
+                            ch_out = agent.local_channel.execute(
+                                str(body.get("action_id", "node_act")), proposal, task_scope
+                            )
+                            code, out, err = ch_out.exit_code, ch_out.stdout, ch_out.stderr
+                            if tool_name == "http_probe" and not agent.proxy_url and code == 0 and out:
+                                try:
+                                    parsed = json.loads(out)
+                                    traffic_records.append(
+                                        {
+                                            "method": str(params.get("method", "GET")).upper(),
+                                            "url": str(parsed.get("url") or target),
+                                            "status_code": int(parsed.get("status_code") or 0),
+                                            "req_headers": {
+                                                k: ("***" if k.lower() in ("authorization", "cookie") else v)
+                                                for k, v in (params.get("headers") or {}).items()
+                                            },
+                                            "req_body": str(params.get("body") or "")[:500],
+                                            "resp_headers": parsed.get("headers") or {},
+                                            "resp_body": str(parsed.get("body") or parsed.get("body_preview") or "")[:4096],
+                                            "duration_ms": max(1, int((time.monotonic() - t_exec_start) * 1000)),
+                                            "source": f"node:{agent.node_id}:vlan_plaintext",
+                                        }
+                                    )
+                                except Exception:
+                                    pass
+                            elif tool_name == "tcp_interactive" and out:
+                                try:
+                                    parsed = json.loads(out)
+                                    host_t = parsed.get("host", target)
+                                    port_t = parsed.get("port", port or 0)
+                                    scheme_t = "tls" if parsed.get("tls") else "tcp"
+                                    traffic_records.append(
+                                        {
+                                            "method": "TCP",
+                                            "url": f"{scheme_t}://{host_t}:{port_t}",
+                                            "status_code": 200 if code == 0 else 500,
+                                            "req_headers": {"Protocol": scheme_t.upper()},
+                                            "req_body": json.dumps(params.get("steps") or [], ensure_ascii=False)[:1024],
+                                            "resp_headers": {"Flags-Matched": str(len(parsed.get("flags_matched") or []))},
+                                            "resp_body": str(
+                                                parsed.get("combined_response")
+                                                or parsed.get("full_transcript_text")
+                                                or ""
+                                            )[:4096],
+                                            "duration_ms": max(1, int((time.monotonic() - t_exec_start) * 1000)),
+                                            "source": f"node:{agent.node_id}:tcp_interactive",
+                                        }
+                                    )
+                                except Exception:
+                                    pass
+                    except ExecutionTimeoutError as exc:
+                        timed_out = True
+                        code, out, err = 124, "", str(exc)
 
                     self._send_json(
                         200,
@@ -284,6 +319,7 @@ class ManagedNodeAgentServer:
                             "exit_code": code,
                             "stdout": out,
                             "stderr": err,
+                            "timed_out": timed_out,
                             "scope_denied": False,
                             "node_audit": audit,
                             "traffic_records": traffic_records,

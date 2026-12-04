@@ -25,7 +25,7 @@ def default_asset_in_scope(asset: AssetRecord, scope: ScopePolicy) -> bool:
     host = val
     port: int | None = None
 
-    if asset.asset_type == AssetType.ENDPOINT and "://" in val:
+    if asset.asset_type in (AssetType.ENDPOINT, AssetType.TCP_ENDPOINT) and "://" in val:
         parsed = urlparse(val)
         host = (parsed.hostname or "").lower()
         port = parsed.port
@@ -77,6 +77,17 @@ def default_asset_in_scope(asset: AssetRecord, scope: ScopePolicy) -> bool:
                 return True
     except ValueError:
         pass
+
+    # If scope allows local CTF workspace artifacts (files, ELF binaries, symbols, crypto params, pcaps)
+    if scope.allow_local_workspace and asset.asset_type in (
+        AssetType.CHALLENGE_FILE,
+        AssetType.BINARY_SAMPLE,
+        AssetType.BINARY_SYMBOL,
+        AssetType.CRYPTO_PARAM,
+        AssetType.PCAP_CAPTURE,
+        AssetType.REPOSITORY,
+    ):
+        return True
 
     # If scope explicitly tags the asset via repository/sample host attribute
     attr_host = str(asset.attributes.get("host", "")).lower()

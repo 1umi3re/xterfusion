@@ -13,8 +13,10 @@ import type {
 import { Layout, type NavTab } from './components/Layout';
 import { EvidenceDrawer } from './components/EvidenceDrawer';
 import { CreateTaskModal } from './components/CreateTaskModal';
+import { CreateCtfModal } from './components/CreateCtfModal';
 import { LaunchXbowModal } from './components/LaunchXbowModal';
 import { DashboardPage } from './pages/DashboardPage';
+import { CtfArenaPage } from './pages/CtfArenaPage';
 import { CampaignsPage } from './pages/CampaignsPage';
 import { TasksPage, type TaskDetailTab } from './pages/TasksPage';
 import { FindingsPage } from './pages/FindingsPage';
@@ -43,6 +45,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [demoRunning, setDemoRunning] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [ctfCreateOpen, setCtfCreateOpen] = useState(false);
   const [xbowOpen, setXbowOpen] = useState(false);
   const [drawerState, setDrawerState] = useState<{
     open: boolean;
@@ -226,6 +229,7 @@ export default function App() {
         loading={loading}
         onRefresh={handleRefreshAll}
         onOpenCreateTask={() => setCreateOpen(true)}
+        onOpenCreateCtf={() => setCtfCreateOpen(true)}
         onOpenLaunchXbow={() => setXbowOpen(true)}
         onRunDemo={handleRunDemo}
         demoRunning={demoRunning}
@@ -239,6 +243,16 @@ export default function App() {
             onOpenEvidence={(hash) => setDrawerState({ open: true, hash })}
             onOpenCreateTask={() => setCreateOpen(true)}
             onOpenLaunchXbow={() => setXbowOpen(true)}
+          />
+        )}
+
+        {activeTab === 'ctf' && (
+          <CtfArenaPage
+            tasks={tasks}
+            activeHarness={systemInfo?.active_harness || 'native'}
+            onOpenTask={handleOpenTaskDetail}
+            onOpenCreateCtf={() => setCtfCreateOpen(true)}
+            onRefresh={handleRefreshAll}
           />
         )}
 
@@ -332,6 +346,20 @@ export default function App() {
         onCreated={async (tid) => {
           await refreshTasks(tid);
           await refreshObservation(tid);
+          setActiveTab('tasks');
+          setTasksViewMode('detail');
+          setTaskDetailTab('sessions');
+        }}
+      />
+
+      <CreateCtfModal
+        open={ctfCreateOpen}
+        onClose={() => setCtfCreateOpen(false)}
+        defaultHarness={systemInfo?.active_harness || 'native'}
+        onCreated={async (tid) => {
+          await refreshTasks(tid);
+          await refreshObservation(tid);
+          setSelectedTaskId(tid);
           setActiveTab('tasks');
           setTasksViewMode('detail');
           setTaskDetailTab('sessions');

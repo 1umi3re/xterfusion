@@ -1,0 +1,8 @@
+.git
+.pnpm-store
+.temp
+.xterfusion_data
+benchmarks_repos
+frontend/node_modules
+**/__pycache__
+**/*.pyc

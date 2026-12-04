@@ -32,6 +32,7 @@ from xterfusion.models import (
     ExplorationNodeType,
     NodeStatus,
     ScopePolicy,
+    compile_flag_regex,
 )
 from xterfusion.runtime.context import ContextGovernor
 from xterfusion.runtime.llm import DeterministicRuleProvider, LLMProvider
@@ -201,6 +202,12 @@ class NativeHarness(AgentHarness):
         port_int = int(port) if port is not None else None
 
         action_kind = ctx.action_kind
+        flag_re = compile_flag_regex(scope.flag_regex)
+
+        if action_kind.startswith("ctf_"):
+            from xterfusion.ctf.solver import run_ctf_deterministic_intent
+
+            return run_ctf_deterministic_intent(self, ctx, t0)
 
         if action_kind in ("web_recon", "tsecbench_probe"):
             paths = list(
@@ -349,7 +356,7 @@ class NativeHarness(AgentHarness):
 
                 # Detect concrete security exposures & flags (never self-marked VERIFIED!)
                 if status_code == 200:
-                    flag_match = FLAG_REGEX.search(body_text)
+                    flag_match = flag_re.search(body_text)
                     exposure_title = ""
                     expected_sub = ""
                     if flag_match:
@@ -780,6 +787,42 @@ class NativeHarness(AgentHarness):
                 tool_errors += 1
             if res.evidence_hash:
                 collected_hashes.append(res.evidence_hash)
+                fact_tags_step = ["harness_action_completed"]
+                if res.status == ActionStatus.SUCCEEDED and tool_name != "sandbox_write_script":
+                    flag_re_step = compile_flag_regex(ctx.scope_policy.flag_regex)
+                    m_step_flag = flag_re_step.search(res.stdout or "")
+                    if m_step_flag:
+                        found_flag = m_step_flag.group(0)
+                        fact_tags_step.append("flag_captured")
+                        auto_f = self.exploration_graph.add_node(
+                            task_id=ctx.task_id,
+                            node_type=ExplorationNodeType.FINDING,
+                            title=f"Flag captured via {tool_name} ({target})",
+                            summary=f"{tool_name} on {target} output matched flag '{found_flag}'.",
+                            created_by=ctx.worker_id,
+                            status=NodeStatus.CANDIDATE,
+                            payload={
+                                "intent_id": ctx.intent_id,
+                                "captured_flag": found_flag,
+                                "expected_substring": found_flag,
+                                "verification_probe": {
+                                    "tool_name": tool_name,
+                                    "target": target,
+                                    "port": int(port) if port is not None else None,
+                                    "params": dict(act.get("params", {})),
+                                    "expected_substring": found_flag,
+                                },
+                            },
+                            evidence=EvidenceMeta(
+                                source=f"harness:{self.name}:{tool_name}:{res.action_id}",
+                                strength=EvidenceStrength.DIRECT_OBSERVATION,
+                                confidence=0.95,
+                                invalidation_conditions="Target state changes",
+                                evidence_hashes=[res.evidence_hash],
+                            ),
+                            parent_node_ids=[ctx.intent_id],
+                        )
+                        finding_ids.append(auto_f.node_id)
                 fact = self.exploration_graph.add_node(
                     task_id=ctx.task_id,
                     node_type=ExplorationNodeType.FACT,
@@ -787,7 +830,7 @@ class NativeHarness(AgentHarness):
                     summary=(res.stdout[:200] or res.reason),
                     created_by=ctx.worker_id,
                     status=NodeStatus.COMPLETED,
-                    payload={"fact_tags": ["harness_action_completed"], "action_id": res.action_id},
+                    payload={"fact_tags": fact_tags_step, "action_id": res.action_id},
                     evidence=EvidenceMeta(
                         source=f"harness:{self.name}:{tool_name}:{res.action_id}",
                         strength=EvidenceStrength.DIRECT_OBSERVATION,
@@ -820,6 +863,12 @@ class NativeHarness(AgentHarness):
         for cand in plan.get("candidate_findings", []):
             if not isinstance(cand, dict) or not cand.get("title"):
                 continue
+            exp_sub_c = str(cand.get("expected_substring", ""))
+            cap_flag_c = str(cand.get("captured_flag", ""))
+            if not cap_flag_c and exp_sub_c:
+                m_cf = compile_flag_regex(ctx.scope_policy.flag_regex).search(exp_sub_c)
+                if m_cf:
+                    cap_flag_c = m_cf.group(0)
             finding = self.exploration_graph.add_node(
                 task_id=ctx.task_id,
                 node_type=ExplorationNodeType.FINDING,
@@ -829,7 +878,8 @@ class NativeHarness(AgentHarness):
                 status=NodeStatus.CANDIDATE,
                 payload={
                     "intent_id": ctx.intent_id,
-                    "expected_substring": cand.get("expected_substring", ""),
+                    "captured_flag": cap_flag_c,
+                    "expected_substring": exp_sub_c,
                     "verification_probe": cand.get("verification_probe"),
                 },
                 evidence=EvidenceMeta(

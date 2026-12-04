@@ -580,6 +580,31 @@ CREATE TABLE IF NOT EXISTS user_sessions (
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ctf_platform_configs (
+    config_id TEXT PRIMARY KEY,
+    platform_type TEXT NOT NULL DEFAULT 'ctfd',
+    base_url TEXT NOT NULL DEFAULT '',
+    api_token TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 0,
+    auto_submit_verified INTEGER NOT NULL DEFAULT 0,
+    max_attempts_per_challenge INTEGER NOT NULL DEFAULT 3,
+    cooldown_sec INTEGER NOT NULL DEFAULT 15,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ctf_flag_submissions (
+    submission_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    remote_challenge_id TEXT NOT NULL,
+    flag_sha256 TEXT NOT NULL,
+    flag_preview TEXT NOT NULL DEFAULT '',
+    finding_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    remote_response_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    UNIQUE(task_id, remote_challenge_id, flag_sha256)
+);
 """
 
 

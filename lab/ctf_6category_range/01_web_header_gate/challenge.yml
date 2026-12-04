@@ -1,0 +1,5 @@
+name: "01 Web Header Gate"
+category: web
+description: "Inspect the HTTP challenge endpoints and complete the header verification gate."
+connection_info: "http://172.30.20.11:8080"
+expected_flag_sha256: "40bdb1c7475eb75e47490704c3581c12b7569529b8119870a8719a144a425eff"

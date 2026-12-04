@@ -28,7 +28,10 @@
   - **红队 4 阶段战役、跨网段 Stage Gate 与四角色 RBAC**：支持 `DMZ → 内网应用区 → 核心区` 阶段门控审批解锁 CIDR、操作/审批职责分离（`--auth-mode rbac`）、SHA-256 防篡改审计哈希链、HTML/Markdown 演练战报导出及默认关闭的可选蓝队告警 Webhook 预留口子。
 - **人机控制面与 Web 控制台**：
   - 仅提供观察（Observe）、转向（Steer）、审批/停止（Approve/Stop）三档人工动作，支持四档审批闭环与全局一键紧急制动。
-  - 全 Tab 真实可用：`LLM` 配置热绑定运行时、`Agent` 提示词/工具白名单实时生效、`对话` 走真实 LLM 并挂载双图/证据/任务上下文、`任务` 支持真实编排与确定性报告导出；无「只展示不生效」的配置项。
+  - 全 Tab 真实可用：`CTF 解题台`、`LLM` 配置热绑定运行时、`Agent` 提示词/工具白名单实时生效、`对话` 走真实 LLM 并挂载双图/证据/任务上下文、`任务` 支持真实编排与确定性报告导出；无「只展示不生效」的配置项。
+- **全品类 6 方向通用 CTF 智能解题与全栈容器化架构**：
+  - 完整覆盖 **Web / Pwn / Reverse / Crypto / Forensics / Misc** 六大类 CTF 题目：新增 `ctf_workspace_inspect`、`binary_triage`、`gdb_batch_debug`、`tcp_interactive`、`crypto_helper`、`forensics_inspect` 六款受控工具，保留三层 Scope 边界、Write-Then-Execute Git 脚本审计与 `IndependentVerifier` 洁净复现。
+  - **全栈 Docker 化（`docker-compose.ctf.yml`）**：`xterfusion-control` 与非 root 硬化 `xterfusion-ctf-worker`（`cap_drop=[ALL]`、`cap_add=[SYS_PTRACE]`、`no-new-privileges`）均在 Docker 容器内运行，跨容器 HMAC-SHA256 RPC + SHA-256 防 TOCTOU 脚本校验，支持标准 `challenge.yml`/Cybench 导入、可选 CTFd/GZCTF 防刷连接器与 Markdown/HTML/JSON Writeup 导出。
 
 ## 可插拔 Agent Harness（`native` / `pi` / `dsh` / `claude`）
 
@@ -63,6 +66,18 @@ python3 -m xterfusion node-agent \
   --port 8799 \
   --allowed-cidrs "10.50.0.0/24" \
   --proxy-url http://127.0.0.1:8788
+```
+
+### 2.6 全栈 Docker 化部署与 6 大方向 CTF 靶场实跑
+```bash
+# 生成本地 6 大类 CTF 标准靶题产物（ELF / RSA PEM / PCAP / PNG / 嵌套 ZIP）
+python3 lab/ctf_6category_range/build_range_artifacts.py
+
+# 一键构建并拉起全容器化控制面 + 硬化 CTF Worker + Web/Pwn 靶机容器栈（Web 控制台默认映射 127.0.0.1:18765）
+docker compose -f docker-compose.ctf.yml up -d --build
+
+# 执行 6 大方向全链路自动分诊、夺旗、独立验证与 Writeup 导出验收
+python3 scripts/e2e_docker_ctf_6categories.py --base-url http://127.0.0.1:18765
 ```
 
 ### 3. 运行 XBOW Validation Benchmarks 真实 Docker 容器化回归（§6，11/12 = 91.7% 动态 Flag 独立验证通过）

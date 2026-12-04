@@ -1,0 +1,32 @@
+ARG BASE_IMAGE=mcr.microsoft.com/devcontainers/python:3.11-bookworm
+FROM ${BASE_IMAGE}
+
+ARG HTTP_PROXY=""
+ARG HTTPS_PROXY=""
+ARG INSTALL_EXTRA_TOOLS=1
+
+WORKDIR /app
+
+# Install gdb / xxd / socat and isolated /opt/ctf-venv when network/proxy is reachable;
+# gracefully fall back to pre-installed bookworm gcc/binutils/openssl/python3 if offline.
+RUN if [ "${INSTALL_EXTRA_TOOLS}" = "1" ]; then \
+      (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        gdb socat xxd libimage-exiftool-perl && rm -rf /var/lib/apt/lists/*) || true; \
+      python3 -m venv /opt/ctf-venv && \
+      (/opt/ctf-venv/bin/pip install --no-cache-dir pycryptodome z3-solver requests || true); \
+    fi \
+    && mkdir -p /data /data/sandbox /data/attachments /tmp/ctf_home \
+    && chown -R 1000:1000 /data /app /tmp/ctf_home
+
+COPY --chown=1000:1000 pyproject.toml ./
+COPY --chown=1000:1000 xterfusion ./xterfusion
+
+ENV PYTHONPATH=/app \
+    PYTHONUNBUFFERED=1 \
+    PWNLIB_NOTERM=1 \
+    HOME=/tmp/ctf_home
+
+USER 1000:1000
+EXPOSE 8799
+
+CMD ["python3", "-m", "xterfusion", "--data-dir", "/data", "node-agent", "--mode", "ctf-worker", "--node-id", "ctf-worker-01", "--zone", "ctf_worker", "--host", "0.0.0.0", "--port", "8799", "--allow-local-workspace", "--sandbox-root", "/data/sandbox"]

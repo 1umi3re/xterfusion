@@ -34,6 +34,7 @@ from xterfusion.models import (
     EvidenceStrength,
     ExplorationNodeType,
     NodeStatus,
+    compile_flag_regex,
 )
 from xterfusion.runtime.context import ContextGovernor
 from xterfusion.runtime.llm import AnthropicProvider
@@ -293,7 +294,7 @@ class SubprocessBridgeHarness(AgentHarness):
             pass
 
         # Pre-seed initial root HTTP probe in live mode so Turn 0 already sees actual target HTML/forms/links
-        if is_live_runner and ctx.action_kind in ("web_recon", "tsecbench_probe"):
+        if is_live_runner and ctx.action_kind in ("web_recon", "tsecbench_probe", "ctf_web_solve"):
             default_target = str(
                 ctx.params.get("target")
                 or (ctx.scope_policy.allowed_hosts[0] if ctx.scope_policy.allowed_hosts else "127.0.0.1")
@@ -367,8 +368,45 @@ class SubprocessBridgeHarness(AgentHarness):
                 all_finding_ids.extend(hop_res.finding_ids)
                 all_completed_steps.extend(hop_res.completed_steps)
                 total_tool_errors += hop_res.tool_errors
+        elif (
+            is_live_runner
+            and ctx.action_kind.startswith("ctf_")
+            and ctx.scope_policy.allow_local_workspace
+        ):
+            ws_plan = {
+                "actions": [
+                    {
+                        "tool_name": "ctf_workspace_inspect",
+                        "target": "workspace://local",
+                        "params": {"operation": "list"},
+                        "rationale": "Initial CTF workspace attachment discovery",
+                        "estimated_impact": "low",
+                        "is_idempotent": True,
+                    }
+                ]
+            }
+            ws_res = self._materialize_bridge_plan(
+                ctx=ctx,
+                plan=ws_plan,
+                transcript_hash="",
+                harness_duration_ms=1,
+                observed_history=observed_history,
+                turn_index=-1,
+                record_llm_budget=False,
+                supplement_baseline=False,
+            )
+            all_fact_ids.extend(ws_res.fact_ids)
+            all_finding_ids.extend(ws_res.finding_ids)
+            all_completed_steps.extend(ws_res.completed_steps)
+            total_tool_errors += ws_res.tool_errors
 
-        max_turns = max(1, min(int(self.config.max_turns or 4), 5)) if is_live_runner else 1
+        is_ctf_intent = ctx.action_kind.startswith("ctf_") or ctx.scope_policy.allow_local_workspace
+        if not is_live_runner:
+            max_turns = 1
+        elif is_ctf_intent:
+            max_turns = max(1, min(int(self.config.max_turns or 8), 12))
+        else:
+            max_turns = max(1, min(int(self.config.max_turns or 4), 5))
 
         for turn_idx in range(max_turns):
             prompt = build_harness_bridge_prompt(ctx, history=observed_history, turn_index=turn_idx)
@@ -990,7 +1028,8 @@ class SubprocessBridgeHarness(AgentHarness):
                             )
                             anchor_ids.append(ep.asset_id)
 
-                        flag_match = FLAG_REGEX.search(body_text)
+                        flag_re = compile_flag_regex(ctx.scope_policy.flag_regex)
+                        flag_match = flag_re.search(body_text)
                         captured_flag = flag_match.group(0) if flag_match else ""
                         if captured_flag:
                             fact_tags.append("flag_captured")
@@ -1063,8 +1102,47 @@ class SubprocessBridgeHarness(AgentHarness):
                     except json.JSONDecodeError:
                         pass
                 elif res.status == ActionStatus.SUCCEEDED:
-                    # Record non-HTTP intranet tool outputs (service_fingerprint, internal_service_probe, credential_vault_test, etc.)
+                    # Record non-HTTP intranet & CTF tool outputs
                     vaulted_ap_id = ""
+                    non_http_flag = ""
+                    if tool_name != "sandbox_write_script":
+                        flag_re_nh = compile_flag_regex(ctx.scope_policy.flag_regex)
+                        m_nh = flag_re_nh.search(res.stdout or "")
+                        if m_nh:
+                            non_http_flag = m_nh.group(0)
+                            fact_tags.append("flag_captured")
+                            auto_nh_finding = self.exploration_graph.add_node(
+                                task_id=ctx.task_id,
+                                node_type=ExplorationNodeType.FINDING,
+                                title=f"CTF / Tool Flag Captured ({tool_name})",
+                                summary=f"{tool_name} on {target} produced flag '{non_http_flag}'.",
+                                created_by=ctx.worker_id,
+                                status=NodeStatus.CANDIDATE,
+                                payload={
+                                    "intent_id": ctx.intent_id,
+                                    "severity": "high",
+                                    "vuln_type": f"CTF ({tool_name})",
+                                    "captured_flag": non_http_flag,
+                                    "expected_substring": non_http_flag,
+                                    "verification_probe": {
+                                        "tool_name": tool_name,
+                                        "target": target,
+                                        "port": port_int,
+                                        "params": dict(params),
+                                        "expected_substring": non_http_flag,
+                                    },
+                                },
+                                evidence=EvidenceMeta(
+                                    source=f"harness:{self.name}:{tool_name}:{res.action_id}",
+                                    strength=EvidenceStrength.DIRECT_OBSERVATION,
+                                    confidence=0.95,
+                                    invalidation_conditions="Challenge artifact or service modified",
+                                    evidence_hashes=[res.evidence_hash],
+                                ),
+                                parent_node_ids=[ctx.intent_id],
+                                anchor_asset_ids=anchor_ids,
+                            )
+                            finding_ids.append(auto_nh_finding.node_id)
                     if tool_name == "credential_vault_test" and parsed_stdout.get("authenticated"):
                         fact_tags.append("intranet_oa_authenticated")
                         for att in parsed_stdout.get("attempts", []):
@@ -1107,6 +1185,7 @@ class SubprocessBridgeHarness(AgentHarness):
                             "tool_name": tool_name,
                             "target": target,
                             "port": port_int,
+                            "flag_captured": non_http_flag,
                             "evidence_hash": res.evidence_hash,
                             "vaulted_auth_profile_id": vaulted_ap_id,
                             "body_preview": res.stdout[:2500],
@@ -1160,13 +1239,20 @@ class SubprocessBridgeHarness(AgentHarness):
                 continue
             # Avoid duplicate candidate finding if auto-captured flag finding already covers it
             exp_sub = str(cand.get("expected_substring", ""))
-            if exp_sub and any(h.get("flag_captured") == exp_sub for h in history) and finding_ids:
+            cap_flag_c = str(cand.get("captured_flag", ""))
+            if not cap_flag_c and exp_sub:
+                m_cf = compile_flag_regex(ctx.scope_policy.flag_regex).search(exp_sub)
+                if m_cf:
+                    cap_flag_c = m_cf.group(0)
+            if (exp_sub or cap_flag_c) and any(
+                h.get("flag_captured") in (exp_sub, cap_flag_c) for h in history if h.get("flag_captured")
+            ) and finding_ids:
                 continue
             sev, vtype = classify_finding_metadata(
                 title=str(cand["title"]),
                 summary=str(cand.get("summary", "")),
                 params=cand.get("verification_probe") if isinstance(cand.get("verification_probe"), dict) else {},
-                captured_flag=exp_sub if exp_sub.startswith("FLAG{") else "",
+                captured_flag=cap_flag_c,
             )
             finding = self.exploration_graph.add_node(
                 task_id=ctx.task_id,
@@ -1179,7 +1265,8 @@ class SubprocessBridgeHarness(AgentHarness):
                     "intent_id": ctx.intent_id,
                     "severity": str(cand.get("severity", sev)),
                     "vuln_type": str(cand.get("vuln_type", vtype)),
-                    "expected_substring": exp_sub,
+                    "captured_flag": cap_flag_c,
+                    "expected_substring": exp_sub or cap_flag_c,
                     "verification_probe": cand.get("verification_probe"),
                 },
                 evidence=EvidenceMeta(

@@ -175,6 +175,26 @@ export function TasksPage({
     }
   };
 
+  const handleDownloadWriteup = async (format: 'md' | 'html' | 'json') => {
+    const tid = observation?.task.task_id;
+    if (!tid) return;
+    setReportBusy(`writeup_${format}`);
+    try {
+      const text = await api.getTaskWriteup(tid, format);
+      const mime =
+        format === 'html' ? 'text/html' : format === 'md' ? 'text/markdown' : 'application/json';
+      const blob = new Blob([text], { type: `${mime};charset=utf-8` });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ctf_writeup_${tid}.${format}`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setReportBusy('');
+    }
+  };
+
   const handleSteer = async (e: FormEvent) => {
     e.preventDefault();
     if (!observation || !steerInput.trim()) return;
@@ -447,6 +467,10 @@ export function TasksPage({
     string,
     any
   > | null;
+  const ctfMeta = (observation.task.parsed_goal?.ctf_meta || null) as Record<
+    string,
+    any
+  > | null;
   const traces: WorkerTrace[] = observation.worker_traces ?? [];
   const traffic: HttpTrafficItem[] = observation.http_traffic ?? [];
   const nodes = observation.exploration_graph.nodes;
@@ -523,12 +547,17 @@ export function TasksPage({
                   {xbowMeta.benchmark_id} · Level {xbowMeta.level}
                 </span>
               )}
+              {ctfMeta?.category && (
+                <span className="px-2 py-0.5 rounded font-mono text-[11px] font-bold uppercase bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  CTF · {ctfMeta.category}
+                </span>
+              )}
               <h1 className="text-[15px] font-semibold truncate">{observation.task.name}</h1>
               <StatusBadge status={observation.task.status} />
-              {xbowMeta?.flag_verified && (
+              {(xbowMeta?.flag_verified || ctfMeta?.flag_verified) && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>动态 Flag 已独立验证</span>
+                  <span>{ctfMeta?.captured_flag || '动态 Flag 已独立验证'}</span>
                 </span>
               )}
             </div>
@@ -539,6 +568,17 @@ export function TasksPage({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {(ctfMeta || xbowMeta) && (
+            <button
+              onClick={() => handleDownloadWriteup('md')}
+              disabled={reportBusy === 'writeup_md'}
+              className="xf-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[12px] cursor-pointer"
+              title="导出可复现 CTF Writeup (Markdown + Git 脚本)"
+            >
+              <Download className="h-3.5 w-3.5 text-emerald-500" />
+              <span>导出 Writeup</span>
+            </button>
+          )}
           <button
             onClick={() =>
               handleRunTask(observation.task.task_id, xbowMeta?.benchmark_id)
