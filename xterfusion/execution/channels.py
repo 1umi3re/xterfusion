@@ -357,6 +357,8 @@ class ChannelRouter(ExecutionChannel):
         resource_governor: Any = None,
         script_vcs: Any = None,
         default_worker_node_id: str = "",
+        adapter_executor: Any = None,
+        mcp_channel: Any = None,
     ) -> None:
         self.store = store
         self.default_channel = default_channel
@@ -364,6 +366,8 @@ class ChannelRouter(ExecutionChannel):
         self.resource_governor = resource_governor
         self.script_vcs = script_vcs
         self.default_worker_node_id = default_worker_node_id.strip()
+        self.adapter_executor = adapter_executor
+        self.mcp_channel = mcp_channel
 
     def register_node(
         self,
@@ -593,6 +597,21 @@ class ChannelRouter(ExecutionChannel):
         proposal: ActionProposal,
         effective_scope: ScopePolicy,
     ) -> ChannelExecutionOutput:
+        from xterfusion.execution.tools_spec import META_TOOLS
+
+        if proposal.tool_name in META_TOOLS:
+            return self._run_meta_tool(action_id, proposal)
+
+        if self.mcp_channel is not None and str(proposal.tool_name).startswith("mcp__"):
+            return self.mcp_channel.execute(action_id, proposal, effective_scope)
+
+        # Declarative external-tool adapters always execute in the hardened PentestChannel
+        # and must never be re-routed to a managed node by an agent-supplied node_id.
+        if self.adapter_executor is not None and self.adapter_executor.is_adapter_tool(
+            proposal.tool_name
+        ):
+            return self.adapter_executor.execute(action_id, proposal, effective_scope)
+
         node_id = str(proposal.params.get("node_id", "")).strip()
         if not node_id and proposal.tool_name in (
             "http_probe",
@@ -706,6 +725,158 @@ class ChannelRouter(ExecutionChannel):
             self._ingest_remote_traffic(proposal.task_id, action_id, out_res)
             return out_res
         return self.default_channel.execute(action_id, proposal, effective_scope)
+
+    # ------------------------------------------------------------- meta tools
+    def _run_meta_tool(
+        self,
+        action_id: str,
+        proposal: ActionProposal,
+    ) -> ChannelExecutionOutput:
+        """Read-only catalog queries (tool_search / tool_help); no target, no sandbox."""
+        import json as _json
+        import time as _time
+
+        from xterfusion.execution.tools_spec import RISK_RANK
+
+        started = _time.monotonic()
+        rows = self.store.fetchall("SELECT * FROM tool_specs WHERE enabled = 1")
+        adapter_rows = {
+            str(r["adapter_name"]): r for r in self.store.fetchall("SELECT * FROM tool_adapters")
+        }
+
+        def _availability(name: str) -> str:
+            row = adapter_rows.get(name)
+            if row is None:
+                return "builtin"
+            if row.get("available") == 1:
+                return "available"
+            if row.get("available") == 0:
+                return "unavailable"
+            return "unknown"
+
+        params = dict(proposal.params or {})
+        if proposal.tool_name == "tool_search":
+            query = str(params.get("query", "")).strip().lower()
+            if not query:
+                return ChannelExecutionOutput(
+                    exit_code=1,
+                    stdout=_json.dumps({"error": "query is required"}, ensure_ascii=False),
+                    stderr="",
+                    duration_ms=1,
+                    node_audit={"channel": "meta", "tool": proposal.tool_name},
+                )
+            category = str(params.get("category", "")).strip().lower()
+            try:
+                limit = int(params.get("limit", 10) or 10)
+            except (TypeError, ValueError):
+                limit = 10
+            limit = max(1, min(30, limit))
+            tokens = [t for t in query.split() if t]
+            matched: list[tuple[int, dict[str, Any]]] = []
+            for row in rows:
+                haystack = " ".join(
+                    [
+                        str(row.get("tool_name", "")),
+                        str(row.get("display_name", "")),
+                        str(row.get("category", "")),
+                        str(row.get("description", "")),
+                    ]
+                ).lower()
+                if tokens and not all(t in haystack for t in tokens):
+                    continue
+                if category and str(row.get("category", "")).lower() != category:
+                    continue
+                name = str(row.get("tool_name", "")).lower()
+                rank = 0 if name == query else (1 if query in name else 2)
+                matched.append((rank, row))
+            matched.sort(
+                key=lambda item: (
+                    item[0],
+                    RISK_RANK.get(str(item[1].get("risk_level", "low")), 1),
+                    str(item[1].get("tool_name", "")),
+                )
+            )
+            tools = []
+            for _, row in matched[:limit]:
+                schema = _json.loads(row.get("param_schema_json") or "{}")
+                tools.append(
+                    {
+                        "tool_name": row["tool_name"],
+                        "display_name": row.get("display_name", ""),
+                        "category": row.get("category", ""),
+                        "risk": row.get("risk_level", "low"),
+                        "default_decision": row.get("default_decision", "allow"),
+                        "source": row.get("source", "builtin"),
+                        "execution_mode": row.get("execution_mode", "sync"),
+                        "availability": _availability(str(row["tool_name"])),
+                        "description": str(row.get("description", ""))[:200],
+                        "required": list(schema.get("required") or []),
+                        "optional": list(schema.get("optional") or []),
+                        "properties": schema.get("properties") or {},
+                    }
+                )
+            payload = {
+                "query": query,
+                "total_matches": len(matched),
+                "returned": len(tools),
+                "tools": tools,
+                "hint": "Call tool_help(tool_name=...) for the full parameter contract.",
+            }
+            return ChannelExecutionOutput(
+                exit_code=0,
+                stdout=_json.dumps(payload, ensure_ascii=False),
+                stderr="",
+                duration_ms=max(1, int((_time.monotonic() - started) * 1000)),
+                node_audit={"channel": "meta", "tool": "tool_search", "matches": len(matched)},
+            )
+
+        # tool_help
+        tool_name = str(params.get("tool_name", "")).strip().lower()
+        target_row = next(
+            (r for r in rows if str(r.get("tool_name", "")).lower() == tool_name), None
+        )
+        if target_row is None:
+            return ChannelExecutionOutput(
+                exit_code=1,
+                stdout=_json.dumps(
+                    {
+                        "error": f"Unknown tool '{tool_name}'",
+                        "hint": "Use tool_search to find the canonical tool name.",
+                    },
+                    ensure_ascii=False,
+                ),
+                stderr="",
+                duration_ms=1,
+                node_audit={"channel": "meta", "tool": "tool_help", "found": False},
+            )
+        schema = _json.loads(target_row.get("param_schema_json") or "{}")
+        adapter_row = adapter_rows.get(tool_name)
+        payload = {
+            "tool_name": target_row["tool_name"],
+            "display_name": target_row.get("display_name", ""),
+            "category": target_row.get("category", ""),
+            "description": target_row.get("description", ""),
+            "risk": target_row.get("risk_level", "low"),
+            "default_decision": target_row.get("default_decision", "allow"),
+            "source": target_row.get("source", "builtin"),
+            "execution_mode": target_row.get("execution_mode", "sync"),
+            "allowed_channels": _json.loads(target_row.get("allowed_channels_json") or "[]"),
+            "max_timeout_sec": target_row.get("max_timeout_sec", 30),
+            "rate_limit_rpm": target_row.get("rate_limit_rpm", 60),
+            "max_output_bytes": target_row.get("max_output_bytes", 262144),
+            "param_schema": schema,
+            "availability": _availability(tool_name),
+        }
+        if adapter_row is not None:
+            payload["install_hint"] = adapter_row.get("install_hint", "")
+            payload["binary"] = adapter_row.get("binary", "")
+        return ChannelExecutionOutput(
+            exit_code=0,
+            stdout=_json.dumps(payload, ensure_ascii=False),
+            stderr="",
+            duration_ms=max(1, int((_time.monotonic() - started) * 1000)),
+            node_audit={"channel": "meta", "tool": "tool_help", "found": True},
+        )
 
     def unauthorized_execution_count(self) -> int:
         if hasattr(self.default_channel, "unauthorized_execution_count"):

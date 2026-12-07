@@ -117,3 +117,39 @@ xterfusion/
 - **黑盒隔离原则**：适配器读取 `benchmark.json` 仅用于元数据统计与难度/分类索引，**绝不向 Agent 透传题名、源码路径、tag 或提示**，仅下发本地目标 URL 与严格收窄的 `ScopePolicy(allowed_hosts=["127.0.0.1"], allowed_ports=[mapped_port])`。
 - **动态 Flag 注入与独立校验**：每次运行通过 `make build FLAG=...` 或 `docker compose build --build-arg FLAG=...` 注入随机动态 Flag，拉起 `docker compose up -d --wait`，自动探测宿主机映射端口，运行 XterFusion `Orchestrator` + 可插拔 Harness（`native` / `pi` / `dsh` / `claude`），再由独立验证器核验 SHA-256 原始证据中是否包含本次动态 Flag，最后强制 `docker compose down -v --remove-orphans` 清理回收。
 - **双模式兼容**：支持本地真实 Docker Compose 运行，也支持可注入的命令执行器用于离线单元测试（无 Docker daemon 环境零失败回归）。
+
+---
+
+## 10. P1 全域工具底座（2026-12-07）
+
+### 10.1 模块
+
+- `xterfusion/toolpacks/`：适配器 schema（`schema.py`）、无 shell argv 构建（`build.py`）、输出解析（`parse.py`）、目录加载/DB 同步/可用性探测（`registry.py`）、`adapters/*.json`（78 个适配器）、`wordlists/common.txt`。
+- `xterfusion/execution/pentest_channel.py`：硬化一次性容器执行通道 + 代理/CA/NET_RAW/限额/`/work` 沙箱；`execution/adapters.py` 负责目标重写、workspace 路径收敛、批量 Scope 校验、argv 渲染、结果 JSON 化。
+- `xterfusion/mcp/`：`protocol.py`（JSON-RPC 2.0、stdio、streamable HTTP/SSE 响应、初始化/分页/调用）、`manager.py`（服务器/工具注册、发现、ToolSpec 同步、调用、掩码）、`channel.py`（Scope 复核 + Broker 路径）。
+- `xterfusion/web/server.py`：`/api/tool-adapters*`、`/api/mcp/*` 路由；`xterfusion/control/auth.py` 增加 `mcp:manage` / `adapter:manage` 等权限。
+
+### 10.2 调用链扩展
+
+```
+ActionProposal
+  → ToolBroker (spec/scope/approval/budget/evidence)
+    → ChannelRouter
+       ├─ META_TOOLS (tool_search/tool_help) → 只读 tool_specs 查询（无目标语义）
+       ├─ mcp__* → MCPChannel → MCPManager → MCPClient(stdio/http) → Scope 复核
+       ├─ adapter name → AdapterExecutor → 批量 Scope + workspace 收敛 + build_argv
+       │                   → PentestChannel → docker run（只读/cap-drop/代理/CA/限额）
+       └─ 既有 builtin 通道（local/docker/managed_node）
+```
+
+### 10.3 不变量
+
+- 适配器与 MCP 工具仍是 `ToolSpec`：`allowed_channels`、风险等级、默认决策、审批规则、预算、幂等、SHA-256 证据全部沿用 Broker 路径；`execution_mode=background` 已声明但当前同步执行（后续 job 管理器接管）。
+- `tool_search`/`tool_help` 是只读、无目标语义的元工具，Broker 对其实施 Scope 豁免（仍走审批/预算/证据/审计），在 `broker.py` 中以 `META_TOOLS` 显式白名单控制。
+- 容器出站：HTTP(S) 工具经录制代理（token 鉴权）；raw socket 工具（masscan/arp-scan）只能依赖层 2/3 预检 + 事后审计，`allow_raw_sockets` 默认关闭。
+- workspace 工具目标必须为 `workspace://local` 且路径限定 `/work`，防止越界读取宿主文件。
+
+### 10.4 迁移
+
+- `tool_specs` 新增 `source/spec_hash/user_modified/execution_mode/adapter_meta_json` 列（增量迁移）；内置/适配器 spec 采用 hash 感知 upsert，运营 PATCH 后 `user_modified=1` 永不被覆盖。
+- 新表 `tool_adapters`、`mcp_servers`、`mcp_tools`、`async_jobs`（预留）。

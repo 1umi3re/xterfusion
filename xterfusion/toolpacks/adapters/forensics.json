@@ -1,0 +1,135 @@
+[
+  {
+    "name": "volatility3",
+    "display_name": "volatility3 内存取证",
+    "category": "forensics",
+    "short_description": "内存镜像插件分析",
+    "description": "volatility3（vol）对工作区内内存镜像执行插件分析，如 windows.pslist / linux.bash。",
+    "binary": "vol",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 600,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": false,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "image", "type": "string", "required": true, "flag": "-f", "format": "flag", "description": "工作区内存镜像路径"},
+      {"name": "plugin", "type": "string", "required": true, "format": "positional", "position": 10, "description": "插件名，如 windows.pslist"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "pip install volatility3"}
+  },
+  {
+    "name": "foremost",
+    "display_name": "foremost 文件雕刻",
+    "category": "forensics",
+    "short_description": "从磁盘/镜像雕刻文件",
+    "description": "foremost 从镜像中按文件头雕刻恢复文件到工作区。",
+    "binary": "foremost",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 600,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": false,
+    "require_cleanup_on_write": true,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "input", "type": "string", "required": true, "flag": "-i", "format": "flag", "description": "工作区输入镜像"},
+      {"name": "out_dir", "type": "string", "flag": "-o", "format": "flag", "description": "输出目录"},
+      {"name": "types", "type": "string", "flag": "-t", "format": "flag", "description": "文件类型，如 all/jpg,png"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["-h"], "install_hint": "apt install foremost"}
+  },
+  {
+    "name": "exiftool",
+    "display_name": "exiftool 元数据",
+    "category": "forensics",
+    "short_description": "文件元数据读取",
+    "description": "exiftool 读取文件 EXIF/文档/容器元数据。",
+    "binary": "exiftool",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 60,
+    "allowed_channels": ["docker"],
+    "network": false,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "file", "type": "string", "required": true, "format": "positional", "position": 10, "description": "工作区文件路径"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["-ver"], "install_hint": "apt install libimage-exiftool-perl"}
+  },
+  {
+    "name": "steghide",
+    "display_name": "steghide 隐写提取",
+    "category": "forensics",
+    "short_description": "JPEG/BMP 隐写数据提取",
+    "description": "steghide extract 从载体文件中提取隐写数据到工作区。",
+    "binary": "steghide",
+    "base_args": ["extract"],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 60,
+    "allowed_channels": ["docker"],
+    "network": false,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "stego_file", "type": "string", "required": true, "flag": "-sf", "format": "flag", "description": "工作区载体文件"},
+      {"name": "passphrase", "type": "string", "flag": "-p", "format": "flag", "description": "口令"},
+      {"name": "force", "type": "bool", "flag": "-f", "format": "flag", "description": "覆盖输出"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "apt install steghide"}
+  },
+  {
+    "name": "zsteg",
+    "display_name": "zsteg PNG/BMP 隐写",
+    "category": "forensics",
+    "short_description": "PNG/BMP LSB 隐写检测",
+    "description": "zsteg 检测 PNG/BMP 中的 LSB 隐写与嵌入数据。",
+    "binary": "zsteg",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 120,
+    "allowed_channels": ["docker"],
+    "network": false,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "file", "type": "string", "required": true, "format": "positional", "position": 10, "description": "工作区图片路径"},
+      {"name": "all", "type": "bool", "flag": "-a", "format": "flag", "description": "尝试所有已知方法"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "gem install zsteg"}
+  },
+  {
+    "name": "tshark",
+    "display_name": "tshark 流量分析",
+    "category": "forensics",
+    "short_description": "PCAP 解析与字段提取",
+    "description": "tshark 读取工作区 PCAP，按显示过滤器与字段提取分析流量。",
+    "binary": "tshark",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 300,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": false,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "pcap_file", "type": "string", "required": true, "flag": "-r", "format": "flag", "description": "工作区 PCAP 路径"},
+      {"name": "display_filter", "type": "string", "flag": "-Y", "format": "flag", "description": "显示过滤器，如 http.request"},
+      {"name": "fields", "type": "string", "flag": "-e", "format": "flag", "description": "输出字段，可多次但此处单字段"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数（如 -T fields）"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "apt install tshark"}
+  }
+]

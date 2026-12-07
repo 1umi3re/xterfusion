@@ -1,0 +1,18 @@
+XterFusion
+==========
+
+This repository contains original code. It does not currently include third-party
+source code. Design references and licensing constraints are documented in
+docs/THIRD_PARTY.md.
+
+The following names are referenced for interoperability/documentation only and remain
+the property of their respective owners:
+
+- CyberStrikeAI (AIPentest) — Apache-2.0
+- ARTEX — AGPL-3.0
+- Nmap, SQLMap, Nuclei, ffuf, ProjectDiscovery tools, Metasploit, Hashcat, Trivy,
+  Semgrep, and all other external CLI tools are invoked as separate programs installed
+  in the operator-provided pentest image; their own licenses apply.
+
+No warranty is provided. Use XterFusion only against systems you own or are explicitly
+authorized to test.

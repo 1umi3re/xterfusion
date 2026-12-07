@@ -32,19 +32,23 @@ from xterfusion.control import (
     ResourceGovernor,
 )
 from xterfusion.execution import (
+    AdapterExecutor,
     ChannelRouter,
     DockerSandboxChannel,
     ExecutionChannel,
     LocalSandboxChannel,
     LocalTLSCAManager,
     ManagedNodeChannel,
+    PentestChannel,
     ScriptVersionStore,
     ToolBroker,
     ToolRegistry,
     TrafficRecordingProxy,
+    default_pentest_proxy_url,
 )
 from xterfusion.graphs import AssetGraph, CoverageCalculator, ExplorationGraph
 from xterfusion.harnesses.native import NativeHarness
+from xterfusion.mcp import MCPChannel, MCPManager
 from xterfusion.harnesses import (
     ClaudeHarness,
     DSHHarness,
@@ -72,6 +76,7 @@ from xterfusion.runtime.agents import (
 from xterfusion.runtime.chat import ChatService
 from xterfusion.runtime.llm_runtime import LLMRuntimeManager
 from xterfusion.storage import EvidenceStore, StateStore
+from xterfusion.toolpacks import AdapterCatalog, sync_adapters
 from xterfusion.verifier import IndependentVerifier
 
 
@@ -116,6 +121,11 @@ class XterFusionApp:
         self.budget = BudgetManager(self.store, config=budget_config or BudgetConfig())
         self.resource_governor = ResourceGovernor(self.store)
         self.tool_registry = ToolRegistry(self.store)
+        # Declarative external-tool adapters (bundled catalog + optional data-dir overrides).
+        self.adapter_catalog = AdapterCatalog.load(user_dir=self.data_dir / "toolpacks")
+        self.adapter_sync = sync_adapters(
+            self.adapter_catalog, self.tool_registry, self.store
+        )
         self.auth = AuthManager(self.store, mode=auth_mode)
         self.control = ControlPlane(
             self.store,
@@ -135,11 +145,12 @@ class XterFusionApp:
             store=self.store,
             evidence=self.evidence,
             approval=self.approval,
-            host=proxy_host,
+            host=os.environ.get("XF_PROXY_BIND_HOST", "").strip() or proxy_host,
             port=proxy_port,
             max_rps_per_host=float(pol.get("max_http_rps", 20.0)),
             ca_manager=self.ca_manager,
             mitm_https=True,
+            auth_token=os.environ.get("XF_PROXY_AUTH_TOKEN", "").strip(),
         )
         if channel is not None:
             self.base_channel: ExecutionChannel = channel
@@ -159,6 +170,39 @@ class XterFusionApp:
                 resource_governor=self.resource_governor,
             )
 
+        # Hardened Docker channel + executor for declarative external CLI adapters.
+        pentest_proxy_url = os.environ.get("XF_PENTEST_PROXY_URL", "").strip()
+        if not pentest_proxy_url:
+            pentest_proxy_url = default_pentest_proxy_url(
+                os.environ.get("XF_PROXY_BIND_HOST", "").strip() or proxy_host, proxy_port
+            )
+            if self.proxy.auth_token:
+                pentest_proxy_url = pentest_proxy_url.replace(
+                    "://", f"://xf:{self.proxy.auth_token}@", 1
+                )
+        self.pentest_channel = PentestChannel(
+            self.sandbox_root,
+            image=os.environ.get("XF_PENTEST_IMAGE", "xf-pentest:latest").strip(),
+            network=os.environ.get("XF_PENTEST_NETWORK", "bridge").strip(),
+            proxy_url=pentest_proxy_url,
+            ca_cert_path=self.ca_manager.ca_cert_path if self.ca_manager.available else None,
+            allow_raw_sockets=os.environ.get("XF_ALLOW_RAW_SOCKETS", "0").strip() == "1",
+            extra_hosts=(
+                {"host.docker.internal": "host-gateway"}
+                if "host.docker.internal" in pentest_proxy_url
+                else {}
+            ),
+        )
+        self.adapter_executor = AdapterExecutor(
+            self.store,
+            self.adapter_catalog,
+            self.pentest_channel,
+            sandbox_root=self.sandbox_root,
+        )
+        self.mcp = MCPManager(
+            self.store, self.tool_registry, sandbox_root=self.sandbox_root
+        )
+        self.mcp_channel = MCPChannel(self.mcp)
         self.channel_router = ChannelRouter(
             self.store,
             self.base_channel,
@@ -166,6 +210,8 @@ class XterFusionApp:
             resource_governor=self.resource_governor,
             script_vcs=self.script_vcs,
             default_worker_node_id=os.environ.get("XF_DEFAULT_WORKER_NODE_ID", "").strip(),
+            adapter_executor=self.adapter_executor,
+            mcp_channel=self.mcp_channel,
         )
         # Auto-register isolated CTF worker container if configured via environment (docker-compose.ctf.yml)
         ctf_worker_url = os.environ.get("XF_CTF_WORKER_URL", "").strip()

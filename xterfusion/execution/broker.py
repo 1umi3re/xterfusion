@@ -12,7 +12,7 @@ from xterfusion.control.controller import ControlPlane
 from xterfusion.control.resource_governor import ResourceGovernor
 from xterfusion.control.scope import ScopeEnforcer
 from xterfusion.execution.sandbox import ExecutionChannel, ExecutionTimeoutError
-from xterfusion.execution.tools_spec import ToolRegistry
+from xterfusion.execution.tools_spec import META_TOOLS, ToolRegistry
 from xterfusion.models import (
     ActionProposal,
     ActionResult,
@@ -170,9 +170,11 @@ class ToolBroker:
                     reason=f"Scope inheritance violation: {inh_reason}",
                 )
 
-        # 4. Layer-2 Proposal Scope Check
-        scope_check = ScopeEnforcer.check_target(effective_scope, proposal.target, proposal.port)
-        if not scope_check.allowed:
+        # 4. Layer-2 Proposal Scope Check (read-only catalog meta-tools have no target)
+        scope_check = None if proposal.tool_name in META_TOOLS else ScopeEnforcer.check_target(
+            effective_scope, proposal.target, proposal.port
+        )
+        if scope_check is not None and not scope_check.allowed:
             action_id = self._persist_action(
                 proposal=proposal,
                 effective_scope=effective_scope,

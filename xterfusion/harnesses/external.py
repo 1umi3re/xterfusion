@@ -16,7 +16,7 @@ import uuid
 from xterfusion.control.budget import BudgetManager
 from xterfusion.execution.artifact_tools import NEW_TOOL_NAMES
 from xterfusion.execution.broker import ToolBroker
-from xterfusion.execution.tools_spec import render_tool_catalog
+from xterfusion.execution.tools_spec import render_tool_catalog, render_tool_index
 from xterfusion.graphs import AssetGraph, ExplorationGraph
 from xterfusion.harnesses.base import (
     STOP_ACTION_LIMIT,
@@ -495,7 +495,14 @@ class SubprocessBridgeHarness(AgentHarness):
 
         # Prompt tool catalog (single source of truth; persisted spec enable/disable respected)
         try:
-            tool_catalog = render_tool_catalog(self.broker.tool_registry.list_specs())
+            # External harnesses only receive shipped builtin tools in the full catalog;
+            # adapters/MCP tools are discovered through tool_search (compact index) so the
+            # prompt stays bounded as the catalog grows.
+            spec_rows = self.broker.tool_registry.list_specs()
+            tool_catalog = render_tool_catalog(
+                [spec for spec in spec_rows if spec.get("source", "builtin") == "builtin"]
+            )
+            tool_index = render_tool_index(spec_rows)
         except Exception:
             tool_catalog = None
 
@@ -752,6 +759,7 @@ class SubprocessBridgeHarness(AgentHarness):
                 history=prompt_history,
                 turn_index=turn_idx,
                 tool_catalog=tool_catalog,
+                tool_index=tool_index,
             )
             argv = self.build_command(binary, prompt, ctx)
             env = self.build_env(ctx)

@@ -7,7 +7,6 @@ from xterfusion.ctf.flag_utils import (
 )
 from xterfusion.ctf.importers import CtfChallengeImporter, CtfChallengeSpec, CtfContainerRunner
 from xterfusion.ctf.platform_client import CtfPlatformClient
-from xterfusion.ctf.session_solver import BenchmarkSessionSolver, SessionSolveConfig
 from xterfusion.ctf.tsecbench_driver import (
     TSecBenchRunDriver,
     TSecBenchRunOptions,
@@ -45,6 +44,23 @@ from xterfusion.ctf.tools import (
 )
 from xterfusion.ctf.workspace import CtfWorkspaceManager, classify_ctf_challenge
 from xterfusion.ctf.writeup import CtfWriteupBuilder
+
+def __getattr__(name: str):
+    """Lazily import the session solver.
+
+    ``session_solver`` depends on ``xterfusion.execution.channels``; importing it while
+    ``xterfusion.execution`` is still initialising creates a cycle.  Expose it lazily so
+    ``from xterfusion.ctf import BenchmarkSessionSolver`` keeps working.
+    """
+    if name in ("BenchmarkSessionSolver", "SessionSolveConfig"):
+        from xterfusion.ctf.session_solver import BenchmarkSessionSolver, SessionSolveConfig
+
+        return {
+            "BenchmarkSessionSolver": BenchmarkSessionSolver,
+            "SessionSolveConfig": SessionSolveConfig,
+        }[name]
+    raise AttributeError(f"module 'xterfusion.ctf' has no attribute {name!r}")
+
 
 __all__ = [
     "BenchmarkSessionSolver",

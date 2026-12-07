@@ -184,6 +184,7 @@ def build_harness_bridge_prompt(
     history: list[dict[str, Any]] | None = None,
     turn_index: int = 0,
     tool_catalog: dict[str, Any] | None = None,
+    tool_index: str | None = None,
 ) -> str:
     """Build the standardized JSON bridge prompt for external harnesses (pi/dsh/claude).
 
@@ -202,9 +203,12 @@ def build_harness_bridge_prompt(
         "protocol": "xterfusion-harness-bridge-v1",
         "turn_index": turn_index,
         "tool_catalog": tool_catalog,
+        "tool_index": tool_index or "",
         "rules": [
             "You operate strictly under XterFusion Control Plane. Do NOT execute out-of-scope targets.",
             "Every tool action you propose will be validated by XterFusion ToolBroker (Scope + Approval + Audit).",
+            "TOOL DISCOVERY: tool_catalog above contains the core builtin tools only. External CLI adapters (nmap, sqlmap, nuclei, ffuf, feroxbuster, gobuster, hydra, netexec, trivy, ...) and MCP tools are listed compactly in tool_index. Call tool_search(query=..., category?) to find the exact tool name and tool_help(tool_name=...) for its full parameter contract, then propose that tool. Do not invent tool names or parameters.",
+            "Long-running scanners (nmap/sqlmap/nuclei/feroxbuster/...) are executed synchronously up to their spec timeout; prefer narrowed ports/wordlists/templates and let the broker budget cap them. Use tool_help to check risk/default_decision/timeout before proposing.",
             "Inspect observed_http_history carefully (status_code, set_cookies, active_cookies, surface.links, surface.forms, surface.script_endpoints, surface.credential_hints, surface.query_param_hints, surface.file_hints, surface.visible_text, surface.comments, surface.api_endpoints, and body_preview).",
             "Read the page title, visible_text, HTML comments and page footer BEFORE fuzzing. Disclosed test/demo/default credentials, TODO notes, debug switches and API paths are frequently only present there.",
             "Prioritize evidence-driven probes. Do NOT probe generic wordlist paths (/.env, /repo-leak, /.git, /api/internal-hosts, /post.php, /FLAG.php, /var/log/apache2/access.log) unless the CURRENT page, surface.links, comments, source/config, or intent explicitly references them. Never repeat a path that already returned 404 in this run.",
@@ -260,7 +264,7 @@ def build_harness_bridge_prompt(
             "done": False,
             "actions": [
                 {
-                    "tool_name": "http_probe | port_check | service_fingerprint | dns_enum | internal_service_probe | credential_vault_test | lateral_hop_request | repo_inspect | sandbox_write_script | bash | ctf_workspace_inspect | binary_triage | gdb_batch_debug | tcp_interactive | crypto_helper | forensics_inspect | artifact_fetch | archive_extract | sqlite_query | hash_crack | credential_reuse | upload_exec",
+                    "tool_name": "tool_search | tool_help | http_probe | port_check | service_fingerprint | dns_enum | internal_service_probe | credential_vault_test | lateral_hop_request | repo_inspect | sandbox_write_script | bash | ctf_workspace_inspect | binary_triage | gdb_batch_debug | tcp_interactive | crypto_helper | forensics_inspect | artifact_fetch | archive_extract | sqlite_query | hash_crack | credential_reuse | upload_exec",
                     "target": "authorized host/domain/ip or workspace://local",
                     "port": 80,
                     "params": {

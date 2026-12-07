@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 from typing import Any
 
@@ -736,6 +737,64 @@ DEFAULT_TOOL_SPECS: list[dict[str, Any]] = [
             "cleanup_plan": "记录上传文件名，可在任务结束前删除/清理",
         },
     },
+    {
+        "tool_name": "tool_search",
+        "display_name": "工具检索 (tool_search)",
+        "category": "meta",
+        "description": "在内置工具、外部 CLI 适配器（nmap/sqlmap/nuclei/...）与 MCP 工具目录中按关键字检索，返回工具名、分类、风险、参数摘要与可用性；发现后用 tool_help 获取完整参数。",
+        "risk_level": "low",
+        "default_decision": "allow",
+        "is_idempotent": True,
+        "max_timeout_sec": 10.0,
+        "rate_limit_rpm": 60,
+        "max_output_bytes": 131072,
+        "require_explanation": False,
+        "require_cleanup_on_write": False,
+        "allowed_channels": ["meta"],
+        "param_schema": {
+            "required": ["query"],
+            "optional": ["category", "limit"],
+            "properties": {
+                "query": {"type": "string", "description": "关键字，如 端口扫描、sql 注入、目录爆破、mcp"},
+                "category": {"type": "string", "description": "可选分类过滤：network/recon/web/ad/credentials/exploit/binary/forensics/cloud/source/tunnel/meta"},
+                "limit": {"type": "integer", "description": "返回数量，默认 10，最大 30"},
+            },
+        },
+        "explanation_template": {
+            "rationale": "说明需要查找哪类外部工具",
+            "expected_observation": "匹配工具列表与参数摘要",
+            "estimated_impact": "low（只读目录查询）",
+            "cleanup_plan": "无副作用",
+        },
+    },
+    {
+        "tool_name": "tool_help",
+        "display_name": "工具帮助 (tool_help)",
+        "category": "meta",
+        "description": "返回指定工具的完整契约：参数 schema、风险等级、默认决策、允许通道、超时/速率限制、适配器安装提示与可用性。",
+        "risk_level": "low",
+        "default_decision": "allow",
+        "is_idempotent": True,
+        "max_timeout_sec": 10.0,
+        "rate_limit_rpm": 60,
+        "max_output_bytes": 131072,
+        "require_explanation": False,
+        "require_cleanup_on_write": False,
+        "allowed_channels": ["meta"],
+        "param_schema": {
+            "required": ["tool_name"],
+            "optional": [],
+            "properties": {
+                "tool_name": {"type": "string", "description": "要查看的工具名（tool_search 的返回值）"},
+            },
+        },
+        "explanation_template": {
+            "rationale": "说明需要了解该工具参数的原因",
+            "expected_observation": "完整参数契约",
+            "estimated_impact": "low（只读目录查询）",
+            "cleanup_plan": "无副作用",
+        },
+    },
 ]
 
 
@@ -756,18 +815,49 @@ class ToolRegistry:
         self._seed_defaults()
 
     def _seed_defaults(self) -> None:
+        """Seed shipped builtin specs; upgrade shipped rows unless an operator edited them.
+
+        ``INSERT OR IGNORE`` (the previous behaviour) kept stale shipped definitions on
+        existing databases forever.  The upsert keeps operator edits intact via
+        ``user_modified`` while letting shipped spec/description/risk fixes land.
+        """
         now = utc_now_iso()
         with self.store.transaction() as conn:
             for s in DEFAULT_TOOL_SPECS:
+                spec_hash = hashlib.sha256(
+                    json.dumps(s, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                ).hexdigest()
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO tool_specs
+                    INSERT INTO tool_specs
                     (tool_name, display_name, category, description, risk_level,
                      default_decision, is_idempotent, max_timeout_sec, rate_limit_rpm,
                      max_output_bytes, require_explanation, require_cleanup_on_write,
                      allowed_channels_json, param_schema_json, explanation_template_json,
-                     enabled, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                     enabled, source, spec_hash, user_modified, execution_mode,
+                     adapter_meta_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1,
+                            'builtin', ?, 0, 'sync', '{}', ?, ?)
+                    ON CONFLICT(tool_name) DO UPDATE SET
+                        display_name = excluded.display_name,
+                        category = excluded.category,
+                        description = excluded.description,
+                        risk_level = excluded.risk_level,
+                        default_decision = excluded.default_decision,
+                        is_idempotent = excluded.is_idempotent,
+                        max_timeout_sec = excluded.max_timeout_sec,
+                        rate_limit_rpm = excluded.rate_limit_rpm,
+                        max_output_bytes = excluded.max_output_bytes,
+                        require_explanation = excluded.require_explanation,
+                        require_cleanup_on_write = excluded.require_cleanup_on_write,
+                        allowed_channels_json = excluded.allowed_channels_json,
+                        param_schema_json = excluded.param_schema_json,
+                        explanation_template_json = excluded.explanation_template_json,
+                        spec_hash = excluded.spec_hash,
+                        updated_at = excluded.updated_at
+                    WHERE tool_specs.user_modified = 0
+                      AND tool_specs.source = 'builtin'
+                      AND tool_specs.spec_hash != excluded.spec_hash
                     """,
                     (
                         s["tool_name"],
@@ -785,10 +875,103 @@ class ToolRegistry:
                         json.dumps(s["allowed_channels"], ensure_ascii=False),
                         json.dumps(s["param_schema"], ensure_ascii=False),
                         json.dumps(s["explanation_template"], ensure_ascii=False),
+                        spec_hash,
                         now,
                         now,
                     ),
                 )
+
+    def sync_shipped_spec(
+        self,
+        spec: dict[str, Any],
+        *,
+        source: str = "adapter",
+        spec_hash: str = "",
+        execution_mode: str = "sync",
+        adapter_meta: dict[str, Any] | None = None,
+    ) -> str:
+        """Insert or upgrade a shipped (adapter/MCP) tool spec.
+
+        Returns ``inserted`` | ``updated`` | ``skipped``.  Operator-edited rows
+        (``user_modified=1``) are never overwritten.  Rows owned by a different source
+        are also left alone (e.g. a builtin and an adapter with the same name).
+        """
+        now = utc_now_iso()
+        existing = self.store.fetchone(
+            "SELECT tool_name, source, user_modified, spec_hash, execution_mode "
+            "FROM tool_specs WHERE tool_name = ?",
+            (spec["tool_name"],),
+        )
+        if existing is not None:
+            if bool(existing["user_modified"]):
+                return "skipped"
+            if str(existing["source"]) != source:
+                return "skipped"
+            if (
+                str(existing.get("spec_hash", "")) == spec_hash
+                and str(existing.get("execution_mode", "sync")) == execution_mode
+            ):
+                return "skipped"
+        with self.store.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO tool_specs
+                (tool_name, display_name, category, description, risk_level,
+                 default_decision, is_idempotent, max_timeout_sec, rate_limit_rpm,
+                 max_output_bytes, require_explanation, require_cleanup_on_write,
+                 allowed_channels_json, param_schema_json, explanation_template_json,
+                 enabled, source, spec_hash, user_modified, execution_mode,
+                 adapter_meta_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                ON CONFLICT(tool_name) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    category = excluded.category,
+                    description = excluded.description,
+                    risk_level = excluded.risk_level,
+                    default_decision = excluded.default_decision,
+                    is_idempotent = excluded.is_idempotent,
+                    max_timeout_sec = excluded.max_timeout_sec,
+                    rate_limit_rpm = excluded.rate_limit_rpm,
+                    max_output_bytes = excluded.max_output_bytes,
+                    require_explanation = excluded.require_explanation,
+                    require_cleanup_on_write = excluded.require_cleanup_on_write,
+                    allowed_channels_json = excluded.allowed_channels_json,
+                    param_schema_json = excluded.param_schema_json,
+                    explanation_template_json = excluded.explanation_template_json,
+                    source = excluded.source,
+                    spec_hash = excluded.spec_hash,
+                    execution_mode = excluded.execution_mode,
+                    adapter_meta_json = excluded.adapter_meta_json,
+                    updated_at = excluded.updated_at
+                WHERE tool_specs.user_modified = 0
+                  AND tool_specs.source = excluded.source
+                """,
+                (
+                    spec["tool_name"],
+                    spec["display_name"],
+                    spec["category"],
+                    spec["description"],
+                    spec["risk_level"],
+                    spec["default_decision"],
+                    1 if spec["is_idempotent"] else 0,
+                    float(spec["max_timeout_sec"]),
+                    int(spec["rate_limit_rpm"]),
+                    int(spec["max_output_bytes"]),
+                    1 if spec["require_explanation"] else 0,
+                    1 if spec["require_cleanup_on_write"] else 0,
+                    json.dumps(spec["allowed_channels"], ensure_ascii=False),
+                    json.dumps(spec["param_schema"], ensure_ascii=False),
+                    json.dumps(spec["explanation_template"], ensure_ascii=False),
+                    1 if spec.get("enabled", True) else 0,
+                    source,
+                    spec_hash,
+                    execution_mode,
+                    json.dumps(adapter_meta or {}, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+        return "updated" if existing is not None else "inserted"
 
     def _hydrate(self, row: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -808,6 +991,11 @@ class ToolRegistry:
             "param_schema": json.loads(row["param_schema_json"] or "{}"),
             "explanation_template": json.loads(row["explanation_template_json"] or "{}"),
             "enabled": bool(row["enabled"]),
+            "source": str(row.get("source", "builtin")),
+            "spec_hash": str(row.get("spec_hash", "")),
+            "user_modified": bool(row.get("user_modified", 0)),
+            "execution_mode": str(row.get("execution_mode", "sync")),
+            "adapter_meta": json.loads(row.get("adapter_meta_json") or "{}"),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -831,7 +1019,7 @@ class ToolRegistry:
                 UPDATE tool_specs
                 SET display_name = ?, description = ?, risk_level = ?, default_decision = ?,
                     max_timeout_sec = ?, rate_limit_rpm = ?, max_output_bytes = ?,
-                    require_explanation = ?, enabled = ?, updated_at = ?
+                    require_explanation = ?, enabled = ?, user_modified = 1, updated_at = ?
                 WHERE tool_name = ?
                 """,
                 (
@@ -1019,6 +1207,43 @@ def normalize_tool_name(name: str) -> str:
         return raw
     raw = raw.replace(" ", "_")
     return _TOOL_ALIASES.get(raw, raw)
+
+
+# Read-only catalog meta-tools handled by ChannelRouter (no target scope semantics).
+META_TOOLS = frozenset({"tool_search", "tool_help"})
+
+
+def render_tool_index(
+    specs: list[dict[str, Any]],
+    *,
+    max_chars: int = 6000,
+    sources: tuple[str, ...] = ("adapter", "mcp"),
+) -> str:
+    """Render a compact discovery index for adapters/MCP tools (prompt-budget bounded).
+
+    Builtin tools are already described in full by ``render_tool_catalog``; this index
+    lets the model discover the much larger external catalog through ``tool_search``.
+    """
+    lines: list[str] = []
+    for spec in specs or []:
+        if not isinstance(spec, dict) or not spec.get("enabled", True):
+            continue
+        if str(spec.get("source", "builtin")) not in sources:
+            continue
+        name = str(spec.get("tool_name") or "").strip()
+        if not name:
+            continue
+        desc = str(spec.get("short_description") or spec.get("description") or "").strip()
+        desc = " ".join(desc.split())[:88]
+        lines.append(
+            f"- {name} [{spec.get('category', 'misc')}/{spec.get('risk_level', 'medium')}]: {desc}"
+        )
+    if not lines:
+        return ""
+    text = "\n".join(lines)
+    if len(text) > max_chars:
+        text = text[:max_chars].rstrip() + "\n... (truncated; use tool_search for the rest)"
+    return text
 
 
 _NEW_TOOL_NAMES = frozenset(

@@ -377,3 +377,47 @@
 - [x] 单测；106 tests/105 pass
 - [x] V2 Phase 1–5 收口；DSH Python SDK；e1 行为回归
 - [ ] e1 重复计分（平台限制）
+
+---
+
+## P1 全域工具底座（2026-12-07）
+
+### P1.1 Scope 加固 — 已完成
+- [x] `allowed_port_ranges` / `allow_cidr_targets` / `allow_passive_osint` / `max_targets_per_action`
+- [x] CIDR 目标包含校验、host list 批量校验、端口范围覆盖、继承只收不扩
+- [x] 29 项单测
+
+### P1.2 工具适配器框架 — 已完成
+- [x] `toolpacks` schema/loader/build/parse/registry
+- [x] 78 个适配器（11 类）+ 内置 common 词表
+- [x] 无 shell argv、参数校验、workspace 路径收敛、批量 Scope
+- [x] 34 项单测
+
+### P1.3 执行通道与镜像 — 已完成（镜像构建脚本已提供，实际镜像按需构建）
+- [x] `PentestChannel` 硬化容器（只读/cap-drop/tmpfs/限额/代理/CA/NET_RAW）
+- [x] `AdapterExecutor` 目标重写/Scope/解析/审计
+- [x] `docker/Dockerfile.pentest` + `scripts/build_pentest_image.sh`
+- [x] 17 项单测
+
+### P1.4 工具检索与元工具 — 已完成
+- [x] `tool_search` / `tool_help` ToolSpec + ChannelRouter 处理
+- [x] `render_tool_index` 紧凑索引 + native/external prompt 注入
+- [x] Broker 元工具 Scope 豁免
+- [x] 11 项单测
+
+### P1.5 MCP 联邦 — 已完成
+- [x] stdio / streamable HTTP 客户端（initialize/tools/list/tools/call）
+- [x] `mcp_servers` / `mcp_tools` 表、发现、ToolSpec 同步、CRUD
+- [x] `MCPChannel` Scope 复核 + Broker 路径
+- [x] API：`/api/mcp/*`
+- [x] 17 项单测
+
+### P1.6 代理鉴权 — 已完成
+- [x] `XF_PROXY_AUTH_TOKEN`、Proxy-Authorization 校验、容器 URL 内嵌 token
+- [x] 2 项单测
+
+### P1 待办（下一轮）
+- [ ] 作业管理器（background/取消/孤儿回收）
+- [ ] 适配器/MCP 前端页面
+- [ ] MCP stdio 容器隔离执行（当前 host 子进程，仅管理员可注册）
+- [ ] 适配器 CLI（`adapters list|probe`、`mcp list|test`）

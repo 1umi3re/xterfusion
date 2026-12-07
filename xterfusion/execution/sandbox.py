@@ -20,14 +20,8 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 import urllib.request
 
 from xterfusion.control.scope import ScopeEnforcer, extract_host_port
-from xterfusion.ctf.tools import (
-    run_binary_triage,
-    run_crypto_helper,
-    run_ctf_workspace_inspect,
-    run_forensics_inspect,
-    run_gdb_batch_debug,
-    run_tcp_interactive,
-)
+# NOTE: ctf.tools is imported lazily inside LocalSandboxChannel.execute to avoid an
+# import cycle (execution -> ctf -> session_solver -> execution.channels -> node_agent).
 from xterfusion.execution.http_util import (
     ForcedProxyHandler as _ForcedProxyHandler,
     NoRedirectHandler as _NoRedirectHandler,
@@ -401,6 +395,16 @@ class LocalSandboxChannel(ExecutionChannel):
         effective_scope: ScopePolicy,
     ) -> ChannelExecutionOutput:
         started = time.monotonic()
+        # Lazy import breaks the execution <-> ctf import cycle; see module header note.
+        from xterfusion.ctf.tools import (
+            run_binary_triage,
+            run_crypto_helper,
+            run_ctf_workspace_inspect,
+            run_forensics_inspect,
+            run_gdb_batch_debug,
+            run_tcp_interactive,
+        )
+
         # Layer-3 execution-side scope re-verification (§4.5, §6)
         scope_check = ScopeEnforcer.check_target(
             effective_scope, proposal.target, proposal.port

@@ -11,6 +11,7 @@ from typing import Any
 from xterfusion.control.budget import BudgetManager
 from xterfusion.control.scope import ScopeEnforcer
 from xterfusion.execution.broker import ToolBroker
+from xterfusion.execution.tools_spec import render_tool_catalog, render_tool_index
 from xterfusion.graphs import AssetGraph, ExplorationGraph
 from xterfusion.harnesses.base import (
     STOP_ACTION_LIMIT,
@@ -167,6 +168,20 @@ class NativeHarness(AgentHarness):
             ),
         )
 
+        spec_rows = []
+        try:
+            spec_rows = self.broker.tool_registry.list_specs()
+        except Exception:  # pragma: no cover - catalog must never block a run
+            spec_rows = []
+        builtin_catalog = (
+            render_tool_catalog(
+                [s for s in spec_rows if s.get("source", "builtin") == "builtin"]
+            )
+            if spec_rows
+            else None
+        )
+        tool_index = render_tool_index(spec_rows) if spec_rows else None
+
         for step in range(ctx.max_steps):
             ok, reason = self.budget_manager.can_continue(ctx.task_id)
             if not ok:
@@ -175,7 +190,13 @@ class NativeHarness(AgentHarness):
             if time.monotonic() >= deadline:
                 stop_reason = STOP_ACTION_LIMIT
                 break
-            prompt = build_harness_bridge_prompt(ctx, history=history, turn_index=step)
+            prompt = build_harness_bridge_prompt(
+                ctx,
+                history=history,
+                turn_index=step,
+                tool_catalog=builtin_catalog,
+                tool_index=tool_index,
+            )
             reservation = self.budget_manager.reserve_llm_call(
                 ctx.task_id, actor=f"{self.name}:{ctx.worker_id}", harness=self.name
             )

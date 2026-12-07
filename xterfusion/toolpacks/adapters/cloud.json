@@ -1,0 +1,158 @@
+[
+  {
+    "name": "trivy",
+    "display_name": "trivy 漏洞/配置扫描",
+    "category": "cloud",
+    "short_description": "镜像/文件系统/仓库漏洞扫描",
+    "description": "trivy 扫描容器镜像、文件系统或仓库的漏洞、配置与密钥；镜像拉取需网络与镜像仓库访问。",
+    "binary": "trivy",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 600,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": true,
+    "proxy": "http",
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "scan_type", "type": "enum", "enum": ["image", "fs", "repo", "config"], "required": true, "format": "positional", "position": 0, "description": "扫描类型"},
+      {"name": "target", "type": "string", "required": true, "format": "positional", "position": 1, "description": "镜像名或工作区路径"},
+      {"name": "severity", "type": "string", "flag": "--severity", "format": "flag", "description": "严重级别过滤"},
+      {"name": "format", "type": "string", "flag": "--format", "format": "flag", "description": "输出格式，如 json/table"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "下载 trivy release"}
+  },
+  {
+    "name": "checkov",
+    "display_name": "checkov IaC 策略扫描",
+    "category": "cloud",
+    "short_description": "Terraform/K8s/CloudFormation 策略检查",
+    "description": "checkov 对工作区 IaC 代码做安全与合规策略检查。",
+    "binary": "checkov",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 600,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": false,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "directory", "type": "string", "required": true, "flag": "-d", "format": "flag", "description": "工作区 IaC 目录"},
+      {"name": "framework", "type": "string", "flag": "--framework", "format": "flag", "description": "框架，如 terraform/kubernetes"},
+      {"name": "output", "type": "string", "flag": "-o", "format": "flag", "description": "输出格式，如 json"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "pip install checkov"}
+  },
+  {
+    "name": "terrascan",
+    "display_name": "terrascan IaC 扫描",
+    "category": "cloud",
+    "short_description": "IaC 安全策略扫描",
+    "description": "terrascan scan 对工作区 IaC 目录做安全策略扫描。",
+    "binary": "terrascan",
+    "base_args": ["scan"],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 300,
+    "allowed_channels": ["docker"],
+    "network": false,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "directory", "type": "string", "required": true, "flag": "-d", "format": "flag", "description": "工作区 IaC 目录"},
+      {"name": "output", "type": "string", "flag": "-o", "format": "flag", "description": "输出格式，如 json"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "下载 terrascan release"}
+  },
+  {
+    "name": "kube_bench",
+    "display_name": "kube-bench CIS 检查",
+    "category": "cloud",
+    "short_description": "Kubernetes CIS 基准检查",
+    "description": "kube-bench 检查 Kubernetes 节点/集群 CIS 基准；通常需要在目标主机侧执行。",
+    "binary": "kube-bench",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 300,
+    "allowed_channels": ["docker"],
+    "network": false,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "benchmark", "type": "string", "flag": "--benchmark", "format": "flag", "description": "基准版本，如 cis-1.8"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "下载 kube-bench release"}
+  },
+  {
+    "name": "kube_hunter",
+    "display_name": "kube-hunter 集群渗透探测",
+    "category": "cloud",
+    "short_description": "Kubernetes 暴露面探测",
+    "description": "kube-hunter 对授权 Kubernetes API/节点做暴露面探测。",
+    "binary": "kube-hunter",
+    "risk_level": "high",
+    "default_decision": "ask",
+    "max_timeout_sec": 300,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": true,
+    "scope": {"target_param": "target", "target_kind": "host"},
+    "params": [
+      {"name": "target", "type": "string", "required": true, "flag": "--remote", "format": "flag", "description": "目标 K8s API/节点"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "pip install kube-hunter"}
+  },
+  {
+    "name": "prowler",
+    "display_name": "prowler 云安全审计",
+    "category": "cloud",
+    "short_description": "AWS/Azure/GCP 安全基线审计",
+    "description": "prowler 对授权云账号执行安全基线审计；需在容器内提供只读凭据。",
+    "binary": "prowler",
+    "risk_level": "high",
+    "default_decision": "ask",
+    "max_timeout_sec": 900,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": true,
+    "proxy": "http",
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "provider", "type": "enum", "enum": ["aws", "azure", "gcp", "kubernetes"], "required": true, "format": "positional", "position": 0, "description": "云厂商"},
+      {"name": "output", "type": "string", "flag": "-M", "format": "flag", "description": "输出格式，如 json-ocsf"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "pip install prowler"}
+  },
+  {
+    "name": "scout_suite",
+    "display_name": "ScoutSuite 多云审计",
+    "category": "cloud",
+    "short_description": "多云配置审计报告",
+    "description": "ScoutSuite 对授权云环境做配置审计并输出报告。",
+    "binary": "scout",
+    "risk_level": "high",
+    "default_decision": "ask",
+    "max_timeout_sec": 900,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": true,
+    "proxy": "http",
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "provider", "type": "enum", "enum": ["aws", "azure", "gcp"], "required": true, "format": "positional", "position": 0, "description": "云厂商"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--help"], "install_hint": "pip install scoutsuite"}
+  }
+]

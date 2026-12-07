@@ -38,6 +38,7 @@ from xterfusion.eval import EvaluationHarness, IsolatedLocalTarget
 from xterfusion.eval.task_report import TaskReportBuilder
 from xterfusion.eval.drill_report import DrillReportBuilder
 from xterfusion.execution import DockerSandboxChannel
+from xterfusion.mcp import MCP_PRESETS
 from xterfusion.models import (
     DEFAULT_CTF_FLAG_REGEX,
     ApprovalDecision,
@@ -53,6 +54,7 @@ from xterfusion.models import (
     utc_now_iso,
 )
 from xterfusion.runtime.llm import normalize_provider_format, provider_format_label
+from xterfusion.toolpacks import list_adapter_rows, record_probe
 
 
 def mask_api_key(raw: str) -> str:
@@ -1249,6 +1251,43 @@ class WebConsoleServer:
                     self._send_json(200, {"tools": app.tool_registry.list_specs()})
                     return
 
+                if path == "/api/tool-adapters":
+                    self._send_json(
+                        200,
+                        {
+                            "adapters": list_adapter_rows(app.store),
+                            "catalog_errors": app.adapter_catalog.errors,
+                            "catalog_size": len(app.adapter_catalog.specs),
+                            "sync": app.adapter_sync,
+                            "image": app.pentest_channel.probe_availability(),
+                        },
+                    )
+                    return
+
+                if path == "/api/mcp/presets":
+                    self._send_json(200, {"presets": MCP_PRESETS})
+                    return
+
+                if path == "/api/mcp/servers":
+                    self._send_json(
+                        200,
+                        {"servers": app.mcp.list_servers(), "presets": MCP_PRESETS},
+                    )
+                    return
+
+                if path == "/api/mcp/tools":
+                    server_id = query.get("server_id", [""])[0].strip()
+                    enabled_only = query.get("enabled", [""])[0] in ("1", "true")
+                    self._send_json(
+                        200,
+                        {
+                            "tools": app.mcp.list_tools(
+                                server_id=server_id, enabled_only=enabled_only
+                            )
+                        },
+                    )
+                    return
+
                 if path == "/api/scripts":
                     tid_f = query.get("task_id", [""])[0].strip() or None
                     self._send_json(200, {"scripts": app.script_vcs.list_scripts(task_id=tid_f)})
@@ -1731,6 +1770,87 @@ class WebConsoleServer:
                         )
                     except ValueError as exc:
                         self._send_json(404, {"error": str(exc)})
+                    return
+
+                if path == "/api/tool-adapters/probe":
+                    ok_p, _ = self._require_perm("adapter:manage")
+                    if not ok_p:
+                        return
+                    names = body.get("names") or []
+                    if not isinstance(names, list) or not names:
+                        rows = list_adapter_rows(app.store)
+                        names = [
+                            str(r["adapter_name"]) for r in rows if r.get("available") is None
+                        ][:20]
+                    results: dict[str, Any] = {}
+                    for name in names[:40]:
+                        spec = app.adapter_catalog.get(str(name))
+                        if spec is None:
+                            results[str(name)] = {"available": False, "error": "unknown adapter"}
+                            continue
+                        probe = app.pentest_channel.probe_binary(
+                            spec.binary, list(spec.availability.version_args)
+                        )
+                        record_probe(
+                            app.store,
+                            spec.name,
+                            available=bool(probe.get("available")),
+                            version=str(probe.get("version", "")),
+                            error=str(probe.get("error", "")),
+                        )
+                        results[spec.name] = probe
+                    self._send_json(200, {"probed": len(results), "results": results})
+                    return
+
+                if path == "/api/mcp/servers":
+                    ok_p, _ = self._require_perm("mcp:manage")
+                    if not ok_p:
+                        return
+                    try:
+                        created = app.mcp.add_server(
+                            name=body.get("name", ""),
+                            transport=body.get("transport", "stdio"),
+                            command=body.get("command", ""),
+                            args=body.get("args") or [],
+                            env=body.get("env") or {},
+                            url=body.get("url", ""),
+                            headers=body.get("headers") or {},
+                            description=body.get("description", ""),
+                            enabled=bool(body.get("enabled", True)),
+                            network=bool(body.get("network", False)),
+                            tls_insecure=bool(body.get("tls_insecure", False)),
+                            timeout_sec=body.get("timeout_sec"),
+                            risk_level=body.get("risk_level", "high"),
+                            default_decision=body.get("default_decision", "ask"),
+                            scope_param_names=body.get("scope_param_names"),
+                        )
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    discover_error = ""
+                    if body.get("discover", True):
+                        try:
+                            created["discovery"] = app.mcp.discover(created["server_id"])
+                        except Exception as exc:  # noqa: BLE001
+                            discover_error = f"{type(exc).__name__}: {exc}"[:500]
+                    self._send_json(201, {"server": created, "discover_error": discover_error})
+                    return
+
+                if path.startswith("/api/mcp/servers/") and path.endswith(("/test", "/refresh")):
+                    ok_p, _ = self._require_perm("mcp:manage")
+                    if not ok_p:
+                        return
+                    suffix = "/test" if path.endswith("/test") else "/refresh"
+                    sid = path[len("/api/mcp/servers/") : -len(suffix)].strip("/")
+                    try:
+                        result = app.mcp.test_server(sid) if suffix == "/test" else app.mcp.discover(sid)
+                    except ValueError as exc:
+                        self._send_json(404, {"error": str(exc)})
+                        return
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(502, {"error": f"{type(exc).__name__}: {exc}"[:800]})
+                        return
+                    self._send_json(200, result)
                     return
 
                 if path == "/api/rules":
@@ -2320,7 +2440,38 @@ class WebConsoleServer:
                     if updated is None:
                         self._send_json(404, {"error": f"Tool spec not found: {tname}"})
                         return
+                    if tname.startswith("mcp__"):
+                        try:
+                            app.mcp.update_tool(tname, body)
+                        except ValueError:
+                            pass
                     self._send_json(200, updated)
+                    return
+
+                if path.startswith("/api/mcp/servers/"):
+                    ok_p, _ = self._require_perm("mcp:manage")
+                    if not ok_p:
+                        return
+                    sid = path[len("/api/mcp/servers/") :].strip("/")
+                    try:
+                        updated = app.mcp.update_server(sid, body)
+                    except ValueError as exc:
+                        self._send_json(404, {"error": str(exc)})
+                        return
+                    self._send_json(200, updated)
+                    return
+
+                if path.startswith("/api/mcp/tools/"):
+                    ok_p, _ = self._require_perm("mcp:manage")
+                    if not ok_p:
+                        return
+                    tool_name = path[len("/api/mcp/tools/") :].strip("/")
+                    try:
+                        updated_tool = app.mcp.update_tool(tool_name, body)
+                    except ValueError as exc:
+                        self._send_json(404, {"error": str(exc)})
+                        return
+                    self._send_json(200, updated_tool)
                     return
 
                 if path == "/api/ctf/platform/config":
@@ -2574,6 +2725,19 @@ class WebConsoleServer:
                         cur = conn.execute("DELETE FROM managed_nodes WHERE node_id = ?", (nid,))
                         ok = cur.rowcount > 0
                     self._send_json(200 if ok else 404, {"deleted": ok, "node_id": nid})
+                    return
+
+                if path.startswith("/api/mcp/servers/"):
+                    ok_p, _ = self._require_perm("mcp:manage")
+                    if not ok_p:
+                        return
+                    sid = path[len("/api/mcp/servers/") :].strip("/")
+                    try:
+                        result = app.mcp.delete_server(sid)
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(200, result)
                     return
 
                 if path.startswith("/api/rules/"):

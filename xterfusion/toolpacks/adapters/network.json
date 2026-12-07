@@ -1,0 +1,842 @@
+[
+  {
+    "name": "nmap",
+    "display_name": "nmap 端口与服务扫描",
+    "category": "network",
+    "short_description": "TCP 端口/服务/NSE 扫描",
+    "description": "nmap 使用 -sT -sV 默认参数执行 TCP connect、服务版本识别并跳过主机发现（-Pn，容器内无 raw socket 时必需），可选 NSE 脚本、时序与端口范围；避免 raw socket，无需额外 capabilities。",
+    "binary": "nmap",
+    "base_args": [
+      "-sT",
+      "-sV",
+      "-Pn"
+    ],
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 300,
+    "rate_limit_rpm": 10,
+    "max_output_bytes": 524288,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host",
+      "ports_param": "ports"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 IP/CIDR/主机名（CIDR 需 Scope allow_cidr_targets）"
+      },
+      {
+        "name": "ports",
+        "type": "string",
+        "flag": "-p",
+        "format": "flag",
+        "description": "端口或范围，如 80,443 或 1-1000"
+      },
+      {
+        "name": "timing",
+        "type": "enum",
+        "enum": [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+        ],
+        "format": "template",
+        "template": "-T{value}",
+        "description": "时序模板 T0-T5"
+      },
+      {
+        "name": "nse_scripts",
+        "type": "string",
+        "flag": "--script",
+        "format": "flag",
+        "description": "NSE 脚本，如 vuln 或 http-title"
+      },
+      {
+        "name": "top_ports",
+        "type": "int",
+        "flag": "--top-ports",
+        "format": "flag",
+        "description": "只扫描最常见的 N 个端口"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数（最多 32 个 token）"
+      }
+    ],
+    "output": {
+      "format": "text",
+      "error_patterns": [
+        "(?i)failed to resolve",
+        "(?i)no route to host"
+      ]
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install nmap"
+    }
+  },
+  {
+    "name": "masscan",
+    "display_name": "masscan 高速端口扫描",
+    "category": "network",
+    "short_description": "高速无状态端口扫描",
+    "description": "masscan 高速端口扫描，需要 NET_RAW capability；默认仍受 Scope 端口/目标约束。",
+    "binary": "masscan",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 300,
+    "rate_limit_rpm": 5,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "privileged": true,
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host",
+      "ports_param": "ports"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 IP/CIDR"
+      },
+      {
+        "name": "ports",
+        "type": "string",
+        "required": true,
+        "flag": "-p",
+        "format": "concat",
+        "description": "端口或范围，如 80,443 或 1-1000"
+      },
+      {
+        "name": "rate",
+        "type": "int",
+        "flag": "--rate",
+        "format": "flag",
+        "description": "每秒发包数（默认 1000）"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text",
+      "error_patterns": [
+        "(?i)permission denied",
+        "(?i)failed"
+      ]
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install masscan"
+    }
+  },
+  {
+    "name": "rustscan",
+    "display_name": "rustscan 快速端口发现",
+    "category": "network",
+    "short_description": "快速端口发现并可联动 nmap",
+    "description": "rustscan 快速扫描端口，可通过 additional_args 以 -- 传入 nmap 参数做版本探测。",
+    "binary": "rustscan",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 10,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host",
+      "ports_param": "ports"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-a",
+        "format": "flag",
+        "description": "目标 IP/主机"
+      },
+      {
+        "name": "ports",
+        "type": "string",
+        "flag": "-p",
+        "format": "flag",
+        "description": "端口列表或范围"
+      },
+      {
+        "name": "ulimit",
+        "type": "int",
+        "flag": "--ulimit",
+        "format": "flag",
+        "description": "文件描述符上限"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数，如 -- -sV"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "下载 rustscan release 或 cargo install rustscan"
+    }
+  },
+  {
+    "name": "naabu",
+    "display_name": "naabu 端口扫描",
+    "category": "network",
+    "short_description": "ProjectDiscovery 端口扫描器",
+    "description": "naabu 端口扫描，支持主机与端口范围；输出可配合 httpx/nuclei。",
+    "binary": "naabu",
+    "base_args": [
+      "-silent"
+    ],
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host",
+      "ports_param": "ports"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-host",
+        "format": "flag",
+        "description": "目标主机/IP/CIDR"
+      },
+      {
+        "name": "ports",
+        "type": "string",
+        "flag": "-p",
+        "format": "flag",
+        "description": "端口或范围"
+      },
+      {
+        "name": "top_ports",
+        "type": "int",
+        "flag": "-top-ports",
+        "format": "flag",
+        "description": "常见端口数量"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-version"
+      ],
+      "install_hint": "go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest"
+    }
+  },
+  {
+    "name": "dnsx",
+    "display_name": "dnsx DNS 解析枚举",
+    "category": "network",
+    "short_description": "批量 DNS 解析/记录枚举",
+    "description": "dnsx 对域名做 A/AAAA/CNAME 等记录解析，适合子域与资产发现。",
+    "binary": "dnsx",
+    "base_args": [
+      "-silent"
+    ],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-d",
+        "format": "flag",
+        "description": "目标域名"
+      },
+      {
+        "name": "a",
+        "type": "bool",
+        "flag": "-a",
+        "format": "flag",
+        "description": "查询 A 记录"
+      },
+      {
+        "name": "resp",
+        "type": "bool",
+        "flag": "-resp",
+        "format": "flag",
+        "description": "输出响应记录"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-version"
+      ],
+      "install_hint": "go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest"
+    }
+  },
+  {
+    "name": "subfinder",
+    "display_name": "subfinder 子域枚举",
+    "category": "recon",
+    "short_description": "被动子域发现",
+    "description": "subfinder 通过公开数据源做被动子域枚举。",
+    "binary": "subfinder",
+    "base_args": [
+      "-silent"
+    ],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 180,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-d",
+        "format": "flag",
+        "description": "目标域名"
+      },
+      {
+        "name": "all_sources",
+        "type": "bool",
+        "flag": "-all",
+        "format": "flag",
+        "description": "使用所有数据源"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "flag": "-json",
+        "format": "flag",
+        "description": "JSON 行输出"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-version"
+      ],
+      "install_hint": "go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"
+    }
+  },
+  {
+    "name": "amass",
+    "display_name": "amass 资产枚举",
+    "category": "recon",
+    "short_description": "OWASP 资产攻击面枚举",
+    "description": "amass enum 做被动/主动资产枚举，默认 passive 模式减少目标侧影响。",
+    "binary": "amass",
+    "base_args": [
+      "enum",
+      "-passive"
+    ],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 300,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-d",
+        "format": "flag",
+        "description": "目标域名"
+      },
+      {
+        "name": "active",
+        "type": "bool",
+        "flag": "-active",
+        "format": "flag",
+        "description": "主动模式（会直接联络目标）"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-version"
+      ],
+      "install_hint": "apt install amass 或 go install github.com/owasp-amass/amass/v4/...@master"
+    }
+  },
+  {
+    "name": "dnsenum",
+    "display_name": "dnsenum DNS 枚举",
+    "category": "recon",
+    "short_description": "DNS 记录与子域枚举",
+    "description": "dnsenum 枚举 DNS 记录、区域传送与子域。",
+    "binary": "dnsenum",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 180,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标域名"
+      },
+      {
+        "name": "threads",
+        "type": "int",
+        "flag": "--threads",
+        "format": "flag",
+        "description": "并发线程数"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "apt install dnsenum"
+    }
+  },
+  {
+    "name": "fierce",
+    "display_name": "fierce DNS 侦察",
+    "category": "recon",
+    "short_description": "DNS 侦察与子域枚举",
+    "description": "fierce 对授权域名做 DNS 侦察与子域枚举。",
+    "binary": "fierce",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 180,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "--domain",
+        "format": "flag",
+        "description": "目标域名"
+      },
+      {
+        "name": "dns_server",
+        "type": "string",
+        "flag": "--dns-servers",
+        "format": "flag",
+        "description": "指定 DNS 服务器"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "apt install fierce"
+    }
+  },
+  {
+    "name": "nbtscan",
+    "display_name": "nbtscan NetBIOS 扫描",
+    "category": "network",
+    "short_description": "NetBIOS 名称扫描",
+    "description": "nbtscan 扫描 NetBIOS 名称服务，适合内网资产发现。",
+    "binary": "nbtscan",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 IP/CIDR"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "apt install nbtscan"
+    }
+  },
+  {
+    "name": "arp_scan",
+    "display_name": "arp-scan 局域网发现",
+    "category": "network",
+    "short_description": "ARP 二层主机发现",
+    "description": "arp-scan 对本地网段做 ARP 主机发现，需要 NET_RAW 与同二层网络。",
+    "binary": "arp-scan",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "privileged": true,
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "cidr"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 CIDR/接口"
+      },
+      {
+        "name": "localnet",
+        "type": "bool",
+        "flag": "--localnet",
+        "format": "flag",
+        "description": "扫描本地网段"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install arp-scan"
+    }
+  },
+  {
+    "name": "enum4linux_ng",
+    "display_name": "enum4linux-ng SMB 枚举",
+    "category": "ad",
+    "short_description": "SMB/NetBIOS 枚举",
+    "description": "enum4linux-ng 枚举 SMB 共享、用户、组与策略。",
+    "binary": "enum4linux-ng",
+    "base_args": [
+      "-A"
+    ],
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 IP/主机"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "pip install enum4linux-ng"
+    }
+  },
+  {
+    "name": "smbmap",
+    "display_name": "smbmap SMB 共享枚举",
+    "category": "ad",
+    "short_description": "SMB 共享与权限枚举",
+    "description": "smbmap 枚举 SMB 共享及当前凭据可读写的路径。",
+    "binary": "smbmap",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-H",
+        "format": "flag",
+        "description": "目标主机"
+      },
+      {
+        "name": "user",
+        "type": "string",
+        "flag": "-u",
+        "format": "flag",
+        "description": "用户名"
+      },
+      {
+        "name": "password",
+        "type": "string",
+        "flag": "-p",
+        "format": "flag",
+        "description": "密码"
+      },
+      {
+        "name": "recursive",
+        "type": "bool",
+        "flag": "-r",
+        "format": "flag",
+        "description": "递归列目录"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install smbmap"
+    }
+  },
+  {
+    "name": "rpcclient",
+    "display_name": "rpcclient SMB RPC 查询",
+    "category": "ad",
+    "short_description": "通过 SMB MSRPC 查询域内信息",
+    "description": "rpcclient 以空会话或给定凭据执行 MSRPC 查询。",
+    "binary": "rpcclient",
+    "positional_mode": "before_flags",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 0,
+        "description": "目标主机"
+      },
+      {
+        "name": "user",
+        "type": "string",
+        "flag": "-U",
+        "format": "flag",
+        "description": "用户名"
+      },
+      {
+        "name": "command",
+        "type": "string",
+        "flag": "-c",
+        "format": "flag",
+        "description": "rpcclient 命令，如 enumdomusers"
+      },
+      {
+        "name": "no_pass",
+        "type": "bool",
+        "flag": "-N",
+        "format": "flag",
+        "description": "空密码会话"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install smbclient"
+    }
+  }
+]

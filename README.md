@@ -42,6 +42,41 @@
 - `dsh`：对接 DeepSeek Harness（`dsh --profile headless ...`），自动隔离 `DSH_HOME` 目录。
 - `claude`：支持 Claude Code CLI（`claude -p ... --output-format json`）与原生 Anthropic Messages API 双模式。
 
+## 全域工具底座（P1，2026-12-07）
+
+在原有 23 个内置工具之上，新增「声明式外部工具适配器 + MCP 联邦 + 工具检索」层，使 Agent 可以在保留三层 Scope / 审批门 / 预算 / SHA-256 证据 / 独立验证器的前提下覆盖任意授权目标面：
+
+- **78 个外部 CLI 适配器**（`xterfusion/toolpacks/adapters/*.json`）：network/recon/web/ad/credentials/exploit/binary/forensics/cloud/source/tunnel 11 类，覆盖 nmap、masscan、rustscan、naabu、dnsx、subfinder、amass、nuclei、ffuf、feroxbuster、gobuster、dirsearch、nikto、sqlmap、dalfox、arjun、katana、gau、wpscan、whatweb、wafw00f、jwt_tool、httpx、hydra、john、hashcat、netexec、impacket、responder、bloodhound-python、ldapsearch、metasploit、msfvenom、searchsploit、checksec、gdb、radare2、objdump、readelf、strings、xxd、ROPgadget、ropper、apktool、jadx、volatility3、foremost、exiftool、steghide、zsteg、tshark、trivy、checkov、terrascan、kube-bench、kube-hunter、prowler、scout-suite、semgrep、gitleaks、trufflehog、osv-scanner、chisel、proxychains4 等。
+- **零 shell 执行契约**：JSON 参数 → 确定性 argv（flag/combined/concat/template/positional/raw），执行前做参数类型/枚举/正则/控制字符/目标数量校验；`metasploit`/`msfvenom`/`chisel`/`proxychains4` 默认 `deny`，高危工具默认 `ask`。
+- **PentestChannel（`xterfusion/execution/pentest_channel.py`）**：每命令一次性容器，`--read-only`、`--cap-drop=ALL`、`no-new-privileges`、tmpfs `/tmp`、内存/CPU/PID 限额、任务沙箱挂载 `/work`、MITM 代理与 CA 注入、`allow_raw_sockets` 时按需 `NET_RAW`；执行侧再次做 Layer-3 Scope 复核；工作区工具路径强制限定在 `/work`。
+- **`tool_search` / `tool_help` 元工具 + 紧凑 `tool_index`**：内置工具全量目录 + 外部工具索引分离，100+ 工具不再挤爆提示预算；模型先检索再调用，返回分类/风险/参数摘要/可用性/安装提示。
+- **MCP 客户端联邦（`xterfusion/mcp/`）**：stdio 与 streamable HTTP（JSON/SSE 响应）传输，服务器注册 → `initialize`/`tools/list` 发现 → `mcp__<server>__<tool>` ToolSpec 同步 → 经 ToolBroker 审批/预算/证据调用；MCP 工具默认 `high`/`ask`，从声明目标参数（url/target/host/domain/ip/...）抽取目标做 Scope 复核；env/headers 支持 `${VAR}` 展开，API 回显掩码。
+- **代理鉴权**：非 loopback 绑定通过 `XF_PROXY_AUTH_TOKEN` 强制 Proxy-Authorization，容器侧代理 URL 自动内嵌 token，避免变成开放代理。
+- **镜像与可用性**：`scripts/build_pentest_image.sh` 基于 `xf-kali-ctf:latest` 构建 `xf-pentest:latest`（strip nmap file caps、ProjectDiscovery/云/源码/AD 工具 best-effort 安装），`POST /api/tool-adapters/probe` 逐个探测 `binary --version` 并记录可用性/安装提示。
+- **API**：`GET /api/tool-adapters`、`POST /api/tool-adapters/probe`、`GET/POST /api/mcp/servers`、`PATCH/DELETE /api/mcp/servers/{id}`、`POST /api/mcp/servers/{id}/test|refresh`、`GET /api/mcp/tools`、`PATCH /api/mcp/tools/{name}`。
+- **测试**：新增 `tests/test_scope_extensions.py`（29）、`tests/test_toolpacks.py`（34）、`tests/test_adapter_execution.py`（17）、`tests/test_meta_tools.py`（11）、`tests/test_mcp.py`（17）、`tests/test_proxy_auth.py`（2），共 110 项；外部工具目录/argv/Scope/容器参数/MCP 协议/代理鉴权全部离线可回归。
+
+### 启用步骤
+
+```bash
+# 1) 构建 pentest 镜像（可选；也可指向已有 Kali 镜像）
+./scripts/build_pentest_image.sh
+
+# 2) 启动控制面（自动注册 78 个适配器与 tool_search/tool_help）
+export XF_PENTEST_IMAGE=xf-pentest:latest
+export XF_PROXY_AUTH_TOKEN="$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')"
+export XF_PROXY_BIND_HOST=0.0.0.0   # 容器经 host.docker.internal 访问录制代理
+python3 -m xterfusion --data-dir .xterfusion_data serve --host 127.0.0.1 --port 8765
+
+# 3) 探测适配器可用性（Web: 工具 & 脚本库 → 适配器，或 API）
+curl -s -X POST http://127.0.0.1:8765/api/tool-adapters/probe   -H 'Content-Type: application/json' -d '{"names":["nmap","sqlmap","nuclei","ffuf"]}'
+
+# 4) 注册 MCP server（示例：ScopeSentry / 本地 filesystem / 外部浏览器 MCP）
+curl -s -X POST http://127.0.0.1:8765/api/mcp/servers   -H 'Content-Type: application/json'   -d '{"name":"ScopeSentry","transport":"http","url":"http://127.0.0.1:8082/mcp","headers":{"X-API-Key":"ssk_..."}}'
+```
+
+> 设计参考：CyberStrikeAI（Apache-2.0）的工具目录/技能/MCP 思路与 ARTEX（AGPL-3.0）的审批审计/通知安全设计；当前提交未复制两项目源码，见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)。
+
 ## 快速开始
 
 ### 1. 查看本机 Harness 与执行通道就绪状态

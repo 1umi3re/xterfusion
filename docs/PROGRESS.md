@@ -691,3 +691,16 @@
 - 单测 `test_pi_fallback_model_registered_and_selectable`；默认空，不硬编码第二模型。
 - 全量：106 tests，105 pass，1 个既有 proxy 失败；无活动容器。
 - V2 状态：Phase 1–5 完成；DSH 已改为 Python SDK；e1 行为回归完成（不可重复计分）。
+
+---
+
+### [S66] P1 全域工具底座（适配器 + MCP + 工具检索 + Scope 加固）— 已完成（2026-12-07）
+- **范围加固**：`ScopePolicy` 新增 `allowed_port_ranges`/`allow_cidr_targets`/`allow_passive_osint`/`max_targets_per_action`；`ScopeEnforcer` 支持 CIDR 包含、host list 批量、端口范围覆盖与继承约束；新增 29 项测试。
+- **适配器框架**：声明式 JSON schema/校验、无 shell argv 构建（flag/combined/concat/template/positional/raw）、输出解析（text/json/jsonl + 错误模式）、DB 同步/可用性探测；78 个适配器覆盖 11 类；新增 34 项测试。
+- **执行通道**：`PentestChannel`（read-only/cap-drop/no-new-privileges/tmpfs/限额/`/work`/代理+CA/可选 NET_RAW）+ `AdapterExecutor`（目标权威重写、workspace 路径收敛、批量 Scope、JSON 化）；新增 17 项测试。
+- **工具发现**：`tool_search`/`tool_help` 元工具 + `tool_index` 紧凑目录；Broker 对元工具做显式 Scope 豁免；新增 11 项测试。
+- **MCP 联邦**：stdio/streamable HTTP 客户端、服务器/工具注册与发现、`mcp__server__tool` ToolSpec 同步、Scope 复核、掩码与审计；新增 17 项测试。
+- **代理鉴权**：`XF_PROXY_AUTH_TOKEN` + 容器代理 URL 内嵌 token；新增 2 项测试。
+- **镜像/文档**：`docker/Dockerfile.pentest`、`scripts/build_pentest_image.sh`、内置 common 词表；README/ARCHITECTURE/THIRD_PARTY 更新。
+- **验证**：新增 6 个测试文件共 110 项；全量 `python3 -m unittest discover -s tests` 回归通过（详见提交说明）。
+- **下步**：P1 作业管理器（background 执行/取消/孤儿回收）、适配器/MCP 前端页面、P2 Skills/Roles/KB。

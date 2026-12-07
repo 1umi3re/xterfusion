@@ -14,11 +14,15 @@ from .proxy import TrafficRecordingProxy
 from .script_vcs import ScriptVersionStore, check_forbidden_inline_execution
 from .tls_ca import LocalTLSCAManager
 from .tools_spec import (
+    META_TOOLS,
     ToolRegistry,
     default_tool_catalog,
     normalize_tool_name,
     render_tool_catalog,
+    render_tool_index,
 )
+from .adapters import AdapterExecutor
+from .pentest_channel import PentestChannel, default_pentest_proxy_url
 from .artifact_tools import (
     NEW_TOOL_NAMES,
     run_archive_extract,
@@ -31,6 +35,9 @@ from .artifact_tools import (
 )
 
 __all__ = [
+    "AdapterExecutor",
+    "PentestChannel",
+    "default_pentest_proxy_url",
     "ToolBroker",
     "ExecutionChannel",
     "LocalSandboxChannel",
@@ -47,6 +54,8 @@ __all__ = [
     "ScriptVersionStore",
     "check_forbidden_inline_execution",
     "ToolRegistry",
+    "META_TOOLS",
+    "render_tool_index",
     "NEW_TOOL_NAMES",
     "default_tool_catalog",
     "normalize_tool_name",

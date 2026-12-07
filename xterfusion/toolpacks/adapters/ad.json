@@ -1,0 +1,444 @@
+[
+  {
+    "name": "netexec",
+    "display_name": "netexec SMB/WinRM/LDAP 横向",
+    "category": "ad",
+    "short_description": "多协议凭据验证与枚举",
+    "description": "netexec（nxc）对 SMB/WinRM/LDAP 等协议做凭据验证、共享/会话枚举与命令执行；执行类参数风险极高，默认需人工审批。",
+    "binary": "nxc",
+    "base_args": [
+      "smb"
+    ],
+    "positional_mode": "before_flags",
+    "risk_level": "high",
+    "default_decision": "ask",
+    "max_timeout_sec": 180,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 0,
+        "description": "目标主机 IP"
+      },
+      {
+        "name": "user",
+        "type": "string",
+        "flag": "-u",
+        "format": "flag",
+        "description": "用户名"
+      },
+      {
+        "name": "password",
+        "type": "string",
+        "flag": "-p",
+        "format": "flag",
+        "description": "密码"
+      },
+      {
+        "name": "domain",
+        "type": "string",
+        "flag": "-d",
+        "format": "flag",
+        "description": "域"
+      },
+      {
+        "name": "shares",
+        "type": "bool",
+        "flag": "--shares",
+        "format": "flag",
+        "description": "枚举共享"
+      },
+      {
+        "name": "sessions",
+        "type": "bool",
+        "flag": "--sessions",
+        "format": "flag",
+        "description": "枚举会话"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数（如 -x whoami）"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install netexec"
+    }
+  },
+  {
+    "name": "impacket_secretsdump",
+    "display_name": "impacket secretsdump",
+    "category": "ad",
+    "short_description": "远程/离线凭据导出",
+    "description": "impacket-secretsdump 导出 SAM/LSA/NTDS 凭据；属最高风险操作，默认人工审批并需明确授权。",
+    "binary": "impacket-secretsdump",
+    "risk_level": "critical",
+    "default_decision": "ask",
+    "max_timeout_sec": 300,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标，格式 DOMAIN/user:pass@host 或 user:pass@host"
+      },
+      {
+        "name": "just_dc",
+        "type": "bool",
+        "flag": "-just-dc",
+        "format": "flag",
+        "description": "仅导出 NTDS"
+      },
+      {
+        "name": "hashes",
+        "type": "string",
+        "flag": "-hashes",
+        "format": "flag",
+        "description": "LM:NTLM hash"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "pip install impacket"
+    }
+  },
+  {
+    "name": "impacket_psexec",
+    "display_name": "impacket psexec",
+    "category": "ad",
+    "short_description": "远程服务方式执行命令",
+    "description": "impacket-psexec 通过 SMB 服务远程执行命令；最高风险，默认人工审批。",
+    "binary": "impacket-psexec",
+    "risk_level": "critical",
+    "default_decision": "ask",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标，格式 DOMAIN/user:pass@host"
+      },
+      {
+        "name": "command",
+        "type": "string",
+        "format": "positional",
+        "position": 11,
+        "description": "远程命令（可选）"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "pip install impacket"
+    }
+  },
+  {
+    "name": "impacket_wmiexec",
+    "display_name": "impacket wmiexec",
+    "category": "ad",
+    "short_description": "WMI 远程命令执行",
+    "description": "impacket-wmiexec 通过 WMI 远程执行命令；最高风险，默认人工审批。",
+    "binary": "impacket-wmiexec",
+    "risk_level": "critical",
+    "default_decision": "ask",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标，格式 DOMAIN/user:pass@host"
+      },
+      {
+        "name": "command",
+        "type": "string",
+        "format": "positional",
+        "position": 11,
+        "description": "远程命令（可选）"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "pip install impacket"
+    }
+  },
+  {
+    "name": "responder",
+    "display_name": "Responder LLMNR/NBT-NS 投毒",
+    "category": "ad",
+    "short_description": "局域网名称解析投毒与凭据捕获",
+    "description": "Responder 在授权内网监听并投毒 LLMNR/NBT-NS/mDNS 以捕获 NetNTLM 凭据；极高风险，默认人工审批，仅限红队演练。",
+    "binary": "responder",
+    "risk_level": "critical",
+    "default_decision": "ask",
+    "max_timeout_sec": 600,
+    "allowed_channels": [
+      "docker"
+    ],
+    "privileged": true,
+    "network": true,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "interface",
+        "type": "string",
+        "required": true,
+        "flag": "-I",
+        "format": "flag",
+        "description": "监听网卡，如 eth0"
+      },
+      {
+        "name": "wpad",
+        "type": "bool",
+        "flag": "-w",
+        "format": "flag",
+        "description": "启用 WPAD 代理认证"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "apt install responder"
+    }
+  },
+  {
+    "name": "bloodhound_python",
+    "display_name": "bloodhound-python AD 数据采集",
+    "category": "ad",
+    "short_description": "BloodHound 数据采集器",
+    "description": "bloodhound-python 采集 AD 对象与关系数据供 BloodHound 分析。",
+    "binary": "bloodhound-python",
+    "risk_level": "high",
+    "default_decision": "ask",
+    "max_timeout_sec": 300,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-d",
+        "format": "flag",
+        "description": "AD 域名"
+      },
+      {
+        "name": "user",
+        "type": "string",
+        "flag": "-u",
+        "format": "flag",
+        "description": "用户名"
+      },
+      {
+        "name": "password",
+        "type": "string",
+        "flag": "-p",
+        "format": "flag",
+        "description": "密码"
+      },
+      {
+        "name": "nameserver",
+        "type": "string",
+        "flag": "-ns",
+        "format": "flag",
+        "description": "DNS 服务器"
+      },
+      {
+        "name": "collection",
+        "type": "string",
+        "flag": "-c",
+        "format": "flag",
+        "default": "All",
+        "description": "采集方法"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "pip install bloodhound"
+    }
+  },
+  {
+    "name": "ldapsearch",
+    "display_name": "ldapsearch LDAP 查询",
+    "category": "ad",
+    "short_description": "LDAP 目录查询",
+    "description": "ldapsearch 对授权 LDAP 服务做目录查询，支持简单绑定与过滤器。",
+    "binary": "ldapsearch",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-H",
+        "format": "flag",
+        "description": "LDAP URL，如 ldap://host:389"
+      },
+      {
+        "name": "base_dn",
+        "type": "string",
+        "required": true,
+        "flag": "-b",
+        "format": "flag",
+        "description": "查询基准 DN"
+      },
+      {
+        "name": "bind_dn",
+        "type": "string",
+        "flag": "-D",
+        "format": "flag",
+        "description": "绑定 DN"
+      },
+      {
+        "name": "password",
+        "type": "string",
+        "flag": "-w",
+        "format": "flag",
+        "description": "绑定密码"
+      },
+      {
+        "name": "filter",
+        "type": "string",
+        "flag": "-s",
+        "format": "flag",
+        "description": "搜索范围 base/one/sub"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-VV"
+      ],
+      "install_hint": "apt install ldap-utils"
+    }
+  }
+]

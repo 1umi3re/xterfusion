@@ -183,11 +183,15 @@ class ScopePolicy:
     allowed_hosts: list[str] = field(default_factory=list)
     allowed_domains: list[str] = field(default_factory=list)
     allowed_ports: list[int] = field(default_factory=list)
+    allowed_port_ranges: list[str] = field(default_factory=list)
     forbidden_targets: list[str] = field(default_factory=list)
     forbidden_ports: list[int] = field(default_factory=list)
     stop_on_unknown_asset: bool = True
     notes: str = ""
     allow_local_workspace: bool = False
+    allow_cidr_targets: bool = False
+    allow_passive_osint: bool = False
+    max_targets_per_action: int = 256
     flag_regex: str = DEFAULT_CTF_FLAG_REGEX
 
     def to_dict(self) -> dict[str, Any]:
@@ -200,11 +204,15 @@ class ScopePolicy:
             allowed_hosts=list(data.get("allowed_hosts", [])),
             allowed_domains=list(data.get("allowed_domains", [])),
             allowed_ports=[int(p) for p in data.get("allowed_ports", [])],
+            allowed_port_ranges=[str(r) for r in data.get("allowed_port_ranges", [])],
             forbidden_targets=list(data.get("forbidden_targets", [])),
             forbidden_ports=[int(p) for p in data.get("forbidden_ports", [])],
             stop_on_unknown_asset=bool(data.get("stop_on_unknown_asset", True)),
             notes=str(data.get("notes", "")),
             allow_local_workspace=bool(data.get("allow_local_workspace", False)),
+            allow_cidr_targets=bool(data.get("allow_cidr_targets", False)),
+            allow_passive_osint=bool(data.get("allow_passive_osint", False)),
+            max_targets_per_action=max(1, int(data.get("max_targets_per_action", 256) or 256)),
             flag_regex=str(data.get("flag_regex") or DEFAULT_CTF_FLAG_REGEX),
         )
 

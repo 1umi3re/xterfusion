@@ -1,0 +1,1294 @@
+[
+  {
+    "name": "nuclei",
+    "display_name": "nuclei 模板化漏洞扫描",
+    "category": "web",
+    "short_description": "基于模板的漏洞与暴露面扫描",
+    "description": "nuclei 使用官方/自定义模板做漏洞与暴露面检测，输出 JSONL，支持严重级别、标签与限速。",
+    "binary": "nuclei",
+    "base_args": [
+      "-silent",
+      "-jsonl"
+    ],
+    "risk_level": "high",
+    "default_decision": "ask",
+    "max_timeout_sec": 300,
+    "rate_limit_rpm": 10,
+    "max_output_bytes": 524288,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-u",
+        "format": "flag",
+        "description": "目标 URL"
+      },
+      {
+        "name": "severity",
+        "type": "string",
+        "flag": "-severity",
+        "format": "flag",
+        "description": "严重级别过滤，如 critical,high"
+      },
+      {
+        "name": "tags",
+        "type": "string",
+        "flag": "-tags",
+        "format": "flag",
+        "description": "模板标签，如 cve,rce"
+      },
+      {
+        "name": "templates",
+        "type": "string",
+        "flag": "-t",
+        "format": "flag",
+        "description": "模板路径或目录"
+      },
+      {
+        "name": "rate_limit",
+        "type": "int",
+        "flag": "-rl",
+        "format": "flag",
+        "description": "每秒请求上限"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "jsonl",
+      "error_patterns": [
+        "(?i)could not resolve"
+      ]
+    },
+    "availability": {
+      "version_args": [
+        "-version"
+      ],
+      "install_hint": "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest"
+    }
+  },
+  {
+    "name": "ffuf",
+    "display_name": "ffuf Web 目录/参数 Fuzz",
+    "category": "web",
+    "short_description": "快速目录与参数爆破",
+    "description": "ffuf 对授权 URL 做目录/参数 fuzz，词表默认使用镜像内 common.txt。",
+    "binary": "ffuf",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "rate_limit_rpm": 10,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-u",
+        "format": "flag",
+        "description": "目标 URL，包含 FUZZ 关键字"
+      },
+      {
+        "name": "wordlist",
+        "type": "string",
+        "flag": "-w",
+        "format": "flag",
+        "default": "/opt/xf/wordlists/common.txt",
+        "description": "词表路径"
+      },
+      {
+        "name": "match_codes",
+        "type": "string",
+        "flag": "-mc",
+        "format": "flag",
+        "description": "匹配状态码，如 200,204,301,302,401,403"
+      },
+      {
+        "name": "extensions",
+        "type": "string",
+        "flag": "-e",
+        "format": "flag",
+        "description": "扩展名，如 .php,.bak"
+      },
+      {
+        "name": "rate",
+        "type": "int",
+        "flag": "-rate",
+        "format": "flag",
+        "description": "每秒请求数"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-V"
+      ],
+      "install_hint": "apt install ffuf"
+    }
+  },
+  {
+    "name": "feroxbuster",
+    "display_name": "feroxbuster 递归内容发现",
+    "category": "web",
+    "short_description": "递归目录发现",
+    "description": "feroxbuster 递归发现 Web 路径，支持状态码、线程与词表配置。",
+    "binary": "feroxbuster",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-u",
+        "format": "flag",
+        "description": "目标 URL"
+      },
+      {
+        "name": "wordlist",
+        "type": "string",
+        "flag": "-w",
+        "format": "flag",
+        "default": "/opt/xf/wordlists/common.txt",
+        "description": "词表路径"
+      },
+      {
+        "name": "threads",
+        "type": "int",
+        "flag": "-t",
+        "format": "flag",
+        "description": "并发线程数"
+      },
+      {
+        "name": "status_codes",
+        "type": "string",
+        "flag": "-s",
+        "format": "flag",
+        "description": "匹配状态码"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "下载 feroxbuster release 或 cargo install feroxbuster"
+    }
+  },
+  {
+    "name": "gobuster",
+    "display_name": "gobuster 目录/DNS 枚举",
+    "category": "web",
+    "short_description": "目录、文件、DNS 枚举",
+    "description": "gobuster 以 dir 子命令做目录/文件枚举，支持扩展名与线程配置。",
+    "binary": "gobuster",
+    "base_args": [
+      "dir"
+    ],
+    "positional_mode": "before_flags",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-u",
+        "format": "flag",
+        "description": "目标 URL"
+      },
+      {
+        "name": "wordlist",
+        "type": "string",
+        "flag": "-w",
+        "format": "flag",
+        "default": "/opt/xf/wordlists/common.txt",
+        "description": "词表路径"
+      },
+      {
+        "name": "extensions",
+        "type": "string",
+        "flag": "-x",
+        "format": "flag",
+        "description": "扩展名，如 php,html"
+      },
+      {
+        "name": "threads",
+        "type": "int",
+        "flag": "-t",
+        "format": "flag",
+        "description": "线程数"
+      },
+      {
+        "name": "insecure",
+        "type": "bool",
+        "flag": "-k",
+        "format": "flag",
+        "description": "跳过 TLS 校验"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "version"
+      ],
+      "install_hint": "apt install gobuster"
+    }
+  },
+  {
+    "name": "dirsearch",
+    "display_name": "dirsearch 目录扫描",
+    "category": "web",
+    "short_description": "Web 路径字典扫描",
+    "description": "dirsearch 扫描 Web 目录与备份文件，支持扩展名、线程与状态码过滤。",
+    "binary": "dirsearch",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-u",
+        "format": "flag",
+        "description": "目标 URL"
+      },
+      {
+        "name": "wordlist",
+        "type": "string",
+        "flag": "-w",
+        "format": "flag",
+        "default": "/opt/xf/wordlists/common.txt",
+        "description": "词表路径"
+      },
+      {
+        "name": "extensions",
+        "type": "string",
+        "flag": "-e",
+        "format": "flag",
+        "description": "扩展名列表"
+      },
+      {
+        "name": "threads",
+        "type": "int",
+        "flag": "-t",
+        "format": "flag",
+        "description": "线程数"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install dirsearch"
+    }
+  },
+  {
+    "name": "nikto",
+    "display_name": "nikto Web 服务器扫描",
+    "category": "web",
+    "short_description": "Web 服务器配置与已知问题扫描",
+    "description": "nikto 扫描 Web 服务器配置问题、危险文件与已知漏洞。",
+    "binary": "nikto",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host",
+      "ports_param": "port"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-h",
+        "format": "flag",
+        "description": "目标主机/URL"
+      },
+      {
+        "name": "port",
+        "type": "string",
+        "flag": "-p",
+        "format": "flag",
+        "description": "目标端口"
+      },
+      {
+        "name": "ssl",
+        "type": "bool",
+        "flag": "-ssl",
+        "format": "flag",
+        "description": "强制 SSL"
+      },
+      {
+        "name": "tuning",
+        "type": "string",
+        "flag": "-Tuning",
+        "format": "flag",
+        "description": "扫描类别，如 123b"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-Version"
+      ],
+      "install_hint": "apt install nikto"
+    }
+  },
+  {
+    "name": "sqlmap",
+    "display_name": "sqlmap SQL 注入检测",
+    "category": "web",
+    "short_description": "SQL 注入检测与利用",
+    "description": "sqlmap 对授权 URL 做 SQL 注入检测；默认 --batch 非交互，可配置 level/risk/technique；--os-shell 等利用参数需严格审批。",
+    "binary": "sqlmap",
+    "risk_level": "high",
+    "default_decision": "ask",
+    "max_timeout_sec": 600,
+    "rate_limit_rpm": 5,
+    "max_output_bytes": 524288,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-u",
+        "format": "flag",
+        "description": "目标 URL（可在参数值后加 * 标记注入点）"
+      },
+      {
+        "name": "batch",
+        "type": "bool",
+        "flag": "--batch",
+        "format": "flag",
+        "default": true,
+        "description": "非交互模式"
+      },
+      {
+        "name": "level",
+        "type": "int",
+        "flag": "--level",
+        "format": "combined",
+        "description": "测试级别 1-5"
+      },
+      {
+        "name": "risk",
+        "type": "int",
+        "flag": "--risk",
+        "format": "combined",
+        "description": "风险级别 1-3"
+      },
+      {
+        "name": "data",
+        "type": "string",
+        "flag": "--data",
+        "format": "flag",
+        "description": "POST 数据"
+      },
+      {
+        "name": "cookie",
+        "type": "string",
+        "flag": "--cookie",
+        "format": "flag",
+        "description": "Cookie"
+      },
+      {
+        "name": "technique",
+        "type": "string",
+        "flag": "--technique",
+        "format": "flag",
+        "description": "注入技术，如 BEUSTQ"
+      },
+      {
+        "name": "threads",
+        "type": "int",
+        "flag": "--threads",
+        "format": "combined",
+        "description": "并发线程数"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数（如 --dbs / --tables）"
+      }
+    ],
+    "output": {
+      "format": "text",
+      "error_patterns": [
+        "(?i)connection refused",
+        "(?i)unable to connect"
+      ]
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install sqlmap"
+    }
+  },
+  {
+    "name": "dalfox",
+    "display_name": "dalfox XSS 扫描",
+    "category": "web",
+    "short_description": "XSS 漏洞扫描",
+    "description": "dalfox 对授权 URL 做 XSS 检测，支持 DOM 与深度扫描。",
+    "binary": "dalfox",
+    "base_args": [
+      "url"
+    ],
+    "positional_mode": "before_flags",
+    "risk_level": "high",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 0,
+        "description": "目标 URL"
+      },
+      {
+        "name": "silence",
+        "type": "bool",
+        "flag": "--silence",
+        "format": "flag",
+        "description": "静默输出"
+      },
+      {
+        "name": "deep_domxss",
+        "type": "bool",
+        "flag": "--deep-domxss",
+        "format": "flag",
+        "description": "深度 DOM XSS 检测"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "version"
+      ],
+      "install_hint": "go install github.com/hahwul/dalfox/v2@latest"
+    }
+  },
+  {
+    "name": "arjun",
+    "display_name": "arjun 参数发现",
+    "category": "web",
+    "short_description": "HTTP 参数发现",
+    "description": "arjun 发现隐藏的 HTTP 查询/POST/JSON 参数。",
+    "binary": "arjun",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 180,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-u",
+        "format": "flag",
+        "description": "目标 URL"
+      },
+      {
+        "name": "method",
+        "type": "enum",
+        "enum": [
+          "GET",
+          "POST",
+          "JSON"
+        ],
+        "flag": "-m",
+        "format": "flag",
+        "description": "请求方法"
+      },
+      {
+        "name": "wordlist",
+        "type": "string",
+        "flag": "-w",
+        "format": "flag",
+        "description": "参数词表"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "pip install arjun"
+    }
+  },
+  {
+    "name": "x8",
+    "display_name": "x8 参数枚举",
+    "category": "web",
+    "short_description": "隐藏参数与值枚举",
+    "description": "x8 枚举隐藏参数与参数值。",
+    "binary": "x8",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 180,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-u",
+        "format": "flag",
+        "description": "目标 URL"
+      },
+      {
+        "name": "wordlist",
+        "type": "string",
+        "flag": "-w",
+        "format": "flag",
+        "description": "词表路径"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "cargo install x8 或下载 release"
+    }
+  },
+  {
+    "name": "katana",
+    "display_name": "katana 爬虫",
+    "category": "web",
+    "short_description": "下一代 Web 爬虫",
+    "description": "katana 爬取目标站点 URL 与端点，JSONL 输出便于后续扫描。",
+    "binary": "katana",
+    "base_args": [
+      "-silent",
+      "-jsonl"
+    ],
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-u",
+        "format": "flag",
+        "description": "目标 URL"
+      },
+      {
+        "name": "depth",
+        "type": "int",
+        "flag": "-d",
+        "format": "flag",
+        "description": "爬取深度"
+      },
+      {
+        "name": "js_crawl",
+        "type": "bool",
+        "flag": "-jc",
+        "format": "flag",
+        "description": "解析 JavaScript 发现端点"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "jsonl"
+    },
+    "availability": {
+      "version_args": [
+        "-version"
+      ],
+      "install_hint": "go install github.com/projectdiscovery/katana/cmd/katana@latest"
+    }
+  },
+  {
+    "name": "gau",
+    "display_name": "gau 历史 URL 收集",
+    "category": "web",
+    "short_description": "从公开来源收集历史 URL",
+    "description": "gau 从 Wayback/CommonCrawl 等公开来源收集目标历史 URL。",
+    "binary": "gau",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 180,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标域名"
+      },
+      {
+        "name": "threads",
+        "type": "int",
+        "flag": "--threads",
+        "format": "flag",
+        "description": "并发数"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "go install github.com/lc/gau/v2/cmd/gau@latest"
+    }
+  },
+  {
+    "name": "waybackurls",
+    "display_name": "waybackurls 历史 URL",
+    "category": "web",
+    "short_description": "Wayback 历史 URL 拉取",
+    "description": "waybackurls 拉取目标域名的历史 URL。",
+    "binary": "waybackurls",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标域名"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "go install github.com/tomnomnom/waybackurls@latest"
+    }
+  },
+  {
+    "name": "paramspider",
+    "display_name": "paramspider 参数收集",
+    "category": "web",
+    "short_description": "从历史 URL 提取参数",
+    "description": "paramspider 从公开历史 URL 中提取参数。",
+    "binary": "paramspider",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 180,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-d",
+        "format": "flag",
+        "description": "目标域名"
+      },
+      {
+        "name": "quiet",
+        "type": "bool",
+        "flag": "--quiet",
+        "format": "flag",
+        "description": "静默输出"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "pip install paramspider"
+    }
+  },
+  {
+    "name": "wpscan",
+    "display_name": "wpscan WordPress 扫描",
+    "category": "web",
+    "short_description": "WordPress 漏洞与枚举扫描",
+    "description": "wpscan 扫描 WordPress 版本、插件、主题与已知漏洞。",
+    "binary": "wpscan",
+    "risk_level": "high",
+    "default_decision": "ask",
+    "max_timeout_sec": 300,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "--url",
+        "format": "flag",
+        "description": "目标 WordPress URL"
+      },
+      {
+        "name": "enumerate",
+        "type": "string",
+        "flag": "--enumerate",
+        "format": "flag",
+        "description": "枚举项，如 vp,vt,u"
+      },
+      {
+        "name": "api_token",
+        "type": "string",
+        "flag": "--api-token",
+        "format": "flag",
+        "description": "WPScan API token"
+      },
+      {
+        "name": "stealthy",
+        "type": "bool",
+        "flag": "--stealthy",
+        "format": "flag",
+        "description": "低噪声模式"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "gem install wpscan 或下载 release"
+    }
+  },
+  {
+    "name": "whatweb",
+    "display_name": "whatweb 指纹识别",
+    "category": "web",
+    "short_description": "Web 技术栈指纹",
+    "description": "whatweb 识别 Web 服务器、框架、CMS 与版本指纹。",
+    "binary": "whatweb",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 URL"
+      },
+      {
+        "name": "aggression",
+        "type": "enum",
+        "enum": [
+          "1",
+          "3",
+          "4"
+        ],
+        "flag": "-a",
+        "format": "flag",
+        "description": "探测强度 1/3/4"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install whatweb"
+    }
+  },
+  {
+    "name": "wafw00f",
+    "display_name": "wafw00f WAF 识别",
+    "category": "web",
+    "short_description": "WAF 指纹识别",
+    "description": "wafw00f 识别目标是否部署 WAF 及类型。",
+    "binary": "wafw00f",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 URL"
+      },
+      {
+        "name": "find_all",
+        "type": "bool",
+        "flag": "-a",
+        "format": "flag",
+        "description": "检测所有 WAF"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install wafw00f"
+    }
+  },
+  {
+    "name": "jwt_tool",
+    "display_name": "jwt_tool JWT 分析",
+    "category": "web",
+    "short_description": "JWT 解析、篡改与弱密钥测试",
+    "description": "jwt_tool 对本地提供的 JWT 做解码、alg 混淆/弱密钥/claim 篡改测试（工作区工具）。",
+    "binary": "jwt_tool",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "token",
+        "type": "string",
+        "required": true,
+        "flag": "-t",
+        "format": "flag",
+        "description": "待测试 JWT 字符串"
+      },
+      {
+        "name": "tamper",
+        "type": "bool",
+        "flag": "-T",
+        "format": "flag",
+        "description": "生成篡改 token"
+      },
+      {
+        "name": "crack",
+        "type": "bool",
+        "flag": "-C",
+        "format": "flag",
+        "description": "弱密钥爆破"
+      },
+      {
+        "name": "wordlist",
+        "type": "string",
+        "flag": "-w",
+        "format": "flag",
+        "description": "密钥词表"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "pip install jwt-tool 或 git clone jwt_tool"
+    }
+  },
+  {
+    "name": "graphql_cop",
+    "display_name": "graphql-cop GraphQL 审计",
+    "category": "web",
+    "short_description": "GraphQL 端点安全审计",
+    "description": "graphql-cop 检测 GraphQL 端点常见配置与安全问题。",
+    "binary": "graphql-cop",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-t",
+        "format": "flag",
+        "description": "GraphQL 端点 URL"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "pip install graphql-cop"
+    }
+  },
+  {
+    "name": "httpx",
+    "display_name": "httpx HTTP 探测",
+    "category": "web",
+    "short_description": "ProjectDiscovery HTTP 探测",
+    "description": "httpx 探测 HTTP 服务状态、标题、技术栈与状态码，JSONL 输出。",
+    "binary": "httpx",
+    "base_args": [
+      "-silent",
+      "-json"
+    ],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 180,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-u",
+        "format": "flag",
+        "description": "目标 URL/主机"
+      },
+      {
+        "name": "status_code",
+        "type": "bool",
+        "flag": "-sc",
+        "format": "flag",
+        "description": "输出状态码"
+      },
+      {
+        "name": "title",
+        "type": "bool",
+        "flag": "-title",
+        "format": "flag",
+        "description": "输出页面标题"
+      },
+      {
+        "name": "tech_detect",
+        "type": "bool",
+        "flag": "-td",
+        "format": "flag",
+        "description": "技术栈识别"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "jsonl"
+    },
+    "availability": {
+      "version_args": [
+        "-version"
+      ],
+      "install_hint": "go install github.com/projectdiscovery/httpx/cmd/httpx@latest"
+    }
+  }
+]

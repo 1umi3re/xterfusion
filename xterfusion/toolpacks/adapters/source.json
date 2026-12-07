@@ -1,0 +1,97 @@
+[
+  {
+    "name": "semgrep",
+    "display_name": "semgrep 源码静态分析",
+    "category": "source",
+    "short_description": "多语言源码安全规则扫描",
+    "description": "semgrep 对工作区源码做安全规则扫描；--config auto 需要联网拉取规则。",
+    "binary": "semgrep",
+    "base_args": ["scan"],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 600,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": true,
+    "proxy": "http",
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "directory", "type": "string", "required": true, "format": "positional", "position": 10, "description": "工作区源码目录"},
+      {"name": "config", "type": "string", "flag": "--config", "format": "flag", "default": "auto", "description": "规则集，如 auto 或 p/security-audit"},
+      {"name": "json", "type": "bool", "flag": "--json", "format": "flag", "description": "JSON 输出"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "pip install semgrep"}
+  },
+  {
+    "name": "gitleaks",
+    "display_name": "gitleaks 密钥泄露扫描",
+    "category": "source",
+    "short_description": "源码/仓库密钥泄露检测",
+    "description": "gitleaks 对工作区源码/仓库做密钥与凭据泄露检测。",
+    "binary": "gitleaks",
+    "base_args": ["detect"],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 300,
+    "allowed_channels": ["docker"],
+    "network": false,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "source", "type": "string", "required": true, "flag": "-s", "format": "flag", "description": "工作区源码目录"},
+      {"name": "no_git", "type": "bool", "flag": "--no-git", "format": "flag", "description": "按目录扫描而非 git 仓库"},
+      {"name": "format", "type": "string", "flag": "-f", "format": "flag", "description": "输出格式，如 json"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "下载 gitleaks release"}
+  },
+  {
+    "name": "trufflehog",
+    "display_name": "trufflehog 凭据扫描",
+    "category": "source",
+    "short_description": "高置信度凭据泄露扫描",
+    "description": "trufflehog filesystem 扫描工作区文件中的高置信度凭据。",
+    "binary": "trufflehog",
+    "base_args": ["filesystem"],
+    "positional_mode": "before_flags",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 300,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": false,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "path", "type": "string", "required": true, "format": "positional", "position": 0, "description": "工作区源码目录"},
+      {"name": "json", "type": "bool", "flag": "--json", "format": "flag", "description": "JSON 行输出"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "下载 trufflehog release"}
+  },
+  {
+    "name": "osv_scanner",
+    "display_name": "osv-scanner 依赖漏洞",
+    "category": "source",
+    "short_description": "依赖清单 OSV 漏洞查询",
+    "description": "osv-scanner 递归扫描工作区依赖清单并查询 OSV 漏洞库。",
+    "binary": "osv-scanner",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 300,
+    "execution_mode": "background",
+    "allowed_channels": ["docker"],
+    "network": true,
+    "proxy": "http",
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "path", "type": "string", "required": true, "flag": "-r", "format": "flag", "description": "工作区目录"},
+      {"name": "format", "type": "string", "flag": "--format", "format": "flag", "description": "输出格式，如 json"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "下载 osv-scanner release"}
+  }
+]

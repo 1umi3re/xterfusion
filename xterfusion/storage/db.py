@@ -501,8 +501,92 @@ CREATE TABLE IF NOT EXISTS tool_specs (
     param_schema_json TEXT NOT NULL DEFAULT '{}',
     explanation_template_json TEXT NOT NULL DEFAULT '{}',
     enabled INTEGER NOT NULL DEFAULT 1,
+    source TEXT NOT NULL DEFAULT 'builtin',
+    spec_hash TEXT NOT NULL DEFAULT '',
+    user_modified INTEGER NOT NULL DEFAULT 0,
+    execution_mode TEXT NOT NULL DEFAULT 'sync',
+    adapter_meta_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tool_adapters (
+    adapter_name TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    binary TEXT NOT NULL,
+    risk_level TEXT NOT NULL DEFAULT 'medium',
+    default_decision TEXT NOT NULL DEFAULT 'ask',
+    execution_mode TEXT NOT NULL DEFAULT 'sync',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    available INTEGER,
+    version TEXT NOT NULL DEFAULT '',
+    install_hint TEXT NOT NULL DEFAULT '',
+    spec_hash TEXT NOT NULL DEFAULT '',
+    last_probe_at TEXT NOT NULL DEFAULT '',
+    last_probe_error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mcp_servers (
+    server_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    safe_name TEXT NOT NULL UNIQUE,
+    transport TEXT NOT NULL DEFAULT 'stdio',
+    command TEXT NOT NULL DEFAULT '',
+    args_json TEXT NOT NULL DEFAULT '[]',
+    env_json TEXT NOT NULL DEFAULT '{}',
+    url TEXT NOT NULL DEFAULT '',
+    headers_json TEXT NOT NULL DEFAULT '{}',
+    description TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    network INTEGER NOT NULL DEFAULT 0,
+    tls_insecure INTEGER NOT NULL DEFAULT 0,
+    timeout_sec REAL NOT NULL DEFAULT 30.0,
+    risk_level TEXT NOT NULL DEFAULT 'high',
+    default_decision TEXT NOT NULL DEFAULT 'ask',
+    scope_param_names_json TEXT NOT NULL DEFAULT '[]',
+    last_status TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '',
+    last_discovered_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mcp_tools (
+    tool_id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    safe_name TEXT NOT NULL,
+    tool_name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    input_schema_json TEXT NOT NULL DEFAULT '{}',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    risk_level TEXT NOT NULL DEFAULT 'high',
+    default_decision TEXT NOT NULL DEFAULT 'ask',
+    discovered_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(server_id, name),
+    FOREIGN KEY(server_id) REFERENCES mcp_servers(server_id)
+);
+
+CREATE TABLE IF NOT EXISTS async_jobs (
+    job_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    action_id TEXT NOT NULL DEFAULT '',
+    tool_name TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    params_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending',
+    exit_code INTEGER,
+    result_json TEXT NOT NULL DEFAULT '{}',
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    started_at TEXT NOT NULL DEFAULT '',
+    finished_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY(task_id) REFERENCES tasks(task_id)
 );
 
 CREATE TABLE IF NOT EXISTS resource_policies (
@@ -782,6 +866,11 @@ class StateStore:
             ("harness_turns", "retry_attempts", "INTEGER NOT NULL DEFAULT 0"),
             ("harness_turns", "fallback_from", "TEXT NOT NULL DEFAULT ''"),
             ("harness_turns", "budget_remaining_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("tool_specs", "source", "TEXT NOT NULL DEFAULT 'builtin'"),
+            ("tool_specs", "spec_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("tool_specs", "user_modified", "INTEGER NOT NULL DEFAULT 0"),
+            ("tool_specs", "execution_mode", "TEXT NOT NULL DEFAULT 'sync'"),
+            ("tool_specs", "adapter_meta_json", "TEXT NOT NULL DEFAULT '{}'"),
         ]
         for table, col, col_def in migrations:
             cols = {

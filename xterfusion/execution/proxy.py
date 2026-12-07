@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
 import ipaddress
 import json
 import socket
@@ -118,6 +120,7 @@ class TrafficRecordingProxy:
         enforce_scope: bool = True,
         ca_manager: LocalTLSCAManager | None = None,
         mitm_https: bool = True,
+        auth_token: str = "",
     ) -> None:
         self.store = store
         self.evidence = evidence
@@ -129,6 +132,7 @@ class TrafficRecordingProxy:
         self.enforce_scope = enforce_scope
         self.ca_manager = ca_manager
         self.mitm_https = mitm_https
+        self.auth_token = str(auth_token or "").strip()
 
         self.recording_enabled = True
         self.egress_frozen = False
@@ -160,6 +164,7 @@ class TrafficRecordingProxy:
         return {
             "running": self.is_running(),
             "host": self.host,
+            "auth_required": bool(self.auth_token),
             "port": self.port,
             "proxy_url": self.proxy_url,
             "recording_enabled": self.recording_enabled,
@@ -243,6 +248,29 @@ class TrafficRecordingProxy:
                     except ValueError:
                         pass
         return True, "DNS/IP check passed."
+
+    def proxy_auth_ok(self, headers: dict[str, str]) -> bool:
+        """Validate Proxy-Authorization when a token is configured (non-loopback binds).
+
+        Containerized adapters connect via ``http://xf:<token>@host.docker.internal:8788``;
+        requests without the token are rejected with 407 instead of being treated as an
+        unscoped open proxy.
+        """
+        if not self.auth_token:
+            return True
+        raw = ""
+        for key, value in (headers or {}).items():
+            if str(key).lower() == "proxy-authorization":
+                raw = str(value)
+                break
+        if not raw.lower().startswith("basic "):
+            return False
+        try:
+            decoded = base64.b64decode(raw[6:].strip()).decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            return False
+        supplied = decoded.split(":", 1)[1] if ":" in decoded else decoded
+        return hmac.compare_digest(supplied, self.auth_token)
 
     def _load_task_scope(self, task_id: str) -> ScopePolicy | None:
         if not task_id:
@@ -542,6 +570,12 @@ class TrafficRecordingProxy:
 
             def _handle_forward(self) -> None:
                 t0 = time.monotonic()
+                if not proxy_ref.proxy_auth_ok({k: v for k, v in self.headers.items()}):
+                    self.send_response(407)
+                    self.send_header("Proxy-Authenticate", 'Basic realm="XterFusion"')
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 method = self.command.upper()
                 raw_url = self.path
                 if not raw_url.startswith(("http://", "https://")):
@@ -655,6 +689,12 @@ class TrafficRecordingProxy:
             def do_CONNECT(self) -> None:  # noqa: N802
                 """Scheme B: Full HTTPS MITM decryption, plaintext inspection, and SHA-256 recording."""
                 t0 = time.monotonic()
+                if not proxy_ref.proxy_auth_ok({k: v for k, v in self.headers.items()}):
+                    self.send_response(407)
+                    self.send_header("Proxy-Authenticate", 'Basic realm="XterFusion"')
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 self.close_connection = True
                 target_raw = self.path.strip()
                 if ":" in target_raw:

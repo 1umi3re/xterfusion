@@ -1,0 +1,47 @@
+[
+  {
+    "name": "proxychains4",
+    "display_name": "proxychains4 代理链执行",
+    "category": "tunnel",
+    "short_description": "通过受控代理链执行命令",
+    "description": "proxychains4 通过受控代理链执行命令；默认 DENY，需运营显式启用并人工审批，避免绕过 Scope 出站。",
+    "binary": "proxychains4",
+    "base_args": ["-q"],
+    "risk_level": "high",
+    "default_decision": "deny",
+    "max_timeout_sec": 300,
+    "allowed_channels": ["docker"],
+    "network": true,
+    "scope": {"target_param": "", "target_kind": "workspace"},
+    "params": [
+      {"name": "config", "type": "string", "flag": "-f", "format": "flag", "default": "/etc/proxychains4.conf", "description": "代理链配置路径"},
+      {"name": "command", "type": "string", "required": true, "format": "positional", "position": 10, "max_length": 1024, "description": "要执行的命令（argv 字符串，最多 32 token）"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["-h"], "install_hint": "apt install proxychains4"}
+  },
+  {
+    "name": "chisel",
+    "display_name": "chisel TCP 隧道",
+    "category": "tunnel",
+    "short_description": "内网 TCP 隧道",
+    "description": "chisel client 建立受控隧道；服务端地址必须位于授权 Scope 内。",
+    "binary": "chisel",
+    "base_args": ["client"],
+    "positional_mode": "before_flags",
+    "risk_level": "high",
+    "default_decision": "deny",
+    "max_timeout_sec": 600,
+    "allowed_channels": ["docker"],
+    "network": true,
+    "scope": {"target_param": "server", "target_kind": "host"},
+    "params": [
+      {"name": "server", "type": "string", "required": true, "format": "positional", "position": 0, "description": "chisel 服务端地址（授权范围内）"},
+      {"name": "remote_spec", "type": "string", "required": true, "format": "positional", "position": 1, "description": "端口映射，如 8080:127.0.0.1:80"},
+      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    ],
+    "output": {"format": "text"},
+    "availability": {"version_args": ["--version"], "install_hint": "下载 chisel release"}
+  }
+]
