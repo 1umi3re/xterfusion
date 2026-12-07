@@ -213,3 +213,34 @@ tasks.role_id / tasks.skills_json / tasks.tool_allowlist_json
 - Browser MCP 需要操作员安装 Playwright；它运行在宿主，仅限可信操作员注册；`browser_evaluate` 应保持 ask。
 - WebShell 仅登记/操作已获得的连接；不自动投放、不做凭据爆破；任务结束用 `webshell_remove` 清理。
 - 资产补全 HTTP 探测必须显式设置 Scope，否则 fail-closed。
+
+---
+
+## 13. P4 工作流与平台化（2026-12-07）
+
+### 13.1 模块
+
+- `xterfusion/workflow/`：`schema.py`（task_categories/task_templates/triggers/trigger_runs）、`templates.py`（TemplateService、nkey、apply_template）、`triggers.py`（cron/interval、TriggerService、scheduler、webhook/event 水位）。
+- `xterfusion/runtime/side_questions.py`：只读侧问（预算、上下文/答案上限、脱敏、失败持久化）。
+- `xterfusion/runtime/llm_recording.py`：`llm_calls` 账本（哈希常开、正文按开关+脱敏+截断、stats/prune、`wrap_provider`）。
+- `xterfusion/retest/`：`finding_retests` 快照与 verifier 驱动复测（单活动约束、异常安全、状态机）。
+- `xterfusion/eval/report_formats.py`：CSV/SARIF/Markdown/JSON 导出 + `collect_findings_payload`。
+
+### 13.2 生命周期
+
+```
+TriggerService.tick/webhook/event
+  → fire callback (XterFusionApp._fire_trigger)
+    → TemplateService.apply_template(control)
+      → task (role/skills/allowlist/category/enterprise)
+        → background Orchestrator.run_task
+任务详情 → 侧问（只读，无工具）/ LLM 记录 / Finding 复测 → CSV·SARIF·MD·JSON 导出
+```
+
+### 13.3 边界
+
+- 触发器仅在 WebConsoleServer 启动期间运行；`webhook/{token}` 以 token 自身鉴权，token 失配返回 404，不应写入日志。
+- 侧问与复测都不改变 Scope/授权；复测仅重新验证既有 finding，用 `fixed` 表示“新证据显示不可复现”。
+- LLM 正文记录默认关闭；开启后仍做密钥脱敏与 20k 截断，哈希始终记录用于对账。
+- 模板只保存授权范围内的目标模板；`scope` 为空时应用模板需显式 override，避免误扫。
+- 企业隔离当前为任务维度字段与列表过滤，资产图仍为全局真值（后续可加企业归属）。

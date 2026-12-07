@@ -123,6 +123,20 @@ curl -s -X POST http://127.0.0.1:8765/api/assets/import -H 'Content-Type: applic
 curl -s 'http://127.0.0.1:8765/api/assets?dsl=value%20contains%20corp.local'
 ```
 
+## 工作流与平台化（P4，2026-12-07）
+
+把单次任务升级为可复用的持续运营：
+
+- **任务模板与分类**：`task_categories` + `task_templates`（goal/scope/role/skills/tool_allowlist/budget/category/tags），内置 5 个模板（Web 应用、AD 内网、云/容器审计、被动攻击面、综合漏洞扫描）；`apply_template(control, ...)` 一次创建任务并落 role/skills/allowlist/category；API `GET/POST /api/task-templates`、`PATCH/DELETE /api/task-templates/{id}`、`/api/task-categories`。
+- **触发器与调度**：`triggers`（cron/interval/webhook/event）+ `trigger_runs`；5 段 cron（范围/步长/列表、Vixie dom/dow OR、UTC）、间隔解析、事件指纹水位去重、Webhook token；`TriggerService.tick()` 到期执行、失败隔离；Web server 启动 30s 调度线程；`POST /api/triggers`、`POST /api/triggers/{id}/run`、`POST /api/triggers/webhook/{token}`、`GET /api/triggers|runs`。
+- **侧问（read-only）**：`GET/POST /api/tasks/{id}/side-question(s)`、`GET /api/side-questions/{id}`；受预算与上下文字数限制、不调用工具、不写证据/图，失败也持久化。
+- **LLM 调用记录**：`llm_calls`（provider/model/role/task/tokens/cost/latency/状态/请求响应哈希；正文需 `XF_LLM_RECORD_BODIES=1` 且密钥脱敏+截断）；`GET /api/llm/records`、`/stats`、`/{id}`、`POST /prune`。
+- **Finding 复测**：`finding_retests`（不可变快照、单 finding 单活动复测、verifier 驱动 reproduced/fixed/inconclusive、异常安全）；`POST/GET /api/findings/{id}/retests`、`POST /api/retests/{id}/run|stop`、`GET /api/retests/{id}`。
+- **报告导出**：`GET /api/tasks/{id}/findings/export?format=csv|sarif|md|json`（CSV 转义、SARIF 2.1.0 规则/级别/指纹、Markdown/JSON 确定性输出、证据哈希）。
+- **企业隔离与任务字段**：`tasks.enterprise_id / role_id / skills_json / tool_allowlist_json / category`；`POST /api/tasks` 接受这些字段并校验企业/角色/技能存在性；`GET /api/tasks?enterprise_id=` 过滤。
+- **异步作业**（P1 已接入）：`job_start/job_status/job_wait/job_cancel` + `async_jobs` 持久化与孤儿回收；`GET /api/async-jobs`、`POST /api/async-jobs/{id}/cancel`。
+- **测试**：workflow 44、side questions 13、LLM recording 11、retest 12、report formats 10、P4 集成 7；Web API E2E 扩展到 **124/124**。
+
 ## 快速开始
 
 ### 1. 查看本机 Harness 与执行通道就绪状态

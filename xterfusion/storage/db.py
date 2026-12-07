@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     role_id TEXT NOT NULL DEFAULT '',
     skills_json TEXT NOT NULL DEFAULT '[]',
     tool_allowlist_json TEXT NOT NULL DEFAULT '[]',
+    enterprise_id TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -876,6 +878,8 @@ class StateStore:
             ("tasks", "role_id", "TEXT NOT NULL DEFAULT ''"),
             ("tasks", "skills_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("tasks", "tool_allowlist_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("tasks", "enterprise_id", "TEXT NOT NULL DEFAULT ''"),
+            ("tasks", "category", "TEXT NOT NULL DEFAULT ''"),
         ]
         for table, col, col_def in migrations:
             cols = {

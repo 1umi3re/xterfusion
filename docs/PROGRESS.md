@@ -725,3 +725,15 @@
 - **WebShell**：add/list/exec/file/remove（掩码、任务隔离、Scope 复核、有界）；25 单测 + Broker 生命周期集成测试。
 - **集成**：App 启动建 notify/assets/osint/webshell schema；Web Server 管理通知 dispatcher；新增 20+ 路由；全量 `unittest discover` 通过、前端构建通过。
 - **下步**：P4（模板/触发/侧问/LLM 记录、Finding 复测、报告格式、企业隔离）、P1/P2/P3 前端页面与 Cleanup 强制。
+
+---
+
+### [S69] P4 工作流与平台化（Templates / Triggers / Side-questions / LLM-recording / Retest / Reports）— 已完成（2026-12-07）
+- **Workflow**：任务分类/模板（5 内置模板 + nkey + apply_template）、cron/interval 触发器、webhook/event 水位去重、调度线程与运行历史；44 单测。
+- **侧问**：只读、无工具、预算/上下文/答案上限、失败持久化；13 单测；Web API 接入。
+- **LLM 记录**：`llm_calls` 元数据常开、正文开关+脱敏+截断、stats/prune、wrap_provider；11 单测；Web API 接入。
+- **复测**：finding 不可变快照、单活动约束、verifier 驱动 reproduced/fixed/inconclusive、异常隔离；12 单测；Web API 接入。
+- **报告**：CSV/SARIF/Markdown/JSON 导出 + exploration 收集器；10 单测；`/api/tasks/{id}/findings/export`。
+- **企业隔离**：tasks.enterprise_id/role_id/skills_json/tool_allowlist_json/category 落库；建任务校验与列表过滤。
+- **验证**：P4 集成 7 项；Web API E2E 124/124；全量 unittest 通过；前端构建通过。
+- **剩余**：前端页面（适配器/MCP/Skills/Roles/KB/资产/通知/WebShell/模板/触发器）、cleanup 强制、最终验收报告。

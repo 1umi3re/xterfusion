@@ -491,3 +491,33 @@
 - [ ] Browser/OSINT/Assets/Notify/WebShell 前端页面
 - [ ] 通知 digest 聚合、邮件/IM 渠道真实联调
 - [ ] 资产补全 HTTPS CA 信任与代理联动
+
+---
+
+## P4 工作流与平台化（2026-12-07）
+
+### P4.1 模板/分类/触发器 — 已完成
+- [x] task_categories/task_templates/triggers/trigger_runs schema
+- [x] 5 个内置模板 + apply_template（role/skills/allowlist/category 落库）
+- [x] cron/interval 解析、tick、webhook/event 水位、scheduler、运行历史
+- [x] 44 单测 + Web API
+
+### P4.2 侧问 / LLM 记录 — 已完成
+- [x] 只读侧问（预算/上限/脱敏/失败持久化）+ 13 单测
+- [x] llm_calls 账本（哈希/正文开关/脱敏/截断/stats/prune/wrap_provider）+ 11 单测
+- [x] `/api/tasks/{id}/side-question(s)`、`/api/llm/records*`
+
+### P4.3 复测 / 报告 — 已完成
+- [x] finding_retests（快照/单活动/verifier 驱动/异常安全）+ 12 单测
+- [x] CSV/SARIF/MD/JSON 导出 + 10 单测
+- [x] `/api/findings/{id}/retests`、`/api/retests/{id}/{run,stop}`、`/findings/export`
+
+### P4.4 企业隔离 — 已完成（任务维度）
+- [x] tasks.enterprise_id/role_id/skills_json/tool_allowlist_json/category
+- [x] 建任务校验、`?enterprise_id=` 过滤
+- [ ] 资产图企业归属/更细粒度多租户（后续）
+
+### P4 待办（下一轮）
+- [ ] 前端页面（适配器/MCP/Skills/Roles/KB/资产/通知/WebShell/模板/触发器）
+- [ ] `require_cleanup_on_write` 清理账本与任务 finalize 门禁
+- [ ] 最终验收报告与全链路 E2E

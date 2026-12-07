@@ -536,6 +536,257 @@ def run_all_endpoint_tests(base_url: str, target_port: int, jumpbox_port: int) -
         f"tool=dns_enum, decision={tu_res.get('default_decision')}",
     )
 
+    # -------------------------------------------------------------------------
+    # Group 7b: P1/P2/P3 subsystems (adapters, MCP, skills, roles, KB, assets,
+    # notifications, OSINT, async jobs, webshell registry)
+    # -------------------------------------------------------------------------
+    st_ad, ad_res, _ = client.request("GET", "/api/tool-adapters")
+    record(
+        "GET /api/tool-adapters",
+        "Declarative adapter catalog + availability rows",
+        st_ad == 200 and ad_res.get("catalog_size", 0) >= 64 and ad_res.get("adapters") is not None,
+        f"catalog={ad_res.get('catalog_size')}, rows={len(ad_res.get('adapters') or [])}",
+    )
+
+    st_mc, mc_res, _ = client.request("GET", "/api/mcp/servers")
+    record(
+        "GET /api/mcp/servers",
+        "MCP federation registry + presets",
+        st_mc == 200 and "servers" in mc_res and len(mc_res.get("presets") or []) >= 3,
+        f"servers={len(mc_res.get('servers') or [])}, presets={len(mc_res.get('presets') or [])}",
+    )
+    st_mt, mt_res, _ = client.request("GET", "/api/mcp/tools")
+    record(
+        "GET /api/mcp/tools",
+        "Discovered MCP tools (empty until a server is registered)",
+        st_mt == 200 and isinstance(mt_res.get("tools"), list),
+        f"tools={len(mt_res.get('tools') or [])}",
+    )
+
+    st_sk, sk_res, _ = client.request("GET", "/api/skills")
+    record(
+        "GET /api/skills",
+        "Bundled skill packs index (>=18)",
+        st_sk == 200 and sk_res.get("total", 0) >= 18,
+        f"skills={sk_res.get('total')}, errors={len(sk_res.get('errors') or [])}",
+    )
+    first_skill = (sk_res.get("skills") or [{}])[0].get("id", "")
+    if first_skill:
+        st_skd, skd_res, _ = client.request("GET", f"/api/skills/{first_skill}")
+        record(
+            "GET /api/skills/<id>",
+            "Load one skill playbook",
+            st_skd == 200 and bool(skd_res.get("content")),
+            f"id={first_skill}, chars={len(skd_res.get('content') or '')}",
+        )
+
+    st_rl, rl_res, _ = client.request("GET", "/api/roles")
+    record(
+        "GET /api/roles",
+        "Role templates (>=13)",
+        st_rl == 200 and len(rl_res.get("roles") or []) >= 13,
+        f"roles={len(rl_res.get('roles') or [])}",
+    )
+    st_rlc, rlc_res, _ = client.request(
+        "POST",
+        "/api/roles",
+        {"name": "E2E 临时角色", "description": "e2e", "prompt": "stay in scope", "risk_ceiling": "high"},
+    )
+    role_id = rlc_res.get("role_id", "")
+    st_rlu, rlu_res, _ = client.request("PATCH", f"/api/roles/{role_id}", {"description": "e2e updated"})
+    st_rld, rld_res, _ = client.request("DELETE", f"/api/roles/{role_id}")
+    record(
+        "POST/PATCH/DELETE /api/roles",
+        "Role template CRUD with validation",
+        st_rlc == 201 and st_rlu == 200 and st_rld == 200 and rld_res.get("deleted") is True,
+        f"role_id={role_id}",
+    )
+
+    st_kbs, kbs_res, _ = client.request("GET", "/api/knowledge/stats")
+    record(
+        "GET /api/knowledge/stats",
+        "Knowledge base seeded corpus stats",
+        st_kbs == 200 and kbs_res.get("documents", 0) >= 15,
+        f"docs={kbs_res.get('documents')}, chunks={kbs_res.get('chunks')}",
+    )
+    st_kbq, kbq_res, _ = client.request("GET", "/api/knowledge/search?q=sql%20injection")
+    record(
+        "GET /api/knowledge/search",
+        "Hybrid KB retrieval returns sourced snippets",
+        st_kbq == 200 and len(kbq_res.get("results") or []) >= 1,
+        f"results={len(kbq_res.get('results') or [])}",
+    )
+    st_kbi, kbi_res, _ = client.request(
+        "POST",
+        "/api/knowledge/ingest",
+        {"title": "E2E KB doc", "text": "e2e knowledge base document about sql injection", "category": "e2e"},
+    )
+    doc_id = kbi_res.get("doc_id", "")
+    st_kbd, kbd_res, _ = client.request("DELETE", f"/api/knowledge/documents/{doc_id}")
+    record(
+        "POST/DELETE /api/knowledge",
+        "KB ingest + delete lifecycle",
+        st_kbi == 201 and doc_id.startswith("kbdoc_") and st_kbd == 200 and kbd_res.get("deleted") is True,
+        f"doc_id={doc_id}",
+    )
+
+    st_ai, ai_res, _ = client.request(
+        "POST",
+        "/api/assets/import",
+        {"text": "host,ip,port,type\ne2e.corp.local,10.9.9.9,443,subdomain\n", "format": "csv"},
+    )
+    record(
+        "POST /api/assets/import",
+        "CSV asset import into the asset graph",
+        st_ai == 201 and ai_res.get("status") == "completed" and ai_res.get("imported", 0) >= 1,
+        f"imported={ai_res.get('imported')}",
+    )
+    st_aq, aq_res, _ = client.request("GET", "/api/assets?dsl=value%20contains%20e2e")
+    record(
+        "GET /api/assets?dsl=",
+        "Asset DSL query",
+        st_aq == 200 and aq_res.get("count", 0) >= 1,
+        f"count={aq_res.get('count')}",
+    )
+    st_as, as_res, _ = client.request("GET", "/api/asset-sources")
+    record(
+        "GET /api/asset-sources",
+        "Asset import sources (masked)",
+        st_as == 200 and isinstance(as_res.get("sources"), list),
+        f"sources={len(as_res.get('sources') or [])}",
+    )
+
+    st_nm, nm_res, _ = client.request("GET", "/api/notify/meta")
+    record(
+        "GET /api/notify/meta",
+        "Notification channel kinds + event catalog",
+        st_nm == 200 and len(nm_res.get("kinds") or []) == 6,
+        f"kinds={len(nm_res.get('kinds') or [])}",
+    )
+    st_nc, nc_res, _ = client.request("GET", "/api/notify/channels")
+    record(
+        "GET /api/notify/channels",
+        "Notification channels (masked)",
+        st_nc == 200 and isinstance(nc_res.get("channels"), list),
+        f"channels={len(nc_res.get('channels') or [])}",
+    )
+
+    st_ok, ok_res, _ = client.request("GET", "/api/osint/keys")
+    record(
+        "GET /api/osint/keys",
+        "OSINT provider key vault (masked)",
+        st_ok == 200 and isinstance(ok_res.get("providers"), list),
+        f"providers={len(ok_res.get('providers') or [])}",
+    )
+
+    st_wsl, wsl_res, _ = client.request("GET", f"/api/webshells?task_id={tid}")
+    record(
+        "GET /api/webshells",
+        "WebShell registry (task-scoped, masked)",
+        st_wsl == 200 and isinstance(wsl_res.get("webshells"), list),
+        f"shells={len(wsl_res.get('webshells') or [])}",
+    )
+
+    st_aj, aj_res, _ = client.request("GET", "/api/async-jobs")
+    record(
+        "GET /api/async-jobs",
+        "Async job ledger",
+        st_aj == 200 and isinstance(aj_res.get("jobs"), list),
+        f"jobs={len(aj_res.get('jobs') or [])}",
+    )
+    st_ajc, ajc_res, _ = client.request("POST", "/api/async-jobs/job_missing/cancel", {})
+    record(
+        "POST /api/async-jobs/<id>/cancel",
+        "Cancel unknown job is reported, not crashed",
+        st_ajc == 200 and ajc_res.get("cancelled") is False,
+        f"status={ajc_res.get('status')}",
+    )
+
+    st_tt, tt_res, _ = client.request("GET", "/api/task-templates")
+    record(
+        "GET /api/task-templates",
+        "Seeded task templates + categories",
+        st_tt == 200 and len(tt_res.get("templates") or []) >= 5 and len(tt_res.get("categories") or []) >= 5,
+        f"templates={len(tt_res.get('templates') or [])}, categories={len(tt_res.get('categories') or [])}",
+    )
+    st_tc, tc_res, _ = client.request(
+        "POST", "/api/task-templates", {"name": "E2E Template", "goal": "e2e", "category": ""}
+    )
+    template_id = tc_res.get("template_id", "")
+    st_td, td_res, _ = client.request("DELETE", f"/api/task-templates/{template_id}")
+    record(
+        "POST/DELETE /api/task-templates",
+        "Template create + delete lifecycle",
+        st_tc == 201 and st_td == 200 and td_res.get("deleted") is True,
+        f"template_id={template_id}",
+    )
+
+    st_tr, tr_res, _ = client.request("GET", "/api/triggers")
+    record(
+        "GET /api/triggers",
+        "Trigger registry + scheduler state",
+        st_tr == 200 and isinstance(tr_res.get("triggers"), list),
+        f"triggers={len(tr_res.get('triggers') or [])}, scheduler={tr_res.get('scheduler_running')}",
+    )
+    st_trr, trr_res, _ = client.request("GET", "/api/triggers/runs")
+    record(
+        "GET /api/triggers/runs",
+        "Trigger run history",
+        st_trr == 200 and isinstance(trr_res.get("runs"), list),
+        f"runs={len(trr_res.get('runs') or [])}",
+    )
+
+    st_sq, sq_res, _ = client.request(
+        "POST", f"/api/tasks/{tid}/side-question", {"question": "当前进展？", "context": {"x": 1}}
+    )
+    record(
+        "POST /api/tasks/<id>/side-question",
+        "Read-only side question answered without tools",
+        st_sq == 200 and sq_res.get("status") in ("completed", "success") and bool(sq_res.get("answer")),
+        f"status={sq_res.get('status')}",
+    )
+    st_sql, sql_res, _ = client.request("GET", f"/api/tasks/{tid}/side-questions")
+    record(
+        "GET /api/tasks/<id>/side-questions",
+        "Side question history",
+        st_sql == 200 and len(sql_res.get("side_questions") or []) >= 1,
+        f"count={len(sql_res.get('side_questions') or [])}",
+    )
+
+    st_lr, lr_res, _ = client.request("GET", "/api/llm/records?limit=10")
+    record(
+        "GET /api/llm/records",
+        "LLM call ledger",
+        st_lr == 200 and isinstance(lr_res.get("records"), list),
+        f"records={len(lr_res.get('records') or [])}",
+    )
+    st_lrs, lrs_res, _ = client.request("GET", "/api/llm/records/stats?days=7")
+    record(
+        "GET /api/llm/records/stats",
+        "LLM usage statistics",
+        st_lrs == 200 and isinstance(lrs_res, dict),
+        f"keys={len(lrs_res)}",
+    )
+
+    st_ex, ex_text, _ = client.request(
+        "GET", f"/api/tasks/{tid}/findings/export?format=csv", expect_json=False
+    )
+    record(
+        "GET /api/tasks/<id>/findings/export?format=csv",
+        "CSV findings export",
+        st_ex == 200 and "title,severity" in ex_text,
+        f"bytes={len(ex_text)}",
+    )
+    st_sarif, sarif_res, _ = client.request(
+        "GET", f"/api/tasks/{tid}/findings/export?format=sarif"
+    )
+    record(
+        "GET /api/tasks/<id>/findings/export?format=sarif",
+        "SARIF 2.1.0 findings export",
+        st_sarif == 200 and sarif_res.get("version") == "2.1.0" and "runs" in sarif_res,
+        f"runs={len(sarif_res.get('runs') or [])}",
+    )
+
     st_s1, s1_res, _ = client.request(
         "POST",
         "/api/scripts",

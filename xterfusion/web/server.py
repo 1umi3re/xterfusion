@@ -1044,7 +1044,10 @@ class WebConsoleServer:
 
                 if path == "/api/tasks":
                     tasks_out = []
+                    ent_filter = query.get("enterprise_id", [""])[0].strip()
                     for t in app.control.list_tasks():
+                        if ent_filter and str(t.get("enterprise_id") or "") != ent_filter:
+                            continue
                         tid = t["task_id"]
                         scope: ScopePolicy = t["scope"]
                         cov = app.coverage.compute_coverage(tid, scope)
@@ -1185,6 +1188,158 @@ class WebConsoleServer:
                 if path.startswith("/api/tasks/") and path.endswith("/stream"):
                     task_id = path[len("/api/tasks/") : -len("/stream")].strip("/")
                     self._handle_sse_stream(task_id, query)
+                    return
+
+                if path.startswith("/api/tasks/") and path.endswith("/findings/export"):
+                    task_id = path[len("/api/tasks/") : -len("/findings/export")].strip("/")
+                    fmt = (query.get("format", ["json"])[0] or "json").lower()
+                    from xterfusion.eval.report_formats import (
+                        collect_findings_payload,
+                        findings_to_csv,
+                        findings_to_json,
+                        findings_to_markdown,
+                        findings_to_sarif,
+                    )
+
+                    try:
+                        findings = collect_findings_payload(app.exploration, task_id)
+                        task_row = app.control.get_task(task_id)
+                        task_meta = (
+                            {
+                                "task_id": task_id,
+                                "name": task_row.get("name"),
+                                "raw_goal": task_row.get("raw_goal"),
+                                "status": task_row.get("status"),
+                            }
+                            if task_row
+                            else {"task_id": task_id}
+                        )
+                        if fmt == "csv":
+                            raw = findings_to_csv(findings).encode("utf-8")
+                            ctype = "text/csv; charset=utf-8"
+                        elif fmt == "sarif":
+                            raw = json.dumps(
+                                findings_to_sarif(findings, task=task_meta), ensure_ascii=False
+                            ).encode("utf-8")
+                            ctype = "application/sarif+json; charset=utf-8"
+                        elif fmt in ("md", "markdown"):
+                            raw = findings_to_markdown(findings, task=task_meta).encode("utf-8")
+                            ctype = "text/markdown; charset=utf-8"
+                        else:
+                            raw = findings_to_json(findings, task=task_meta).encode("utf-8")
+                            ctype = "application/json; charset=utf-8"
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_bytes(200, raw, ctype)
+                    return
+
+                if path.startswith("/api/tasks/") and path.endswith("/side-questions"):
+                    task_id = path[len("/api/tasks/") : -len("/side-questions")].strip("/")
+                    self._send_json(
+                        200,
+                        {
+                            "side_questions": app.side_questions.list(
+                                task_id=task_id, limit=int(query.get("limit", ["50"])[0] or 50)
+                            )
+                        },
+                    )
+                    return
+
+                if path.startswith("/api/findings/") and path.endswith("/retests"):
+                    finding_id = path[len("/api/findings/") : -len("/retests")].strip("/")
+                    self._send_json(
+                        200, {"retests": app.retests.list(finding_id=finding_id, limit=50)}
+                    )
+                    return
+
+                if path.startswith("/api/retests/"):
+                    retest_id = path[len("/api/retests/") :].strip("/")
+                    row = app.retests.get(retest_id)
+                    if row is None:
+                        self._send_json(404, {"error": f"Unknown retest: {retest_id}"})
+                        return
+                    self._send_json(200, row)
+                    return
+
+                if path.startswith("/api/side-questions/"):
+                    request_id = path[len("/api/side-questions/") :].strip("/")
+                    row = app.side_questions.get(request_id)
+                    if row is None:
+                        self._send_json(404, {"error": f"Unknown side question: {request_id}"})
+                        return
+                    self._send_json(200, row)
+                    return
+
+                if path == "/api/task-templates":
+                    self._send_json(
+                        200,
+                        {
+                            "templates": app.templates.list_templates(
+                                category=query.get("category", [""])[0],
+                                enabled_only=query.get("enabled", [""])[0] in ("1", "true"),
+                            ),
+                            "categories": app.templates.list_categories(),
+                        },
+                    )
+                    return
+
+                if path == "/api/task-categories":
+                    self._send_json(200, {"categories": app.templates.list_categories()})
+                    return
+
+                if path == "/api/triggers":
+                    self._send_json(
+                        200,
+                        {
+                            "triggers": app.triggers.list_triggers(
+                                kind=query.get("kind", [""])[0],
+                                enabled_only=query.get("enabled", [""])[0] in ("1", "true"),
+                            ),
+                            "scheduler_running": app.triggers.scheduler_running,
+                        },
+                    )
+                    return
+
+                if path == "/api/triggers/runs":
+                    self._send_json(
+                        200,
+                        {
+                            "runs": app.triggers.list_runs(
+                                trigger_id=query.get("trigger_id", [""])[0],
+                                limit=int(query.get("limit", ["50"])[0] or 50),
+                            )
+                        },
+                    )
+                    return
+
+                if path == "/api/llm/records":
+                    self._send_json(
+                        200,
+                        {
+                            "records": app.llm_recorder.list(
+                                task_id=query.get("task_id", [""])[0],
+                                status=query.get("status", [""])[0],
+                                provider=query.get("provider", [""])[0],
+                                limit=int(query.get("limit", ["100"])[0] or 100),
+                            )
+                        },
+                    )
+                    return
+
+                if path == "/api/llm/records/stats":
+                    self._send_json(
+                        200, app.llm_recorder.stats(days=int(query.get("days", ["7"])[0] or 7))
+                    )
+                    return
+
+                if path.startswith("/api/llm/records/"):
+                    call_id = path[len("/api/llm/records/") :].strip("/")
+                    row = app.llm_recorder.get(call_id)
+                    if row is None:
+                        self._send_json(404, {"error": f"Unknown LLM call: {call_id}"})
+                        return
+                    self._send_json(200, row)
                     return
 
                 if path.startswith("/api/tasks/") and path.endswith("/report"):
@@ -1588,14 +1743,24 @@ class WebConsoleServer:
                         self._send_json(400, {"error": f"Unknown skills: {unknown_skills}"})
                         return
                     allowlist = [str(x) for x in (body.get("tool_allowlist") or [])]
+                    enterprise_id = str(body.get("enterprise_id", "")).strip()
+                    if enterprise_id and app.store.fetchone(
+                        "SELECT enterprise_id FROM enterprises WHERE enterprise_id = ?",
+                        (enterprise_id,),
+                    ) is None:
+                        app.control.delete_task(tid)
+                        self._send_json(400, {"error": f"Unknown enterprise: {enterprise_id}"})
+                        return
                     with app.store.transaction() as conn:
                         conn.execute(
                             "UPDATE tasks SET role_id = ?, skills_json = ?, tool_allowlist_json = ?, "
-                            "updated_at = ? WHERE task_id = ?",
+                            "enterprise_id = ?, category = ?, updated_at = ? WHERE task_id = ?",
                             (
                                 role_id,
                                 json.dumps(skill_ids, ensure_ascii=False),
                                 json.dumps(allowlist, ensure_ascii=False),
+                                enterprise_id,
+                                str(body.get("category", "")),
                                 utc_now_iso(),
                                 tid,
                             ),
@@ -2210,6 +2375,134 @@ class WebConsoleServer:
                     if not ok_p:
                         return
                     self._send_json(200, app.kb.reindex())
+                    return
+
+                if path == "/api/task-templates":
+                    ok_p, _ = self._require_perm("task:manage")
+                    if not ok_p:
+                        return
+                    try:
+                        created_template = app.templates.create_template(
+                            name=str(body.get("name", "")),
+                            goal=str(body.get("goal", "")),
+                            description=str(body.get("description", "")),
+                            scope=body.get("scope") or {},
+                            role_id=str(body.get("role_id", "")),
+                            skills=body.get("skills") or [],
+                            tool_allowlist=body.get("tool_allowlist") or [],
+                            budget=body.get("budget") or {},
+                            category=str(body.get("category", "")),
+                            tags=body.get("tags") or [],
+                            enabled=bool(body.get("enabled", True)),
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(201, created_template)
+                    return
+
+                if path == "/api/task-categories":
+                    ok_p, _ = self._require_perm("task:manage")
+                    if not ok_p:
+                        return
+                    try:
+                        created_category = app.templates.create_category(str(body.get("name", "")))
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(201, created_category)
+                    return
+
+                if path == "/api/triggers":
+                    ok_p, _ = self._require_perm("trigger:manage")
+                    if not ok_p:
+                        return
+                    try:
+                        created_trigger = app.triggers.create_trigger(
+                            name=str(body.get("name", "")),
+                            kind=str(body.get("kind", "cron")),
+                            expr=str(body.get("expr", "")),
+                            template_id=str(body.get("template_id", "")),
+                            agent_id=str(body.get("agent_id", "")),
+                            enabled=bool(body.get("enabled", True)),
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(201, created_trigger)
+                    return
+
+                if path.startswith("/api/triggers/webhook/"):
+                    token = path[len("/api/triggers/webhook/") :].strip("/")
+                    payload = body if isinstance(body, dict) else {}
+                    result = app.triggers.fire_webhook(token, payload)
+                    self._send_json(200 if result.get("found") else 404, result)
+                    return
+
+                if path.startswith("/api/triggers/") and path.endswith("/run"):
+                    ok_p, _ = self._require_perm("trigger:manage")
+                    if not ok_p:
+                        return
+                    trigger_id = path[len("/api/triggers/") : -len("/run")].strip("/")
+                    self._send_json(200, app.triggers.fire_trigger(trigger_id))
+                    return
+
+                if path.startswith("/api/findings/") and path.endswith("/retests"):
+                    ok_p, _ = self._require_perm("task:manage")
+                    if not ok_p:
+                        return
+                    finding_id = path[len("/api/findings/") : -len("/retests")].strip("/")
+                    try:
+                        retest = app.retests.create(
+                            finding_id,
+                            requested_by=str(body.get("requested_by", "operator")),
+                            note=str(body.get("note", "")),
+                        )
+                        if body.get("run_now", True):
+                            retest = app.retests.run(retest["retest_id"])
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(201, retest)
+                    return
+
+                if path.startswith("/api/retests/") and path.endswith("/run"):
+                    ok_p, _ = self._require_perm("task:manage")
+                    if not ok_p:
+                        return
+                    retest_id = path[len("/api/retests/") : -len("/run")].strip("/")
+                    self._send_json(200, app.retests.run(retest_id))
+                    return
+
+                if path.startswith("/api/retests/") and path.endswith("/stop"):
+                    ok_p, _ = self._require_perm("task:manage")
+                    if not ok_p:
+                        return
+                    retest_id = path[len("/api/retests/") : -len("/stop")].strip("/")
+                    self._send_json(200, app.retests.stop(retest_id))
+                    return
+
+                if path.startswith("/api/tasks/") and path.endswith("/side-question"):
+                    ok_p, _ = self._require_perm("task:manage")
+                    if not ok_p:
+                        return
+                    task_id = path[len("/api/tasks/") : -len("/side-question")].strip("/")
+                    result = app.side_questions.ask(
+                        task_id,
+                        str(body.get("question", "")),
+                        context=body.get("context") or "",
+                        parent_kind=str(body.get("parent_kind", "task")),
+                    )
+                    self._send_json(
+                        200 if result.get("status") in ("completed", "success") else 502, result
+                    )
+                    return
+
+                if path == "/api/llm/records/prune":
+                    ok_p, _ = self._require_perm("resource:manage")
+                    if not ok_p:
+                        return
+                    self._send_json(200, {"pruned": app.llm_recorder.prune()})
                     return
 
                 if path == "/api/mcp/servers":
@@ -2858,6 +3151,51 @@ class WebConsoleServer:
                     self._send_json(200, updated)
                     return
 
+                if path.startswith("/api/task-templates/"):
+                    ok_p, _ = self._require_perm("task:manage")
+                    if not ok_p:
+                        return
+                    template_id = path[len("/api/task-templates/") :].strip("/")
+                    allowed_template_keys = {
+                        "name", "goal", "description", "scope", "role_id", "skills",
+                        "tool_allowlist", "budget", "category", "tags", "enabled", "nkey",
+                    }
+                    try:
+                        updated_template = app.templates.update_template(
+                            template_id,
+                            **{k: v for k, v in body.items() if k in allowed_template_keys},
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    if updated_template is None:
+                        self._send_json(404, {"error": f"Unknown template: {template_id}"})
+                        return
+                    self._send_json(200, updated_template)
+                    return
+
+                if path.startswith("/api/triggers/"):
+                    ok_p, _ = self._require_perm("trigger:manage")
+                    if not ok_p:
+                        return
+                    trigger_id = path[len("/api/triggers/") :].strip("/")
+                    allowed_trigger_keys = {
+                        "name", "kind", "expr", "template_id", "agent_id", "enabled", "next_run_at",
+                    }
+                    try:
+                        updated_trigger = app.triggers.update_trigger(
+                            trigger_id,
+                            **{k: v for k, v in body.items() if k in allowed_trigger_keys},
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    if updated_trigger is None:
+                        self._send_json(404, {"error": f"Unknown trigger: {trigger_id}"})
+                        return
+                    self._send_json(200, updated_trigger)
+                    return
+
                 if path.startswith("/api/asset-sources/"):
                     ok_p, _ = self._require_perm("resource:manage")
                     if not ok_p:
@@ -3188,6 +3526,30 @@ class WebConsoleServer:
                     self._send_json(200 if ok else 404, {"deleted": ok, "node_id": nid})
                     return
 
+                if path.startswith("/api/task-templates/"):
+                    ok_p, _ = self._require_perm("task:manage")
+                    if not ok_p:
+                        return
+                    template_id = path[len("/api/task-templates/") :].strip("/")
+                    self._send_json(200, {"deleted": app.templates.delete_template(template_id), "template_id": template_id})
+                    return
+
+                if path.startswith("/api/task-categories/"):
+                    ok_p, _ = self._require_perm("task:manage")
+                    if not ok_p:
+                        return
+                    category_id = path[len("/api/task-categories/") :].strip("/")
+                    self._send_json(200, {"deleted": app.templates.delete_category(category_id), "category_id": category_id})
+                    return
+
+                if path.startswith("/api/triggers/"):
+                    ok_p, _ = self._require_perm("trigger:manage")
+                    if not ok_p:
+                        return
+                    trigger_id = path[len("/api/triggers/") :].strip("/")
+                    self._send_json(200, {"deleted": app.triggers.delete_trigger(trigger_id), "trigger_id": trigger_id})
+                    return
+
                 if path.startswith("/api/asset-sources/"):
                     ok_p, _ = self._require_perm("resource:manage")
                     if not ok_p:
@@ -3261,6 +3623,10 @@ class WebConsoleServer:
             self.app.notify.start_dispatcher(3.0)
         except Exception:
             pass
+        try:
+            self.app.triggers.start_scheduler(30.0)
+        except Exception:
+            pass
         self._server = _DaemonThreadingHTTPServer((self.host, self.port), self._make_handler())
         self.port = int(self._server.server_address[1])
         if blocking:
@@ -3278,6 +3644,10 @@ class WebConsoleServer:
     def stop(self) -> None:
         try:
             self.app.notify.stop_dispatcher()
+        except Exception:
+            pass
+        try:
+            self.app.triggers.stop_scheduler()
         except Exception:
             pass
         self.jobs.signal_stop()

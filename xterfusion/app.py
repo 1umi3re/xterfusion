@@ -83,10 +83,14 @@ from xterfusion.runtime.agents import (
     PLANNER_AGENT_SYSTEM_PROMPT,
 )
 from xterfusion.runtime.chat import ChatService
+from xterfusion.runtime.llm_recording import LLMRecorder
+from xterfusion.runtime.side_questions import SideQuestionService
+from xterfusion.retest import RetestService
 from xterfusion.runtime.llm_runtime import LLMRuntimeManager
 from xterfusion.storage import EvidenceStore, StateStore
 from xterfusion.toolpacks import AdapterCatalog, sync_adapters
 from xterfusion.verifier import IndependentVerifier
+from xterfusion.workflow import TemplateService, TriggerService
 
 
 class XterFusionApp:
@@ -135,6 +139,8 @@ class XterFusionApp:
             self.kb_seed = {}
         self.assets = AssetGraph(self.store)
         self.asset_import = AssetImportService(self.store, self.assets)
+        self.templates = TemplateService(self.store)
+        self.templates.ensure_schema()
         self.exploration = ExplorationGraph(self.store)
         self.coverage = CoverageCalculator(self.store, self.assets, self.exploration, self.evidence)
         self.llm_runtime = LLMRuntimeManager(self.store)
@@ -297,6 +303,7 @@ class XterFusionApp:
         self.verifier = IndependentVerifier(
             self.store, self.exploration, self.evidence, self.broker
         )
+        self.retests = RetestService(self.store, self.verifier, self.exploration)
         # Notification hooks (approval pending, task terminal, verified finding, stage gate).
         self.broker.notifier = self.notify
         self.control.notifier = self.notify
@@ -318,6 +325,14 @@ class XterFusionApp:
             # single source of truth for the runtime provider. Env vars and the
             # deterministic engine are explicit, reported fallbacks only.
             self.llm, self._llm_binding = self.llm_runtime.load_active()
+
+        self.side_questions = SideQuestionService(
+            self.store, self.llm, budget_manager=self.budget
+        )
+        self.llm_recorder = LLMRecorder(
+            self.store,
+            capture_bodies=os.environ.get("XF_LLM_RECORD_BODIES", "0").strip() == "1",
+        )
 
         # Register all 4 Agent Harnesses: native (自研), pi, dsh, claude
         cfgs = harness_configs or {}
@@ -408,6 +423,10 @@ class XterFusionApp:
                 else None
             ),
         )
+        self.triggers = TriggerService(self.store, fire=self._fire_trigger)
+        self.triggers.ensure_schema()
+        self.template_seed = self._seed_builtin_templates()
+
         # P2 task-scoped context resolvers (role prompt, skills index/bodies, KB snippets).
         self.worker_agent.role_resolver = self.resolve_task_role
         self.worker_agent.skills_resolver = self.resolve_task_skills
@@ -483,6 +502,8 @@ class XterFusionApp:
             self.goal_agent.llm = provider
         if getattr(self, "planner_agent", None) is not None:
             self.planner_agent.llm = provider
+        if getattr(self, "side_questions", None) is not None:
+            self.side_questions.llm_provider = provider
         registry = getattr(self, "harnesses", None)
         if registry is not None:
             for name in registry.list_names():
@@ -739,6 +760,120 @@ class XterFusionApp:
             ]
         except Exception:
             return []
+
+    def _seed_builtin_templates(self) -> dict[str, Any]:
+        """Seed a few engagement templates once (idempotent by nkey)."""
+        builtins = [
+            {
+                "name": "Web 应用授权评估",
+                "nkey": "web-app-assessment",
+                "description": "面向单个 Web 应用/API 的授权评估模板",
+                "goal": "对授权 Web 应用执行信息收集、认证/授权测试、注入与文件类漏洞验证，产出带证据的发现与修复建议。",
+                "role_id": "web_app",
+                "skills": ["web-sqli-injection", "auth-jwt-oauth", "api-graphql-idor"],
+                "tool_allowlist": [],
+                "category": "web",
+                "tags": ["web", "api"],
+            },
+            {
+                "name": "内网 AD 授权评估",
+                "nkey": "ad-assessment",
+                "description": "AD/内网横向授权评估模板",
+                "goal": "在授权范围内完成 AD 枚举、凭据验证、权限提升路径验证与横向移动可行性评估，严格控制噪声并记录证据。",
+                "role_id": "active_directory",
+                "skills": ["active-directory", "linux-privilege-escalation", "windows-privilege-escalation"],
+                "tool_allowlist": [],
+                "category": "ad",
+                "tags": ["ad", "intranet"],
+            },
+            {
+                "name": "云与容器配置审计",
+                "nkey": "cloud-container-audit",
+                "description": "云 IAM / K8s / 容器镜像授权审计模板",
+                "goal": "对授权云账号与容器环境执行只读配置审计，识别高危权限、暴露面与镜像漏洞，给出修复优先级。",
+                "role_id": "cloud",
+                "skills": ["cloud-iam", "kubernetes-container"],
+                "tool_allowlist": [],
+                "category": "cloud",
+                "tags": ["cloud", "k8s"],
+            },
+            {
+                "name": "攻击面被动侦察",
+                "nkey": "passive-attack-surface",
+                "description": "仅被动 OSINT 的攻击面梳理模板",
+                "goal": "在不触碰目标的前提下，通过被动 OSINT 与历史数据梳理授权域名/组织的攻击面，输出资产清单与风险线索。",
+                "role_id": "recon",
+                "skills": ["osint-attack-surface", "source-dependency-hunting"],
+                "tool_allowlist": [],
+                "category": "recon",
+                "tags": ["recon", "osint", "passive"],
+            },
+            {
+                "name": "综合漏洞扫描",
+                "nkey": "vuln-scan",
+                "description": "模板化外部漏洞扫描与人工验证模板",
+                "goal": "对授权目标执行模板化漏洞扫描，并逐条人工/独立验证命中项，避免误报。",
+                "role_id": "vuln_scan",
+                "skills": ["waf-cdn-bypass", "reporting-verification"],
+                "tool_allowlist": [],
+                "category": "scan",
+                "tags": ["scan", "nuclei"],
+            },
+        ]
+        seeded = {"created": 0, "skipped": 0, "categories": 0}
+        if not self.templates.list_categories():
+            for category_name in ("Web", "AD", "Cloud", "Recon", "Scan"):
+                try:
+                    self.templates.create_category(category_name)
+                    seeded["categories"] += 1
+                except Exception:
+                    continue
+        for item in builtins:
+            nkey = str(item.get("nkey") or "")
+            if nkey and self.templates.get_template(nkey) is not None:
+                seeded["skipped"] += 1
+                continue
+            try:
+                self.templates.create_template(
+                    name=item["name"],
+                    nkey=nkey,
+                    description=item["description"],
+                    goal=item["goal"],
+                    scope={},
+                    role_id=item["role_id"],
+                    skills=item["skills"],
+                    tool_allowlist=item["tool_allowlist"],
+                    category=item["category"],
+                    tags=item["tags"],
+                )
+                seeded["created"] += 1
+            except Exception:
+                continue
+        return seeded
+
+    def _fire_trigger(self, trigger: dict[str, Any]) -> dict[str, Any]:
+        """Scheduler/webhook/event callback: create a task from a template and run it."""
+        template_id = str(trigger.get("template_id") or "").strip()
+        if not template_id:
+            return {"status": "skipped", "detail": "trigger has no template_id"}
+        created = self.templates.apply_template(
+            self.control,
+            template_id,
+            task_name=f"trigger:{trigger.get('name') or trigger.get('trigger_id')}",
+        )
+        task_id = str(created.get("task_id") or (created.get("task") or {}).get("task_id") or "")
+        if not task_id:
+            return {"status": "failed", "detail": "template apply did not return a task_id"}
+
+        def _run() -> None:
+            try:
+                self.control.set_task_status(task_id, TaskStatus.RUNNING, actor="trigger_scheduler")
+                self.orchestrator.run_task(task_id, max_rounds=6)
+            except Exception:
+                return
+
+        threading.Thread(target=_run, name=f"xf-trigger-{task_id}", daemon=True).start()
+        return {"status": "fired", "detail": f"task {task_id} created"}
 
     def sync_scopesentry(
         self,
