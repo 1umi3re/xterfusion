@@ -137,6 +137,18 @@ curl -s 'http://127.0.0.1:8765/api/assets?dsl=value%20contains%20corp.local'
 - **异步作业**（P1 已接入）：`job_start/job_status/job_wait/job_cancel` + `async_jobs` 持久化与孤儿回收；`GET /api/async-jobs`、`POST /api/async-jobs/{id}/cancel`。
 - **测试**：workflow 44、side questions 13、LLM recording 11、retest 12、report formats 10、P4 集成 7；Web API E2E 扩展到 **124/124**。
 
+## 前端控制台与清理治理（P5，2026-12-07）
+
+- **新增 6 个真实可用 Tab**（总计 23 个）：
+  - **武器库**：适配器目录/可用性探测、MCP 服务器与工具管理（新增/测试/刷新/删除/逐工具策略）、异步作业、OSINT Key 保险库。
+  - **知识与角色**：24 个技能包浏览/加载/重载、13 个角色模板 CRUD、知识库统计/文档/入库/删除/检索。
+  - **资产同步**：资产源 CRUD、CSV/JSON 导入、DSL 查询、ScopeSentry 同步、Enrich 提交与统计。
+  - **通知**：6 渠道 CRUD/测试、事件与投递记录；密钥掩码展示。
+  - **模板与触发**：任务模板 CRUD、cron/interval/webhook/event 触发器创建/立即执行/删除、运行历史。
+  - **WebShell**：任务维度只读列表（掩码），提示执行通过 Agent 受控工具。
+- **清理账本（Cleanup Ledger）**：写入类成功动作（上传/解包/生成 payload/脚本/WebShell/非 GET 探测/适配器产物）自动生成 open 项；`cleanup_list` / `cleanup_record` / `cleanup_waive` 工具与 `/api/cleanup` 管理；`resource_policies.cleanup_enforced=1` 时未清理任务不能 COMPLETED（自动降级 STOPPED 并提示先记录/豁免）。
+- **验证门禁**：Web API E2E **124/124**；全量 `python3 -m unittest discover -s tests` 通过；`pnpm --dir frontend build` 通过（tsc + vite）。
+
 ## 快速开始
 
 ### 1. 查看本机 Harness 与执行通道就绪状态

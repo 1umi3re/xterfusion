@@ -32,6 +32,12 @@ import { ApprovalsPage } from './pages/ApprovalsPage';
 import { LogsPage } from './pages/LogsPage';
 import { BenchmarksPage } from './pages/BenchmarksPage';
 import { TSecBenchPage } from './pages/TSecBenchPage';
+import { ArsenalPage } from './pages/ArsenalPage';
+import { KnowledgePage } from './pages/KnowledgePage';
+import { AssetSyncPage } from './pages/AssetSyncPage';
+import { NotificationsPage } from './pages/NotificationsPage';
+import { WorkflowPage } from './pages/WorkflowPage';
+import { WebShellPage } from './pages/WebShellPage';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('tasks');
@@ -333,6 +339,18 @@ export default function App() {
         {activeTab === 'benchmarks' && <BenchmarksPage systemInfo={systemInfo} />}
 
         {activeTab === 'tsecbench' && <TSecBenchPage />}
+
+        {activeTab === 'arsenal' && <ArsenalPage />}
+
+        {activeTab === 'knowledge' && <KnowledgePage />}
+
+        {activeTab === 'assets-sync' && <AssetSyncPage />}
+
+        {activeTab === 'notifications' && <NotificationsPage />}
+
+        {activeTab === 'workflow' && <WorkflowPage />}
+
+        {activeTab === 'webshells' && <WebShellPage />}
       </Layout>
 
       <EvidenceDrawer

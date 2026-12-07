@@ -244,3 +244,19 @@ TriggerService.tick/webhook/event
 - LLM 正文记录默认关闭；开启后仍做密钥脱敏与 20k 截断，哈希始终记录用于对账。
 - 模板只保存授权范围内的目标模板；`scope` 为空时应用模板需显式 override，避免误扫。
 - 企业隔离当前为任务维度字段与列表过滤，资产图仍为全局真值（后续可加企业归属）。
+
+---
+
+## 14. P5 前端控制台与清理治理（2026-12-07）
+
+### 14.1 前端
+
+- `frontend/src/pages/` 新增 `ArsenalPage`、`KnowledgePage`、`AssetSyncPage`、`NotificationsPage`、`WorkflowPage`、`WebShellPage`；`Layout.tsx` 增加 6 个 NavTab；`App.tsx` 渲染分支；`lib/api.ts` / `types/api.ts` 增加 60+/40+ 类型化接口。
+- 交互约定：JSON 文本域先 `JSON.parse` 校验；列表空态/加载态/错误态 inline 提示；写操作失败不白屏；通知渠道测试按响应 `ok` 判定；MCP refresh/sync 的 4xx/5xx 原样展示错误。
+
+### 14.2 清理账本
+
+- `xterfusion/control/cleanup.py`：`cleanup_ledger`（open/cleaned/waived，action_id 唯一）。
+- `ToolBroker` 在动作 SUCCEEDED 后按 `needs_cleanup()` 规则开账：内置白名单 + 适配器（`source=adapter` 且 spec.require_cleanup_on_write）+ `http_probe` 非 GET/HEAD；避免只读探测产生噪声。
+- `ControlPlane.set_task_status(COMPLETED)` 在 `cleanup_enforced=1` 时检查 open 数，>0 则降级 STOPPED（`cleanup_required: ...`），record/waive 后可正常完成。
+- 工具 `cleanup_list`/`cleanup_record`（META，Scope 豁免）与 `cleanup_waive`（META + 默认 ask，仍需人工审批）；API `GET /api/cleanup`、`POST /api/cleanup/{id}/record|waive`。

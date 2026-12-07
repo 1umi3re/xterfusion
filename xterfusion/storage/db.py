@@ -605,6 +605,7 @@ CREATE TABLE IF NOT EXISTS resource_policies (
     circuit_breaker_threshold INTEGER NOT NULL DEFAULT 5,
     circuit_breaker_enabled INTEGER NOT NULL DEFAULT 1,
     emergency_stopped INTEGER NOT NULL DEFAULT 0,
+    cleanup_enforced INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
 );
 
@@ -880,6 +881,7 @@ class StateStore:
             ("tasks", "tool_allowlist_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("tasks", "enterprise_id", "TEXT NOT NULL DEFAULT ''"),
             ("tasks", "category", "TEXT NOT NULL DEFAULT ''"),
+            ("resource_policies", "cleanup_enforced", "INTEGER NOT NULL DEFAULT 0"),
         ]
         for table, col, col_def in migrations:
             cols = {

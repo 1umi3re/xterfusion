@@ -737,3 +737,11 @@
 - **企业隔离**：tasks.enterprise_id/role_id/skills_json/tool_allowlist_json/category 落库；建任务校验与列表过滤。
 - **验证**：P4 集成 7 项；Web API E2E 124/124；全量 unittest 通过；前端构建通过。
 - **剩余**：前端页面（适配器/MCP/Skills/Roles/KB/资产/通知/WebShell/模板/触发器）、cleanup 强制、最终验收报告。
+
+---
+
+### [S70] P5 前端控制台 + 清理账本 — 已完成（2026-12-07）
+- **前端**：新增 6 个 Tab（武器库/知识与角色/资产同步/通知/模板与触发/WebShell），23 个 Tab 全部接线；`tsc --noEmit && vite build` 通过。
+- **清理治理**：`cleanup_ledger` + Broker 自动开账 + `cleanup_list/record/waive` 工具 + `cleanup_enforced` 完成门禁 + `/api/cleanup`。
+- **回归**：Web API E2E 124/124；全量 unittest 通过；前端构建通过。
+- **验收**：见 `docs/ACCEPTANCE.md`。

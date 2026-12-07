@@ -49,9 +49,11 @@ class TestMetaSpecs(unittest.TestCase):
         self.assertTrue({"tool_search", "tool_help"}.issubset(META_TOOLS))
         for spec in DEFAULT_TOOL_SPECS:
             if spec["tool_name"] in META_TOOLS:
-                self.assertEqual(spec["default_decision"], "allow")
-                self.assertEqual(spec["risk_level"], "low")
-                self.assertFalse(spec["require_explanation"])
+                self.assertIn(spec["default_decision"], ("allow", "ask"))
+                self.assertIn(spec["risk_level"], ("low", "medium"))
+        waive = next(s for s in DEFAULT_TOOL_SPECS if s["tool_name"] == "cleanup_waive")
+        self.assertEqual(waive["default_decision"], "ask")
+        self.assertEqual(waive["risk_level"], "medium")
 
     def test_tool_index_is_compact_and_adapter_only(self) -> None:
         index = render_tool_index(

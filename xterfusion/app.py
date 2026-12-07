@@ -49,6 +49,7 @@ from xterfusion.execution import (
     default_pentest_proxy_url,
 )
 from xterfusion.assets import AssetImportService, EnrichEngine, query_assets, list_asset_counts
+from xterfusion.control.cleanup import CleanupLedger
 from xterfusion.graphs import AssetGraph, CoverageCalculator, ExplorationGraph
 from xterfusion.knowledge import HashingEmbedder, KnowledgeBase
 from xterfusion.harnesses.native import NativeHarness
@@ -120,6 +121,7 @@ class XterFusionApp:
         ensure_webshell_schema(self.store)
         ensure_api_keys_schema(self.store)
         self.notify = NotificationService(self.store)
+        self.cleanup = CleanupLedger(self.store)
         # P2: skills / roles / knowledge base (offline by default).
         self.skills = SkillRegistry(user_dir=self.data_dir / "skills")
         self.roles = RoleService(self.store)
@@ -255,6 +257,7 @@ class XterFusionApp:
             mcp_channel=self.mcp_channel,
             skills=self.skills,
             knowledge=self.kb,
+            cleanup=self.cleanup,
         )
         # Auto-register isolated CTF worker container if configured via environment (docker-compose.ctf.yml)
         ctf_worker_url = os.environ.get("XF_CTF_WORKER_URL", "").strip()
@@ -306,6 +309,7 @@ class XterFusionApp:
         self.retests = RetestService(self.store, self.verifier, self.exploration)
         # Notification hooks (approval pending, task terminal, verified finding, stage gate).
         self.broker.notifier = self.notify
+        self.broker.cleanup = self.cleanup
         self.control.notifier = self.notify
         self.verifier.notifier = self.notify
         self.campaigns.notifier = self.notify

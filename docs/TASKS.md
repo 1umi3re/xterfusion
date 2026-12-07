@@ -521,3 +521,27 @@
 - [ ] 前端页面（适配器/MCP/Skills/Roles/KB/资产/通知/WebShell/模板/触发器）
 - [ ] `require_cleanup_on_write` 清理账本与任务 finalize 门禁
 - [ ] 最终验收报告与全链路 E2E
+
+---
+
+## P5 前端与清理治理（2026-12-07）
+
+### P5.1 前端页面 — 已完成
+- [x] 武器库（适配器/MCP/异步作业/OSINT Key）
+- [x] 知识与角色（Skills/Roles/KB）
+- [x] 资产同步（源/导入/DSL/ScopeSentry/Enrich）
+- [x] 通知（渠道/事件/投递/测试）
+- [x] 模板与触发（模板/触发器/运行历史）
+- [x] WebShell（任务维度只读）
+- [x] Layout/App/api/types + 构建通过
+
+### P5.2 清理治理 — 已完成
+- [x] cleanup_ledger（open/cleaned/waived，action 唯一）
+- [x] Broker 自动开账（内置白名单 + 适配器 + 非 GET http_probe）
+- [x] cleanup_list/cleanup_record/cleanup_waive 工具 + /api/cleanup
+- [x] cleanup_enforced 完成门禁 + 6 项测试
+
+### P5 遗留（非阻塞）
+- [ ] 通知 digest 聚合、真实 IM/邮件联调
+- [ ] 在线 embedding 配置 UI、浏览器截图与证据联动
+- [ ] 资产图企业归属、更细粒度多租户

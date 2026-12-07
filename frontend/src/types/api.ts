@@ -995,3 +995,511 @@ export interface TSecBenchRunDetail extends TSecBenchRunSummary {
   challenge_codes?: string[];
   report?: TSecBenchReport;
 }
+
+// ---------------------------------------------------------------------------
+// P1/P2/P3/P4 Web Console: arsenal (adapters / MCP / async jobs / OSINT keys)
+// ---------------------------------------------------------------------------
+
+export interface ToolAdapterItem {
+  adapter_name: string;
+  display_name: string;
+  category: string;
+  binary: string;
+  risk_level: string;
+  default_decision: string;
+  execution_mode: string;
+  enabled: number;
+  available: number | null;
+  version: string;
+  install_hint: string;
+  spec_hash?: string;
+  last_probe_at?: string;
+  last_probe_error?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ToolAdapterImageProbe {
+  channel?: string;
+  available?: boolean;
+  binary?: string;
+  server_version?: string;
+  details?: string;
+}
+
+export interface ToolAdapterSyncSummary {
+  total: number;
+  inserted: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
+}
+
+export interface ToolAdapterListResponse {
+  adapters: ToolAdapterItem[];
+  catalog_errors: string[];
+  catalog_size: number;
+  sync: ToolAdapterSyncSummary;
+  image: ToolAdapterImageProbe;
+}
+
+export interface ToolAdapterProbeResult {
+  available: boolean;
+  version?: string;
+  error?: string;
+}
+
+export interface McpPresetItem {
+  preset: string;
+  name: string;
+  transport: string;
+  command?: string;
+  args?: string[];
+  url?: string;
+  headers?: Record<string, string>;
+  description?: string;
+  default_decision?: string;
+  risk_level?: string;
+}
+
+export interface McpServerItem {
+  server_id: string;
+  name: string;
+  safe_name: string;
+  transport: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  url: string;
+  headers: Record<string, string>;
+  description: string;
+  enabled: boolean;
+  network: boolean;
+  tls_insecure: boolean;
+  timeout_sec: number;
+  risk_level: string;
+  default_decision: string;
+  scope_param_names: string[];
+  last_status: string;
+  last_error: string;
+  last_discovered_at: string;
+  created_at: string;
+  updated_at: string;
+  tool_count?: number;
+}
+
+export interface McpToolItem {
+  tool_name: string;
+  server_id: string;
+  server_name: string;
+  name: string;
+  safe_name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  enabled: boolean;
+  risk_level: string;
+  default_decision: string;
+  discovered_at: string;
+}
+
+export interface McpServerTestResult {
+  ok: boolean;
+  tools: number;
+  tool_names: string[];
+  error: string;
+  latency_ms: number;
+}
+
+export interface McpServerDiscoverResult {
+  server_id: string;
+  discovered: number;
+  latency_ms: number;
+  tools: McpToolItem[];
+}
+
+export interface McpServerWriteResult {
+  server: McpServerItem;
+  discover_error: string;
+}
+
+export interface AsyncJobItem {
+  job_id: string;
+  task_id: string;
+  action_id: string;
+  tool_name: string;
+  target: string;
+  params: Record<string, unknown>;
+  status: string;
+  exit_code: number | null;
+  result: Record<string, unknown>;
+  error: string;
+  created_at: string;
+  started_at: string;
+  finished_at: string;
+  updated_at: string;
+  terminal: boolean;
+}
+
+export interface AsyncJobCancelResult {
+  cancelled: boolean;
+  status?: string;
+  error?: string;
+  job_id?: string;
+}
+
+export interface OsintKeyItem {
+  provider: string;
+  masked: string;
+  enabled: boolean;
+  rpm: number;
+  updated_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// P2 knowledge: skills / role templates / knowledge base
+// ---------------------------------------------------------------------------
+
+export interface SkillItem {
+  id: string;
+  name: string;
+  description: string;
+  tags: string[];
+  license?: string;
+  version?: string;
+  path?: string;
+  allowed_tools?: string[];
+  sections: string[];
+}
+
+export interface SkillPackageFile {
+  path: string;
+  name: string;
+  size: number;
+  kind?: string;
+}
+
+export interface SkillDetail extends SkillItem {
+  content: string;
+  body?: string;
+  truncated?: boolean;
+  scripts?: SkillPackageFile[];
+  files?: SkillPackageFile[];
+}
+
+export interface SkillListResponse {
+  skills: SkillItem[];
+  errors: string[];
+  total: number;
+}
+
+export interface RoleItem {
+  role_id: string;
+  name: string;
+  description: string;
+  prompt: string;
+  tools: string[];
+  skills_tags: string[];
+  model_tier: string;
+  risk_ceiling: string;
+  max_turns: number;
+  categories: string[];
+  builtin: boolean;
+  enabled: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface RoleListResponse {
+  roles: RoleItem[];
+  tiers: string[];
+  ceilings: string[];
+}
+
+export interface KnowledgeStats {
+  documents: number;
+  chunks: number;
+  embedding_dim: number;
+  embedder: string;
+  fts_enabled: boolean;
+  fts_chunks: number;
+  categories: Record<string, number>;
+}
+
+export interface KnowledgeDocumentItem {
+  doc_id: string;
+  title: string;
+  source_path: string;
+  category: string;
+  tags: string[];
+  sha256: string;
+  size_bytes: number;
+  chunk_count: number;
+  created_at: string;
+}
+
+export interface KnowledgeSearchHit {
+  doc_id: string;
+  title: string;
+  source_path: string;
+  heading: string;
+  text: string;
+  score: number;
+  origin: string;
+}
+
+export interface KnowledgeSearchResponse {
+  query: string;
+  total: number;
+  results: KnowledgeSearchHit[];
+}
+
+export interface KnowledgeIngestResult {
+  doc_id: string;
+  title: string;
+  chunks: number;
+  updated: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// P3 assets: import sources / CSV+JSON import / DSL / ScopeSentry sync / enrich
+// ---------------------------------------------------------------------------
+
+export interface AssetSourceItem {
+  source_id: string;
+  kind: string;
+  name: string;
+  config: Record<string, unknown>;
+  config_json: string;
+  enabled: boolean;
+  last_sync: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssetListItem {
+  asset_id: string;
+  asset_type: string;
+  canonical_key: string;
+  display_value: string;
+  value?: string;
+  origins: string[];
+  owner: string;
+  attributes: Record<string, unknown>;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssetQueryResponse {
+  assets: AssetListItem[];
+  count: number;
+  dsl: string;
+}
+
+export interface AssetCounts {
+  total: number;
+  by_type: Record<string, number>;
+  by_origin: Record<string, number>;
+  asset_graph_version: number;
+}
+
+export interface AssetImportError {
+  line?: number;
+  reason?: string;
+  [key: string]: unknown;
+}
+
+export interface AssetImportResult {
+  status: string;
+  run_id: string;
+  fmt?: string;
+  source?: string;
+  task_id?: string;
+  imported: number;
+  skipped: number;
+  failed: number;
+  errors: AssetImportError[];
+  asset_ids: string[];
+  asset_graph_version: number;
+  error?: string;
+}
+
+export interface ScopeSentrySyncResult extends AssetImportResult {
+  fetched?: number;
+  by_type?: Record<string, number>;
+  projects?: string[];
+  warnings?: AssetImportError[];
+}
+
+export type EnrichStats = Record<string, unknown>;
+
+export interface EnrichSubmitResult extends Record<string, unknown> {
+  asset_id?: string;
+  accepted?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// P3 notifications
+// ---------------------------------------------------------------------------
+
+export interface NotifyMeta {
+  kinds: string[];
+  severities: string[];
+  event_types: string[];
+}
+
+export interface NotifyChannelItem {
+  channel_id: string;
+  kind: string;
+  name: string;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  min_severity: string;
+  event_filter: string[];
+  rate_per_min: number;
+  digest: boolean;
+  last_sent_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotifyTestResult {
+  ok: boolean;
+  error: string;
+  kept: number;
+  channel_id: string;
+}
+
+export interface NotifyEventItem {
+  event_id: string;
+  event_type: string;
+  severity: string;
+  title: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  task_id: string;
+  asset_ids: string[];
+  dedupe_key: string;
+  created_at: string;
+}
+
+export interface NotifyDeliveryItem {
+  delivery_id: string;
+  event_id: string;
+  channel_id: string;
+  channel_kind: string;
+  channel_name: string;
+  event_type: string;
+  severity: string;
+  event_title: string;
+  status: string;
+  attempts: number;
+  next_attempt_at: string;
+  last_error: string;
+  sent_at: string;
+  kept_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// P4 workflow: task templates / triggers / trigger runs
+// ---------------------------------------------------------------------------
+
+export interface TaskCategoryItem {
+  category_id: string;
+  name: string;
+  nkey: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface TaskTemplateItem {
+  template_id: string;
+  name: string;
+  description: string;
+  nkey: string;
+  goal: string;
+  scope: Record<string, unknown>;
+  role_id: string;
+  skills: string[];
+  tool_allowlist: string[];
+  budget: Record<string, unknown>;
+  category: string;
+  tags: string[];
+  enabled: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface TaskTemplateListResponse {
+  templates: TaskTemplateItem[];
+  categories: TaskCategoryItem[];
+}
+
+export interface TriggerItem {
+  trigger_id: string;
+  name: string;
+  kind: string;
+  expr: string;
+  template_id: string;
+  agent_id: string;
+  enabled: boolean;
+  next_run_at: string;
+  watermark: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TriggerListResponse {
+  triggers: TriggerItem[];
+  scheduler_running: boolean;
+}
+
+export interface TriggerFireResult {
+  trigger_id: string;
+  trigger_name: string;
+  kind: string;
+  run_id: string;
+  status: string;
+  detail: string;
+  started_at: string;
+  finished_at: string;
+  next_run_at: string;
+}
+
+export interface TriggerRunItem {
+  run_id: string;
+  trigger_id: string;
+  status: string;
+  detail: string;
+  started_at: string;
+  finished_at: string;
+}
+
+export interface TriggerRunListResponse {
+  runs: TriggerRunItem[];
+}
+
+// ---------------------------------------------------------------------------
+// P3 WebShell registry (read-only list; exec is through agent tools)
+// ---------------------------------------------------------------------------
+
+export interface WebShellItem {
+  shell_id: string;
+  task_id: string;
+  url: string;
+  shell_type: string;
+  method: string;
+  cmd_param: string;
+  password: string;
+  has_password: boolean;
+  extra_params: Record<string, unknown>;
+  headers: Record<string, string>;
+  status: string;
+  os_info: string;
+  last_used_at: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}

@@ -2,12 +2,16 @@ import type { ReactNode } from 'react';
 import {
   Activity,
   BarChart3,
+  Bell,
+  BookOpen,
   Bot,
   ClipboardCheck,
   Container,
   Cpu,
+  Crosshair,
   FileText,
   Flag,
+  FolderSync,
   Globe,
   LayoutDashboard,
   Layers,
@@ -22,8 +26,10 @@ import {
   ShieldBan,
   Sun,
   Swords,
+  Terminal,
   Trophy,
   UserCheck,
+  Workflow,
   Wrench,
 } from 'lucide-react';
 import { useTheme } from '../lib/theme';
@@ -39,9 +45,15 @@ export type NavTab =
   | 'findings'
   | 'traffic'
   | 'assets'
+  | 'assets-sync'
+  | 'notifications'
+  | 'webshells'
   | 'llm'
   | 'agents'
+  | 'knowledge'
   | 'tools'
+  | 'arsenal'
+  | 'workflow'
   | 'nodes'
   | 'intercept'
   | 'approvals'
@@ -82,12 +94,18 @@ const FEATURE_NAV: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboa
   { id: 'findings', label: '发现', icon: ShieldAlert },
   { id: 'traffic', label: '流量', icon: Activity },
   { id: 'assets', label: '资产', icon: Globe },
+  { id: 'assets-sync', label: '资产同步', icon: FolderSync },
+  { id: 'notifications', label: '通知', icon: Bell },
+  { id: 'webshells', label: 'WebShell', icon: Terminal },
 ];
 
 const SYSTEM_NAV: Array<{ id: NavTab; label: string; icon: typeof Cpu }> = [
   { id: 'llm', label: 'LLM', icon: Cpu },
   { id: 'agents', label: 'Agent', icon: Bot },
+  { id: 'knowledge', label: '知识与角色', icon: BookOpen },
   { id: 'tools', label: '工具 & 脚本库', icon: Wrench },
+  { id: 'arsenal', label: '武器库', icon: Crosshair },
+  { id: 'workflow', label: '模板与触发', icon: Workflow },
   { id: 'nodes', label: '跳板节点', icon: Server },
   { id: 'intercept', label: '拦截规则', icon: ShieldBan },
   { id: 'approvals', label: '审批记录', icon: ClipboardCheck },

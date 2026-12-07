@@ -10,6 +10,7 @@ from xterfusion.control.approval import ApprovalEngine
 from xterfusion.control.budget import BudgetManager
 from xterfusion.control.controller import ControlPlane
 from xterfusion.control.resource_governor import ResourceGovernor
+from xterfusion.control.cleanup import needs_cleanup
 from xterfusion.control.scope import ScopeEnforcer
 from xterfusion.execution.sandbox import ExecutionChannel, ExecutionTimeoutError
 from xterfusion.execution.tools_spec import META_TOOLS, RISK_RANK, SCOPE_EXEMPT_TOOLS, ToolRegistry
@@ -46,6 +47,7 @@ class ToolBroker:
         self.control_plane = control_plane
         self.approval_engine = approval_engine
         self.notifier: Any = None
+        self.cleanup: Any = None
         self.budget_manager = budget_manager
         self.channel = channel
         self.tool_registry = tool_registry or ToolRegistry(store)
@@ -685,6 +687,20 @@ class ToolBroker:
             metadata={"action_id": action_id, "tool_name": proposal.tool_name},
             cost_source="none",
         )
+        if final_status == ActionStatus.SUCCEEDED and self.cleanup is not None:
+            try:
+                spec_row = self.tool_registry.get_spec(proposal.tool_name)
+                if needs_cleanup(proposal, spec_row):
+                    self.cleanup.open_for_action(
+                        action_id,
+                        proposal.task_id,
+                        proposal.tool_name,
+                        proposal.target,
+                        ev_hash,
+                    )
+            except Exception:  # noqa: BLE001 - ledger failures must not break execution
+                pass
+
         self.store.record_audit(
             task_id=proposal.task_id,
             actor="tool_broker",

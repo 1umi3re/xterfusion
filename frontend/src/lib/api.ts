@@ -3,6 +3,12 @@ import type {
   ApprovalRecord,
   ApprovalRule,
   AssetACL,
+  AssetCounts,
+  AssetImportResult,
+  AssetQueryResponse,
+  AssetSourceItem,
+  AsyncJobCancelResult,
+  AsyncJobItem,
   AuditChainStatus,
   AuthUserItem,
   BackgroundJob,
@@ -17,26 +23,58 @@ import type {
   CtfMeta,
   CtfPlatformConfig,
   EnterpriseItem,
+  EnrichStats,
+  EnrichSubmitResult,
   EvidenceRecord,
   GlobalOverview,
+  KnowledgeDocumentItem,
+  KnowledgeIngestResult,
+  KnowledgeSearchResponse,
+  KnowledgeStats,
   LlmProfileItem,
   LlmProfileListResponse,
   LlmProfileTestResult,
   LlmRuntimeStatus,
   LogEntryItem,
   ManagedNodeItem,
+  McpPresetItem,
+  McpServerDiscoverResult,
+  McpServerItem,
+  McpServerTestResult,
+  McpServerWriteResult,
+  McpToolItem,
+  NotifyChannelItem,
+  NotifyDeliveryItem,
+  NotifyEventItem,
+  NotifyMeta,
+  NotifyTestResult,
+  OsintKeyItem,
   ProxyStatusItem,
   ReconciliationRecord,
   ReportBundle,
   ResourcePolicyItem,
+  RoleItem,
+  RoleListResponse,
   SandboxScriptItem,
   SandboxScriptVersionItem,
   ScopePolicy,
+  ScopeSentrySyncResult,
+  SkillDetail,
+  SkillListResponse,
   StageGateItem,
   SystemInfo,
   TaskObservation,
   TaskSummary,
+  TaskTemplateItem,
+  TaskTemplateListResponse,
+  ToolAdapterListResponse,
+  ToolAdapterProbeResult,
   ToolSpecItem,
+  TriggerFireResult,
+  TriggerItem,
+  TriggerListResponse,
+  TriggerRunListResponse,
+  WebShellItem,
   XBOWBenchmarkItem,
 } from '../types/api';
 
@@ -651,4 +689,323 @@ export const api = {
     ),
 
   listLogs: () => request<{ logs: LogEntryItem[] }>('/api/logs'),
+
+  // -------------------------------------------------------------------------
+  // 武器库: declarative tool adapters / MCP federation / async jobs / OSINT keys
+  // -------------------------------------------------------------------------
+  listToolAdapters: () => request<ToolAdapterListResponse>('/api/tool-adapters'),
+  probeToolAdapters: (names: string[]) =>
+    request<{ probed: number; results: Record<string, ToolAdapterProbeResult> }>(
+      '/api/tool-adapters/probe',
+      { method: 'POST', body: JSON.stringify({ names }) },
+    ),
+
+  listMcpServers: () =>
+    request<{ servers: McpServerItem[]; presets: McpPresetItem[] }>('/api/mcp/servers'),
+  listMcpPresets: () => request<{ presets: McpPresetItem[] }>('/api/mcp/presets'),
+  listMcpTools: (serverId = '') =>
+    request<{ tools: McpToolItem[] }>(
+      serverId
+        ? `/api/mcp/tools?server_id=${encodeURIComponent(serverId)}`
+        : '/api/mcp/tools',
+    ),
+  addMcpServer: (payload: {
+    name: string;
+    transport: 'stdio' | 'http' | 'sse' | string;
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    url?: string;
+    headers?: Record<string, string>;
+    description?: string;
+    enabled?: boolean;
+    network?: boolean;
+    tls_insecure?: boolean;
+    timeout_sec?: number;
+    risk_level?: string;
+    default_decision?: string;
+    discover?: boolean;
+  }) =>
+    request<McpServerWriteResult>('/api/mcp/servers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  testMcpServer: (serverId: string) =>
+    request<McpServerTestResult>(`/api/mcp/servers/${encodeURIComponent(serverId)}/test`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  refreshMcpServer: (serverId: string) =>
+    request<McpServerDiscoverResult>(`/api/mcp/servers/${encodeURIComponent(serverId)}/refresh`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  deleteMcpServer: (serverId: string) =>
+    request<{ deleted: boolean; server_id: string; removed_tools?: number }>(
+      `/api/mcp/servers/${encodeURIComponent(serverId)}`,
+      { method: 'DELETE' },
+    ),
+  updateMcpTool: (
+    toolName: string,
+    patch: { enabled?: boolean; risk_level?: string; default_decision?: string },
+  ) =>
+    request<{ tool_name: string; updated: boolean }>(
+      `/api/mcp/tools/${encodeURIComponent(toolName)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+    ),
+
+  listAsyncJobs: (taskId = '', limit = 50) => {
+    const qs = new URLSearchParams();
+    if (taskId) qs.set('task_id', taskId);
+    qs.set('limit', String(limit));
+    return request<{ jobs: AsyncJobItem[] }>(`/api/async-jobs?${qs.toString()}`);
+  },
+  cancelAsyncJob: (jobId: string) =>
+    request<AsyncJobCancelResult>(`/api/async-jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  listOsintKeys: () => request<{ providers: OsintKeyItem[] }>('/api/osint/keys'),
+  setOsintKey: (payload: { provider: string; key: string; rpm: number }) =>
+    request<{ provider: string; masked: string }>('/api/osint/keys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // -------------------------------------------------------------------------
+  // 知识与角色: agent skills packs / role templates / knowledge base RAG
+  // -------------------------------------------------------------------------
+  listSkills: () => request<SkillListResponse>('/api/skills'),
+  getSkill: (skillId: string) =>
+    request<SkillDetail>(`/api/skills/${encodeURIComponent(skillId)}`),
+  reloadSkills: () =>
+    request<{ reloaded: number; errors: string[] }>('/api/skills/reload', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  listRoles: () => request<RoleListResponse>('/api/roles'),
+  createRole: (payload: {
+    name: string;
+    description?: string;
+    prompt: string;
+    risk_ceiling?: string;
+    tools?: string[];
+    skills_tags?: string[];
+    model_tier?: string;
+    max_turns?: number;
+    categories?: string[];
+    enabled?: boolean;
+  }) =>
+    request<RoleItem>('/api/roles', { method: 'POST', body: JSON.stringify(payload) }),
+  updateRole: (roleId: string, patch: { description?: string; prompt?: string }) =>
+    request<RoleItem>(`/api/roles/${encodeURIComponent(roleId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteRole: (roleId: string) =>
+    request<{ deleted: boolean; role_id: string }>(
+      `/api/roles/${encodeURIComponent(roleId)}`,
+      { method: 'DELETE' },
+    ),
+
+  getKnowledgeStats: () => request<KnowledgeStats>('/api/knowledge/stats'),
+  listKnowledgeDocuments: () =>
+    request<{ documents: KnowledgeDocumentItem[] }>('/api/knowledge/documents'),
+  ingestKnowledge: (payload: { title: string; text: string; category: string }) =>
+    request<KnowledgeIngestResult>('/api/knowledge/ingest', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteKnowledgeDocument: (docId: string) =>
+    request<{ deleted: boolean; doc_id: string }>(
+      `/api/knowledge/documents/${encodeURIComponent(docId)}`,
+      { method: 'DELETE' },
+    ),
+  searchKnowledge: (q: string, topK = 5) =>
+    request<KnowledgeSearchResponse>(
+      `/api/knowledge/search?q=${encodeURIComponent(q)}&top_k=${topK}`,
+    ),
+
+  // -------------------------------------------------------------------------
+  // 资产同步: import sources / CSV+JSON import / DSL query / ScopeSentry / enrich
+  // -------------------------------------------------------------------------
+  listAssetSources: () => request<{ sources: AssetSourceItem[] }>('/api/asset-sources'),
+  addAssetSource: (payload: {
+    source_id?: string;
+    kind: string;
+    name: string;
+    config: Record<string, unknown>;
+    enabled?: boolean;
+  }) =>
+    request<AssetSourceItem>('/api/asset-sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAssetSource: (
+    sourceId: string,
+    patch: { name?: string; kind?: string; config?: Record<string, unknown>; enabled?: boolean },
+  ) =>
+    request<AssetSourceItem>(`/api/asset-sources/${encodeURIComponent(sourceId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteAssetSource: (sourceId: string) =>
+    request<{ deleted: boolean; source_id: string }>(
+      `/api/asset-sources/${encodeURIComponent(sourceId)}`,
+      { method: 'DELETE' },
+    ),
+  importAssets: (payload: {
+    text: string;
+    format: 'csv' | 'json';
+    task_id?: string;
+    source?: string;
+  }) =>
+    request<AssetImportResult>('/api/assets/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  queryAssets: (dsl: string, taskId = '') => {
+    const qs = new URLSearchParams();
+    if (dsl.trim()) qs.set('dsl', dsl.trim());
+    if (taskId.trim()) qs.set('task_id', taskId.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<AssetQueryResponse>(`/api/assets${suffix}`);
+  },
+  syncScopeSentry: (payload: { project_id: string; types: string[] }) =>
+    request<ScopeSentrySyncResult>('/api/assets/sync/scopesentry', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  enrichAsset: (payload: {
+    host?: string;
+    asset_id?: string;
+    kind: string;
+    scope?: Record<string, unknown>;
+  }) =>
+    request<EnrichSubmitResult>('/api/assets/enrich', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getEnrichStats: () => request<EnrichStats>('/api/assets/enrich/stats'),
+  getAssetCounts: () => request<AssetCounts>('/api/assets/counts'),
+
+  // -------------------------------------------------------------------------
+  // 通知: channels / events / deliveries
+  // -------------------------------------------------------------------------
+  getNotifyMeta: () => request<NotifyMeta>('/api/notify/meta'),
+  listNotifyChannels: () =>
+    request<{ channels: NotifyChannelItem[] }>('/api/notify/channels'),
+  addNotifyChannel: (payload: {
+    kind: string;
+    name: string;
+    config: Record<string, unknown>;
+    enabled?: boolean;
+    min_severity?: string;
+    event_filter?: string[];
+    rate_per_min?: number;
+    digest?: boolean;
+  }) =>
+    request<NotifyChannelItem>('/api/notify/channels', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateNotifyChannel: (
+    channelId: string,
+    patch: {
+      name?: string;
+      config?: Record<string, unknown>;
+      enabled?: boolean;
+      min_severity?: string;
+      event_filter?: string[];
+      rate_per_min?: number;
+      digest?: boolean;
+    },
+  ) =>
+    request<NotifyChannelItem>(
+      `/api/notify/channels/${encodeURIComponent(channelId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+    ),
+  deleteNotifyChannel: (channelId: string) =>
+    request<{ deleted: boolean; channel_id: string }>(
+      `/api/notify/channels/${encodeURIComponent(channelId)}`,
+      { method: 'DELETE' },
+    ),
+  testNotifyChannel: (channelId: string) =>
+    request<NotifyTestResult>(
+      `/api/notify/channels/${encodeURIComponent(channelId)}/test`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+  listNotifyEvents: (limit = 50) =>
+    request<{ events: NotifyEventItem[] }>(`/api/notify/events?limit=${limit}`),
+  listNotifyDeliveries: (limit = 50) =>
+    request<{ deliveries: NotifyDeliveryItem[] }>(
+      `/api/notify/deliveries?limit=${limit}`,
+    ),
+
+  // -------------------------------------------------------------------------
+  // 模板与触发: task templates / triggers / trigger runs
+  // -------------------------------------------------------------------------
+  listTaskTemplates: () =>
+    request<TaskTemplateListResponse>('/api/task-templates'),
+  createTaskTemplate: (payload: {
+    name: string;
+    goal?: string;
+    description?: string;
+    scope?: Record<string, unknown>;
+    role_id?: string;
+    skills?: string[];
+    category?: string;
+    tags?: string[];
+    enabled?: boolean;
+  }) =>
+    request<TaskTemplateItem>('/api/task-templates', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteTaskTemplate: (templateId: string) =>
+    request<{ deleted: boolean; template_id: string }>(
+      `/api/task-templates/${encodeURIComponent(templateId)}`,
+      { method: 'DELETE' },
+    ),
+  listTriggers: () => request<TriggerListResponse>('/api/triggers'),
+  createTrigger: (payload: {
+    name: string;
+    kind: 'cron' | 'interval' | 'webhook' | 'event' | string;
+    expr: string;
+    template_id: string;
+    agent_id?: string;
+    enabled?: boolean;
+  }) =>
+    request<TriggerItem>('/api/triggers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  runTrigger: (triggerId: string) =>
+    request<TriggerFireResult>(`/api/triggers/${encodeURIComponent(triggerId)}/run`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  deleteTrigger: (triggerId: string) =>
+    request<{ deleted: boolean; trigger_id: string }>(
+      `/api/triggers/${encodeURIComponent(triggerId)}`,
+      { method: 'DELETE' },
+    ),
+  listTriggerRuns: (triggerId = '', limit = 50) => {
+    const qs = new URLSearchParams();
+    if (triggerId) qs.set('trigger_id', triggerId);
+    qs.set('limit', String(limit));
+    return request<TriggerRunListResponse>(`/api/triggers/runs?${qs.toString()}`);
+  },
+
+  // -------------------------------------------------------------------------
+  // WebShell 注册表（只读；执行走 Agent 工具）
+  // -------------------------------------------------------------------------
+  listWebshells: (taskId = '') =>
+    request<{ webshells: WebShellItem[]; task_id: string }>(
+      taskId
+        ? `/api/webshells?task_id=${encodeURIComponent(taskId)}`
+        : '/api/webshells',
+    ),
 };

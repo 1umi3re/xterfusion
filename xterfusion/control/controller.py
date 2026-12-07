@@ -147,6 +147,24 @@ class ControlPlane:
         reason: str = "",
         actor: str = "control_plane",
     ) -> dict[str, Any]:
+        if status == TaskStatus.COMPLETED:
+            try:
+                policy = self.store.fetchone(
+                    "SELECT cleanup_enforced FROM resource_policies LIMIT 1"
+                )
+                if policy is not None and bool(policy.get("cleanup_enforced")):
+                    from xterfusion.control.cleanup import CleanupLedger
+
+                    open_count = CleanupLedger(self.store).open_count(task_id)
+                    if open_count:
+                        prefix = (
+                            f"cleanup_required: {open_count} open cleanup item(s); "
+                            "record or waive before completion."
+                        )
+                        reason = f"{prefix} {reason}".strip()
+                        status = TaskStatus.STOPPED
+            except Exception:  # noqa: BLE001 - gate must never break status handling
+                pass
         now = utc_now_iso()
         with self.store.transaction() as conn:
             conn.execute(

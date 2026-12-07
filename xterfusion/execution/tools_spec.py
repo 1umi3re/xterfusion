@@ -1040,6 +1040,57 @@ DEFAULT_TOOL_SPECS: list[dict[str, Any]] = [
         "explanation_template": {"rationale": "需要检索本地方法论/命令", "expected_observation": "知识片段与来源", "estimated_impact": "low", "cleanup_plan": "无副作用"},
     },
     {
+        "tool_name": "cleanup_list",
+        "display_name": "清理账本 (cleanup_list)",
+        "category": "meta",
+        "description": "列出任务中因写入/上传/解包/生成产物而产生的待清理项（open/cleaned/waived）。",
+        "risk_level": "low",
+        "default_decision": "allow",
+        "is_idempotent": True,
+        "max_timeout_sec": 10.0,
+        "rate_limit_rpm": 60,
+        "max_output_bytes": 131072,
+        "require_explanation": False,
+        "require_cleanup_on_write": False,
+        "allowed_channels": ["meta"],
+        "param_schema": {"required": [], "optional": ["task_id", "status", "limit"], "properties": {"task_id": {"type": "string"}, "status": {"type": "string", "description": "open|cleaned|waived"}, "limit": {"type": "integer"}}},
+        "explanation_template": {"rationale": "检查待清理项", "expected_observation": "清理账本", "estimated_impact": "low", "cleanup_plan": "无副作用"},
+    },
+    {
+        "tool_name": "cleanup_record",
+        "display_name": "登记清理完成 (cleanup_record)",
+        "category": "meta",
+        "description": "登记某个清理项已完成（附说明/证据哈希），供任务完成门禁放行。",
+        "risk_level": "low",
+        "default_decision": "allow",
+        "is_idempotent": True,
+        "max_timeout_sec": 10.0,
+        "rate_limit_rpm": 60,
+        "max_output_bytes": 65536,
+        "require_explanation": False,
+        "require_cleanup_on_write": False,
+        "allowed_channels": ["meta"],
+        "param_schema": {"required": ["cleanup_id", "note"], "optional": ["evidence_hash"], "properties": {"cleanup_id": {"type": "string"}, "note": {"type": "string"}, "evidence_hash": {"type": "string"}}},
+        "explanation_template": {"rationale": "说明清理方式", "expected_observation": "清理结果", "estimated_impact": "low", "cleanup_plan": "已完成清理"},
+    },
+    {
+        "tool_name": "cleanup_waive",
+        "display_name": "豁免清理项 (cleanup_waive)",
+        "category": "meta",
+        "description": "显式接受某个清理项的残留风险（需人工审批），用于无法清理的目标侧产物。",
+        "risk_level": "medium",
+        "default_decision": "ask",
+        "is_idempotent": True,
+        "max_timeout_sec": 10.0,
+        "rate_limit_rpm": 30,
+        "max_output_bytes": 65536,
+        "require_explanation": True,
+        "require_cleanup_on_write": False,
+        "allowed_channels": ["meta"],
+        "param_schema": {"required": ["cleanup_id", "reason"], "properties": {"cleanup_id": {"type": "string"}, "reason": {"type": "string"}}, "optional": []},
+        "explanation_template": {"rationale": "说明为何不能清理及风险接受方", "expected_observation": "豁免记录", "estimated_impact": "medium", "cleanup_plan": "已显式豁免"},
+    },
+    {
         "tool_name": "job_start",
         "display_name": "启动长任务作业 (job_start)",
         "category": "meta",
@@ -1565,7 +1616,19 @@ def normalize_tool_name(name: str) -> str:
 
 # Read-only catalog meta-tools handled by ChannelRouter (no target scope semantics).
 META_TOOLS = frozenset(
-    {"tool_search", "tool_help", "skill_list", "skill_load", "kb_search", "job_status", "job_wait", "job_cancel"}
+    {
+        "tool_search",
+        "tool_help",
+        "skill_list",
+        "skill_load",
+        "kb_search",
+        "job_status",
+        "job_wait",
+        "job_cancel",
+        "cleanup_list",
+        "cleanup_record",
+        "cleanup_waive",
+    }
 )
 
 # Passive OSINT queries have no network *target* of their own; the passive scope gate
@@ -1818,14 +1881,52 @@ def render_tool_catalog(
             if name not in _NEW_TOOL_NAMES:
                 entry["example"] = None
     if _size() > max_total_chars:
-        for entry in catalog.values():
-            entry["example"] = None
+        for name, entry in catalog.items():
+            if name not in _NEW_TOOL_NAMES:
+                entry["example"] = None
     if _size() > max_total_chars:
-        order = sorted(
-            catalog.items(), key=lambda kv: RISK_RANK.get(str(kv[1].get("risk")), 1)
+        # Always keep the copy-paste-critical builtins; fill the remaining budget with the
+        # lowest-risk tools. Anything dropped stays discoverable via tool_search.
+        always_keep = {
+            *_NEW_TOOL_NAMES,
+            "bash",
+            "http_probe",
+            "port_check",
+            "service_fingerprint",
+            "dns_enum",
+            "internal_service_probe",
+            "credential_vault_test",
+            "ctf_workspace_inspect",
+            "binary_triage",
+            "gdb_batch_debug",
+            "tcp_interactive",
+            "crypto_helper",
+            "forensics_inspect",
+            "tool_search",
+            "tool_help",
+            "job_start",
+            "skill_list",
+            "kb_search",
+        }
+        ordered = sorted(
+            catalog.items(),
+            key=lambda kv: (
+                0 if kv[0] in always_keep else 1,
+                RISK_RANK.get(str(kv[1].get("risk")), 1),
+                kv[0],
+            ),
         )
-        keep = {name for name, _ in order[:24]}
-        catalog = {name: entry for name, entry in catalog.items() if name in keep}
+        kept: dict[str, Any] = {}
+        for name, entry in ordered:
+            if name in always_keep:
+                kept[name] = entry
+        for name, entry in ordered:
+            if name in kept:
+                continue
+            if len(kept) >= 32:
+                break
+            kept[name] = entry
+        catalog = kept
     return catalog
 
 

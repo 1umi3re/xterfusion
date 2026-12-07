@@ -362,6 +362,7 @@ class ChannelRouter(ExecutionChannel):
         jobs: Any = None,
         skills: Any = None,
         knowledge: Any = None,
+        cleanup: Any = None,
     ) -> None:
         self.store = store
         self.default_channel = default_channel
@@ -374,6 +375,7 @@ class ChannelRouter(ExecutionChannel):
         self.jobs = jobs
         self.skills = skills
         self.knowledge = knowledge
+        self.cleanup = cleanup
 
     def register_node(
         self,
@@ -604,6 +606,51 @@ class ChannelRouter(ExecutionChannel):
         effective_scope: ScopePolicy,
     ) -> ChannelExecutionOutput:
         from xterfusion.execution.tools_spec import META_TOOLS
+
+        if proposal.tool_name in ("cleanup_list", "cleanup_record", "cleanup_waive"):
+            import json as _json
+
+            if self.cleanup is None:
+                return ChannelExecutionOutput(
+                    exit_code=1,
+                    stdout=_json.dumps({"error": "cleanup ledger is not configured"}),
+                    stderr="",
+                    duration_ms=1,
+                    node_audit={"channel": "cleanup", "tool": proposal.tool_name},
+                )
+            params = dict(proposal.params or {})
+            if proposal.tool_name == "cleanup_list":
+                rows = self.cleanup.list(
+                    task_id=str(params.get("task_id", "") or proposal.task_id),
+                    status=str(params.get("status", "")),
+                    limit=int(params.get("limit", 100) or 100),
+                )
+                payload = {"cleanup": rows, "open_count": self.cleanup.open_count(proposal.task_id)}
+                code = 0
+            elif proposal.tool_name == "cleanup_record":
+                row = self.cleanup.record(
+                    str(params.get("cleanup_id", "")),
+                    str(params.get("note", "")),
+                    evidence_hash=str(params.get("evidence_hash", "")),
+                    actor=proposal.worker_id,
+                )
+                payload = row or {"error": "unknown cleanup_id"}
+                code = 0 if row else 1
+            else:
+                row = self.cleanup.waive(
+                    str(params.get("cleanup_id", "")),
+                    str(params.get("reason", "")),
+                    actor=proposal.worker_id,
+                )
+                payload = row or {"error": "unknown cleanup_id"}
+                code = 0 if row else 1
+            return ChannelExecutionOutput(
+                exit_code=code,
+                stdout=_json.dumps(payload, ensure_ascii=False),
+                stderr="" if code == 0 else str(payload.get("error", "")),
+                duration_ms=1,
+                node_audit={"channel": "cleanup", "tool": proposal.tool_name},
+            )
 
         if proposal.tool_name in (
             "shodan_search",

@@ -1271,6 +1271,19 @@ class WebConsoleServer:
                     self._send_json(200, row)
                     return
 
+                if path == "/api/cleanup":
+                    self._send_json(
+                        200,
+                        {
+                            "cleanup": app.cleanup.list(
+                                task_id=query.get("task_id", [""])[0],
+                                status=query.get("status", [""])[0],
+                                limit=int(query.get("limit", ["100"])[0] or 100),
+                            )
+                        },
+                    )
+                    return
+
                 if path == "/api/task-templates":
                     self._send_json(
                         200,
@@ -2375,6 +2388,31 @@ class WebConsoleServer:
                     if not ok_p:
                         return
                     self._send_json(200, app.kb.reindex())
+                    return
+
+                if path.startswith("/api/cleanup/") and path.endswith("/record"):
+                    ok_p, _ = self._require_perm("resource:manage")
+                    if not ok_p:
+                        return
+                    cleanup_id = path[len("/api/cleanup/") : -len("/record")].strip("/")
+                    row = app.cleanup.record(
+                        cleanup_id,
+                        str(body.get("note", "")),
+                        evidence_hash=str(body.get("evidence_hash", "")),
+                        actor="operator",
+                    )
+                    self._send_json(200 if row else 404, row or {"error": "unknown cleanup_id"})
+                    return
+
+                if path.startswith("/api/cleanup/") and path.endswith("/waive"):
+                    ok_p, _ = self._require_perm("approval:decide")
+                    if not ok_p:
+                        return
+                    cleanup_id = path[len("/api/cleanup/") : -len("/waive")].strip("/")
+                    row = app.cleanup.waive(
+                        cleanup_id, str(body.get("reason", "")), actor="operator"
+                    )
+                    self._send_json(200 if row else 404, row or {"error": "unknown cleanup_id"})
                     return
 
                 if path == "/api/task-templates":
