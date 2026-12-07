@@ -605,6 +605,54 @@ class ChannelRouter(ExecutionChannel):
     ) -> ChannelExecutionOutput:
         from xterfusion.execution.tools_spec import META_TOOLS
 
+        if proposal.tool_name in (
+            "shodan_search",
+            "fofa_search",
+            "quake_search",
+            "zoomeye_search",
+            "virustotal_lookup",
+        ):
+            from xterfusion.execution.osint_tools import OSINT_TOOL_NAMES, run_osint_tool
+
+            if proposal.tool_name in OSINT_TOOL_NAMES:
+                try:
+                    result = run_osint_tool(
+                        proposal.tool_name,
+                        dict(proposal.params or {}),
+                        self.store,
+                        scope=effective_scope,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                code = 0 if result.get("ok") else 1
+                return ChannelExecutionOutput(
+                    exit_code=code,
+                    stdout=__import__("json").dumps(result, ensure_ascii=False),
+                    stderr="" if code == 0 else str(result.get("error", ""))[:2000],
+                    duration_ms=1,
+                    node_audit={"channel": "osint", "tool": proposal.tool_name, "executed": code == 0},
+                    scope_denied=bool(result.get("error") == "scope_denied"),
+                )
+
+        if proposal.tool_name in ("webshell_add", "webshell_list", "webshell_exec", "webshell_file", "webshell_remove"):
+            from xterfusion.execution.webshell_tools import WEBSHELL_HANDLERS
+
+            code, out, err = WEBSHELL_HANDLERS[proposal.tool_name](
+                proposal, effective_scope, self.store
+            )
+            return ChannelExecutionOutput(
+                exit_code=int(code),
+                stdout=out,
+                stderr=err,
+                duration_ms=1,
+                node_audit={
+                    "channel": "webshell",
+                    "tool": proposal.tool_name,
+                    "executed": int(code) == 0,
+                },
+                scope_denied=int(code) == 126,
+            )
+
         if proposal.tool_name in ("job_start", "job_status", "job_wait", "job_cancel"):
             return self._run_job_tool(action_id, proposal)
 

@@ -48,12 +48,16 @@ from xterfusion.execution import (
     TrafficRecordingProxy,
     default_pentest_proxy_url,
 )
+from xterfusion.assets import AssetImportService, EnrichEngine, query_assets, list_asset_counts
 from xterfusion.graphs import AssetGraph, CoverageCalculator, ExplorationGraph
 from xterfusion.knowledge import HashingEmbedder, KnowledgeBase
 from xterfusion.harnesses.native import NativeHarness
 from xterfusion.mcp import MCPChannel, MCPManager
+from xterfusion.notify import NotificationService
 from xterfusion.roles import RoleService
 from xterfusion.skills import SkillRegistry
+from xterfusion.execution.osint_tools import ensure_api_keys_schema
+from xterfusion.execution.webshell_tools import ensure_webshell_schema
 from xterfusion.harnesses import (
     ClaudeHarness,
     DSHHarness,
@@ -109,6 +113,9 @@ class XterFusionApp:
 
         self.store = StateStore(self.data_dir / "state.sqlite")
         self.evidence = EvidenceStore(self.store, self.data_dir / "evidence")
+        ensure_webshell_schema(self.store)
+        ensure_api_keys_schema(self.store)
+        self.notify = NotificationService(self.store)
         # P2: skills / roles / knowledge base (offline by default).
         self.skills = SkillRegistry(user_dir=self.data_dir / "skills")
         self.roles = RoleService(self.store)
@@ -127,6 +134,7 @@ class XterFusionApp:
         except Exception:
             self.kb_seed = {}
         self.assets = AssetGraph(self.store)
+        self.asset_import = AssetImportService(self.store, self.assets)
         self.exploration = ExplorationGraph(self.store)
         self.coverage = CoverageCalculator(self.store, self.assets, self.exploration, self.evidence)
         self.llm_runtime = LLMRuntimeManager(self.store)
@@ -173,6 +181,11 @@ class XterFusionApp:
             ca_manager=self.ca_manager,
             mitm_https=True,
             auth_token=os.environ.get("XF_PROXY_AUTH_TOKEN", "").strip(),
+        )
+        self.enrich = EnrichEngine(
+            self.store,
+            self.assets,
+            proxy_url=self.proxy.proxy_url,
         )
         if channel is not None:
             self.base_channel: ExecutionChannel = channel
@@ -284,6 +297,11 @@ class XterFusionApp:
         self.verifier = IndependentVerifier(
             self.store, self.exploration, self.evidence, self.broker
         )
+        # Notification hooks (approval pending, task terminal, verified finding, stage gate).
+        self.broker.notifier = self.notify
+        self.control.notifier = self.notify
+        self.verifier.notifier = self.notify
+        self.campaigns.notifier = self.notify
         self.context = ContextGovernor(self.store, self.exploration, debounce_sec=0.0)
 
         if llm_provider is not None:
@@ -721,6 +739,40 @@ class XterFusionApp:
             ]
         except Exception:
             return []
+
+    def sync_scopesentry(
+        self,
+        project_id: str = "",
+        types: list[str] | None = None,
+        limit: int = 5000,
+    ) -> dict[str, Any]:
+        """Sync assets from the registered ScopeSentry MCP server into the asset graph."""
+        servers = [
+            s
+            for s in self.mcp.list_servers()
+            if "scopesentry" in str(s.get("name", "")).lower()
+        ]
+        if not servers:
+            raise ValueError("ScopeSentry MCP server is not configured")
+        server_id = servers[0]["server_id"]
+        tools = self.mcp.list_tools(server_id=server_id)
+
+        def mcp_call(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            lowered = str(tool_name).lower()
+            matches = [t for t in tools if t["name"].lower() == lowered] or [
+                t for t in tools if lowered in t["name"].lower()
+            ]
+            if not matches:
+                raise ValueError(f"ScopeSentry MCP tool '{tool_name}' not found")
+            result = self.mcp.call_tool(matches[0]["tool_name"], dict(arguments or {}))
+            return {
+                "content": [{"type": "text", "text": result.get("text", "")}],
+                "isError": bool(result.get("is_error")),
+            }
+
+        return self.asset_import.sync_scopesentry(
+            mcp_call, project_id=project_id, types=types, limit=limit
+        )
 
     def close(self) -> None:
         try:

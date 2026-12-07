@@ -41,6 +41,7 @@ class IndependentVerifier:
         self.exploration_graph = exploration_graph
         self.evidence_store = evidence_store
         self.broker = broker
+        self.notifier: Any = None
 
     def verify_finding(
         self,
@@ -397,6 +398,25 @@ class IndependentVerifier:
                 }
             },
         )
+        from xterfusion.notify.hooks import emit_safe
+
+        emit_safe(
+            self.notifier,
+            event_type="finding.verified",
+            severity="high",
+            title=f"发现已验证：{getattr(node, 'title', node.node_id)}",
+            summary=str(reason)[:500],
+            payload={
+                "node_id": node.node_id,
+                "task_id": getattr(node, "task_id", ""),
+                "title": getattr(node, "title", ""),
+                "evidence_hashes": list(evidence_hashes or []),
+                "verifier_session_id": verifier_session,
+            },
+            task_id=str(getattr(node, "task_id", "") or ""),
+            dedupe_key=f"finding:{node.node_id}:verified",
+        )
+
         # If this is a CTF task and a flag was verified, persist verified status onto task ctf_meta
         captured_flag = str(node.payload.get("captured_flag") or "").strip()
         if captured_flag:

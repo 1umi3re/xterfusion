@@ -71,7 +71,9 @@ class MCPClient:
         self._next_id = 1
         self._proc: subprocess.Popen[str] | None = None
         self._reader_thread: threading.Thread | None = None
+        self._stderr_thread: threading.Thread | None = None
         self._lines: "queue.Queue[str]" = queue.Queue()
+        self._stderr_tail: list[str] = []
         self._closed = False
         self._session_id = ""
         self._initialized = False
@@ -135,6 +137,12 @@ class MCPClient:
                     proc.kill()
                 except Exception:
                     pass
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                try:
+                    if stream is not None:
+                        stream.close()
+                except Exception:
+                    pass
 
     # ------------------------------------------------------------------ stdio
     def _start_stdio(self) -> None:
@@ -168,6 +176,21 @@ class MCPClient:
 
         self._reader_thread = threading.Thread(target=_pump, daemon=True)
         self._reader_thread.start()
+
+        def _drain_stderr() -> None:
+            proc2 = self._proc
+            if proc2 is None or proc2.stderr is None:
+                return
+            try:
+                for line in proc2.stderr:
+                    self._stderr_tail.append(line.rstrip())
+                    if len(self._stderr_tail) > 50:
+                        del self._stderr_tail[:10]
+            except Exception:  # noqa: BLE001
+                return
+
+        self._stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        self._stderr_thread.start()
 
     def _stdio_request(self, message: dict[str, Any]) -> dict[str, Any]:
         proc = self._proc

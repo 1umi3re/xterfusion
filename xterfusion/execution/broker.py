@@ -12,7 +12,7 @@ from xterfusion.control.controller import ControlPlane
 from xterfusion.control.resource_governor import ResourceGovernor
 from xterfusion.control.scope import ScopeEnforcer
 from xterfusion.execution.sandbox import ExecutionChannel, ExecutionTimeoutError
-from xterfusion.execution.tools_spec import META_TOOLS, RISK_RANK, ToolRegistry
+from xterfusion.execution.tools_spec import META_TOOLS, RISK_RANK, SCOPE_EXEMPT_TOOLS, ToolRegistry
 from xterfusion.models import (
     ActionProposal,
     ActionResult,
@@ -45,6 +45,7 @@ class ToolBroker:
         self.evidence_store = evidence_store
         self.control_plane = control_plane
         self.approval_engine = approval_engine
+        self.notifier: Any = None
         self.budget_manager = budget_manager
         self.channel = channel
         self.tool_registry = tool_registry or ToolRegistry(store)
@@ -193,7 +194,7 @@ class ToolBroker:
                 )
 
         # 4. Layer-2 Proposal Scope Check (read-only catalog meta-tools have no target)
-        scope_check = None if proposal.tool_name in META_TOOLS else ScopeEnforcer.check_target(
+        scope_check = None if proposal.tool_name in SCOPE_EXEMPT_TOOLS else ScopeEnforcer.check_target(
             effective_scope, proposal.target, proposal.port
         )
         if scope_check is not None and not scope_check.allowed:
@@ -278,6 +279,24 @@ class ToolBroker:
                     "UPDATE actions SET approval_id = ?, updated_at = ? WHERE action_id = ?",
                     (approval["approval_id"], utc_now_iso(), action_id),
                 )
+            from xterfusion.notify.hooks import emit_safe
+
+            emit_safe(
+                self.notifier,
+                event_type="approval.pending",
+                severity="high",
+                title=f"工具审批待决：{proposal.tool_name}",
+                summary=f"target={proposal.target} impact={proposal.estimated_impact}",
+                payload={
+                    "approval_id": approval["approval_id"],
+                    "action_id": action_id,
+                    "tool_name": proposal.tool_name,
+                    "target": proposal.target,
+                    "task_id": proposal.task_id,
+                },
+                task_id=proposal.task_id,
+                dedupe_key=f"approval:{approval['approval_id']}",
+            )
             return ActionResult(
                 action_id=action_id,
                 status=ActionStatus.PENDING_APPROVAL,

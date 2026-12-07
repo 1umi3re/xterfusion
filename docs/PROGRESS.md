@@ -714,3 +714,14 @@
 - **集成**：App 启动即建 schema/seed；`WorkerAgent._inject_task_context` 注入 role/skills/knowledge；bridge prompt 新增 4 键与 3 条规则；Broker 新增任务工具白名单与角色风险上限门（`action_denied_role_policy`）；Web API 新增 skills/roles/knowledge 与建任务 `role_id/skills/tool_allowlist`。
 - **验证**：P2 集成 8 项 + yamlmini 12 项；全量 `python3 -m unittest discover -s tests` 通过；`pnpm --dir frontend build` 通过。
 - **下步**：P1 收尾（前端适配器/MCP 页面、cleanup 强制）、P3 浏览器/OSINT/资产同步/通知/WebShell。
+
+---
+
+### [S68] P3 触达面与运营（Browser / OSINT / Assets / Notify / WebShell）— 已完成（2026-12-07）
+- **Browser MCP**：自带 stdio server（10 工具，http/https-only，Playwright 懒加载）；协议冒烟测试通过（initialize/list/非法 scheme 拒绝）。
+- **OSINT**：5 provider + API Key 保险库 + 限速 + 被动 Scope 门控；Broker Scope 豁免集与 router 集成；72 单测 + 6 集成测试。
+- **Assets**：CSV/JSON/ScopeSentry 导入、来源 CRUD 掩码、EnrichEngine（DNS/HTTP、冷却、Scope fail-closed）、DSL 参数化查询；29 单测 + 集成 Web API 测试。
+- **Notify**：6 渠道、outbox/重试/限速、掩码/目标变更规则/SSRF、事件钩子（审批/任务/Finding/StageGate）；58 单测 + 端到端本地 webhook 投递测试。
+- **WebShell**：add/list/exec/file/remove（掩码、任务隔离、Scope 复核、有界）；25 单测 + Broker 生命周期集成测试。
+- **集成**：App 启动建 notify/assets/osint/webshell schema；Web Server 管理通知 dispatcher；新增 20+ 路由；全量 `unittest discover` 通过、前端构建通过。
+- **下步**：P4（模板/触发/侧问/LLM 记录、Finding 复测、报告格式、企业隔离）、P1/P2/P3 前端页面与 Cleanup 强制。

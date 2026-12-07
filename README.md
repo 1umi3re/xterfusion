@@ -89,6 +89,40 @@ curl -s -X POST http://127.0.0.1:8765/api/mcp/servers   -H 'Content-Type: applic
 - **API**：`GET /api/skills`、`GET /api/skills/{id}?section=`、`POST /api/skills/reload`、`GET/POST /api/roles`、`PATCH/DELETE /api/roles/{id}`、`GET /api/knowledge/{stats,documents,search}`、`POST /api/knowledge/{ingest,reindex}`、`DELETE /api/knowledge/documents/{id}`；`POST /api/tasks` 新增 `role_id`、`skills`、`tool_allowlist` 字段。
 - **测试**：Skills 37、Roles 26、Knowledge 32、P2 集成 8，另有 `test_yamlmini` 12；全部离线可回归。
 
+## 触达面与运营（P3，2026-12-07）
+
+把 Agent 的可达范围扩展到真实浏览器、外网情报、资产台账、通知与后渗透受控通道：
+
+- **Browser MCP（`xterfusion/browser_mcp/server.mjs`）**：自带 stdio MCP server，工具 `browser_open/snapshot/click/fill/press/requests/screenshot/evaluate/cookies/close`；仅允许 http/https、headless Chromium、文本/请求/截图有界；默认不注册，需在 MCP 页或 API 显式添加（要求 Node + Playwright，`XF_PLAYWRIGHT_PATH` 可指定模块路径）。
+- **OSINT（5 家被动情报）**：`shodan_search`/`fofa_search`/`quake_search`/`zoomeye_search`/`virustotal_lookup`，API Key 存 `api_keys`（回显掩码），每 provider 令牌桶限速，结果统一为 `{provider,value,port,title,product,country,url,extra}`；**被动 Scope 门控**：查询中的域名/IP/CIDR 必须逐个通过 Scope，纯自由查询需 `ScopePolicy.allow_passive_osint=true`，否则 `scope_denied`。
+- **资产台账（`xterfusion/assets/`）**：CSV/JSON 导入（表头灵活、坏行收集）、来源 CRUD（config 递归掩码）、ScopeSentry MCP 同步（分页/类型过滤/5000 上限，`app.sync_scopesentry()`）、DNS/HTTP 后台补全 `EnrichEngine`（Scope 门控、冷却、有界队列）、资产 DSL 查询（`field op value AND/OR ()`，参数化 SQL，`GET /api/assets?dsl=`）。
+- **通知（`xterfusion/notify/`）**：6 渠道（钉钉/飞书/企微/Telegram/邮件/Webhook），事件 outbox + 投递记录 + 重试退避（1s/5s/30s，3 次上限）+ 每渠道限速；密钥掩码哨兵、目标地址变更需重输密钥、SSRF 拨号守卫（默认阻断 loopback/link-local，`XF_NOTIFY_ALLOW_LOCAL=1` 例外）、同 host 重定向；事件挂钩：审批待决、任务完成/失败/停止、Finding 验证通过、Stage Gate 待决；Web server 启动时自动启动 dispatcher。
+- **WebShell 管理（`xterfusion/execution/webshell_tools.py`）**：`webshell_add/list/exec/file/remove`（登记、掩码列表、任务隔离、执行前 Scope 复核、命令/文件/响应有界）；默认 `high/ask`，删除/清理默认放行；明确不实现 C2，外部 C2 可通过 MCP 接入。
+- **API**：`GET /api/assets?dsl=&task_id=`、`GET /api/assets/counts`、`GET/POST /api/asset-sources`、`PATCH/DELETE /api/asset-sources/{id}`、`POST /api/assets/import|sync/scopesentry|enrich`、`GET /api/assets/enrich/stats`、`GET /api/osint/keys|POST /api/osint/keys`、`GET/POST /api/notify/channels`、`PATCH/DELETE /api/notify/channels/{id}`、`POST /api/notify/channels/{id}/test`、`GET /api/notify/{meta,events,deliveries}`、`GET /api/webshells`。
+- **测试**：notify 58、assets 29、OSINT 72、webshell 25、browser MCP 1、三类集成 10，共 195 项；全量离线可回归。
+
+### P3 使用提示
+
+```bash
+# 1) 注册浏览器 MCP（需 Node + Playwright + Chromium）
+npm i -g playwright && npx playwright install chromium
+curl -s -X POST http://127.0.0.1:8765/api/mcp/servers -H 'Content-Type: application/json' \
+  -d '{"name":"browser","transport":"stdio","command":"node","args":["'$PWD'/xterfusion/browser_mcp/server.mjs"],"risk_level":"high","default_decision":"ask"}'
+
+# 2) 配置 OSINT Key（回显掩码）
+curl -s -X POST http://127.0.0.1:8765/api/osint/keys -H 'Content-Type: application/json' \
+  -d '{"provider":"shodan","key":"<API_KEY>","rpm":20}'
+
+# 3) 配置通知渠道（示例：webhook）
+curl -s -X POST http://127.0.0.1:8765/api/notify/channels -H 'Content-Type: application/json' \
+  -d '{"kind":"webhook","name":"ops","config":{"url":"https://hooks.example.com/xf","secret":"<hmac>"},"min_severity":"high"}'
+
+# 4) 导入资产并做 DSL 查询
+curl -s -X POST http://127.0.0.1:8765/api/assets/import -H 'Content-Type: application/json' \
+  -d '{"text":"host,ip,port\napp.corp.local,10.0.0.9,443\n","format":"csv"}'
+curl -s 'http://127.0.0.1:8765/api/assets?dsl=value%20contains%20corp.local'
+```
+
 ## 快速开始
 
 ### 1. 查看本机 Harness 与执行通道就绪状态

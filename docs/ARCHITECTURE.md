@@ -186,3 +186,30 @@ tasks.role_id / tasks.skills_json / tasks.tool_allowlist_json
 
 - `tasks` 增量列 `role_id/skills_json/tool_allowlist_json`；`role_templates/kb_*` 由各自 `ensure_schema()` 在 App 启动时建表；角色种子 `INSERT OR IGNORE`，运营编辑保留。
 - 技能包/种子文档均为原创（见 `docs/THIRD_PARTY.md`），未复制参考项目文本；`pyproject.toml` 增加 package-data，保证 wheel 携带 JSON/YAML/MD 资源。
+
+---
+
+## 12. P3 触达面与运营（2026-12-07）
+
+### 12.1 模块
+
+- `xterfusion/browser_mcp/server.mjs`：零依赖 Node stdio MCP server + Playwright（懒加载），10 个 browser_* 工具；http/https-only、文本/请求/截图上限；默认不注册。
+- `xterfusion/execution/osint_tools.py`：`api_keys` 保险库、5 家 provider 客户端、令牌桶限速、结果规范化、被动 Scope 门控（`check_passive_scope`）。
+- `xterfusion/assets/`：`AssetImportService`（CSV/JSON/ScopeSentry + `asset_sources/asset_import_runs`）、`EnrichEngine`（DNS/HTTP 后台补全，Scope 门控+冷却）、`dsl.query_assets`（参数化 SQL）。
+- `xterfusion/notify/`：`channels.py`（6 渠道+掩码/SSRF/签名/重定向）、`render.py`、`service.py`（channels/events/deliveries 三表 + outbox 重试）、`hooks.py`（组件钩子）。
+- `xterfusion/execution/webshell_tools.py`：`webshells` 表 + add/list/exec/file/remove（掩码、任务隔离、Scope 复核、有界 I/O）。
+
+### 12.2 调用链增补
+
+- OSINT：`ToolBroker` 对 `SCOPE_EXEMPT_TOOLS`（META_TOOLS ∪ OSINT_TOOLS）豁免目标 Scope；handler 以 `effective_scope` 执行被动门控并返回 `scope_denied`。角色/工具白名单/风险上限仍适用。
+- WebShell：`ChannelRouter` 直接调用 `WEBSHELL_HANDLERS`（本地 DB + 受控 HTTP），返回 exit 126 时标记 scope_denied。
+- 通知：`ToolBroker`（审批待决）、`ControlPlane.set_task_status`（completed/failed/stopped）、`IndependentVerifier._finalize_verified`、`CampaignManager.request_stage_gate` 通过 `notify.hooks.emit_safe` 异步落库；`WebConsoleServer.start/stop` 管理 dispatcher 线程。
+- 资产：`GET /api/assets?dsl=` 走 `query_assets`；`POST /api/assets/{import,sync/scopesentry,enrich}`；`EnrichEngine` 不自动启动，API 显式 set_scope + start + submit。
+
+### 12.3 安全边界
+
+- OSINT 为被动查询，不向目标发包；主动扫描仍走适配器/PentestChannel。
+- 通知出站：SSRF 拨号守卫、目标变更需重输密钥、密钥掩码、错误脱敏、限速与重试上限。
+- Browser MCP 需要操作员安装 Playwright；它运行在宿主，仅限可信操作员注册；`browser_evaluate` 应保持 ask。
+- WebShell 仅登记/操作已获得的连接；不自动投放、不做凭据爆破；任务结束用 `webshell_remove` 清理。
+- 资产补全 HTTP 探测必须显式设置 Scope，否则 fail-closed。

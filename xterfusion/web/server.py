@@ -22,6 +22,7 @@ from xterfusion.benchmarks import (
     render_m1_markdown,
     render_xbow_markdown,
 )
+from xterfusion.assets import list_asset_counts, query_assets
 from xterfusion.collab import IEASMAdapter
 from xterfusion.ctf import (
     TSecBenchAuthError,
@@ -39,6 +40,7 @@ from xterfusion.eval.task_report import TaskReportBuilder
 from xterfusion.eval.drill_report import DrillReportBuilder
 from xterfusion.execution import DockerSandboxChannel
 from xterfusion.mcp import MCP_PRESETS
+from xterfusion.notify import CHANNEL_KINDS
 from xterfusion.models import (
     DEFAULT_CTF_FLAG_REGEX,
     ApprovalDecision,
@@ -1336,6 +1338,116 @@ class WebConsoleServer:
                     self._send_json(200, role)
                     return
 
+                if path == "/api/assets":
+                    dsl_text = (query.get("dsl", [""])[0] or "").strip()
+                    task_filter = query.get("task_id", [""])[0].strip()
+                    try:
+                        limit = max(1, min(500, int(query.get("limit", ["200"])[0] or 200)))
+                    except ValueError:
+                        limit = 200
+                    if dsl_text:
+                        try:
+                            assets = query_assets(
+                                app.store, dsl_text, task_id=task_filter, limit=limit
+                            )
+                        except ValueError as exc:
+                            self._send_json(400, {"error": str(exc)})
+                            return
+                    else:
+                        rows = app.assets.list_assets()
+                        assets = [
+                            {
+                                "asset_id": r.asset_id,
+                                "asset_type": getattr(r.asset_type, "value", str(r.asset_type)),
+                                "canonical_key": r.canonical_key,
+                                "display_value": r.display_value,
+                                "origins": list(r.origins),
+                                "owner": r.owner,
+                                "attributes": dict(r.attributes),
+                                "version": r.version,
+                                "created_at": r.created_at,
+                                "updated_at": r.updated_at,
+                            }
+                            for r in rows
+                        ][:limit]
+                    self._send_json(200, {"assets": assets, "count": len(assets), "dsl": dsl_text})
+                    return
+
+                if path == "/api/assets/counts":
+                    self._send_json(200, list_asset_counts(app.store))
+                    return
+
+                if path == "/api/asset-sources":
+                    self._send_json(200, {"sources": app.asset_import.list_sources()})
+                    return
+
+                if path == "/api/assets/enrich/stats":
+                    self._send_json(200, app.enrich.stats())
+                    return
+
+                if path == "/api/notify/meta":
+                    self._send_json(
+                        200,
+                        {
+                            "kinds": list(CHANNEL_KINDS),
+                            "severities": ["info", "low", "medium", "high", "critical"],
+                            "event_types": [
+                                "approval.pending",
+                                "task.completed",
+                                "task.failed",
+                                "task.stopped",
+                                "finding.verified",
+                                "stage_gate.pending",
+                                "campaign.report",
+                                "emergency.stop",
+                            ],
+                        },
+                    )
+                    return
+
+                if path == "/api/notify/channels":
+                    self._send_json(200, {"channels": app.notify.list_channels(public=True)})
+                    return
+
+                if path == "/api/notify/deliveries":
+                    self._send_json(
+                        200,
+                        {
+                            "deliveries": app.notify.list_deliveries(
+                                channel_id=query.get("channel_id", [""])[0],
+                                status=query.get("status", [""])[0],
+                                limit=int(query.get("limit", ["50"])[0] or 50),
+                            )
+                        },
+                    )
+                    return
+
+                if path == "/api/notify/events":
+                    self._send_json(
+                        200,
+                        {"events": app.notify.list_events(limit=int(query.get("limit", ["50"])[0] or 50))},
+                    )
+                    return
+
+                if path == "/api/osint/keys":
+                    from xterfusion.execution.osint_tools import list_api_keys
+
+                    self._send_json(200, {"providers": list_api_keys(app.store)})
+                    return
+
+                if path == "/api/webshells":
+                    from xterfusion.execution.webshell_tools import list_webshells
+
+                    task_filter = query.get("task_id", [""])[0].strip()
+                    self._send_json(
+                        200,
+                        {
+                            "webshells": list_webshells(app.store, task_id=task_filter),
+                            "task_id": task_filter,
+                        },
+                    )
+                    return
+
                 if path == "/api/knowledge/stats":
                     self._send_json(200, app.kb.stats())
                     return
@@ -1939,6 +2051,138 @@ class WebConsoleServer:
                         self._send_json(400, {"error": str(exc)})
                         return
                     self._send_json(201, created)
+                    return
+
+                if path == "/api/asset-sources":
+                    ok_p, _ = self._require_perm("resource:manage")
+                    if not ok_p:
+                        return
+                    source = app.asset_import.add_source(
+                        source_id=str(body.get("source_id", "")),
+                        kind=str(body.get("kind", "manual")),
+                        name=str(body.get("name", "")),
+                        config=dict(body.get("config") or {}),
+                        enabled=bool(body.get("enabled", True)),
+                    )
+                    self._send_json(201, source)
+                    return
+
+                if path == "/api/assets/import":
+                    ok_p, _ = self._require_perm("resource:manage")
+                    if not ok_p:
+                        return
+                    try:
+                        if body.get("path"):
+                            result = app.asset_import.import_file(
+                                str(body["path"]),
+                                task_id=str(body.get("task_id", "")),
+                                source=str(body.get("source", "manual")),
+                            )
+                        else:
+                            result = app.asset_import.import_text(
+                                str(body.get("text", "")),
+                                fmt=str(body.get("format", "csv")),
+                                task_id=str(body.get("task_id", "")),
+                                source=str(body.get("source", "manual")),
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(201, result)
+                    return
+
+                if path == "/api/assets/sync/scopesentry":
+                    ok_p, _ = self._require_perm("resource:manage")
+                    if not ok_p:
+                        return
+                    try:
+                        result = app.sync_scopesentry(
+                            project_id=str(body.get("project_id", "")),
+                            types=list(body.get("types") or []),
+                            limit=int(body.get("limit", 5000) or 5000),
+                        )
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(502, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(200, result)
+                    return
+
+                if path == "/api/assets/enrich":
+                    ok_p, _ = self._require_perm("resource:manage")
+                    if not ok_p:
+                        return
+                    scope_dict = body.get("scope")
+                    if scope_dict:
+                        from xterfusion.models import ScopePolicy as _ScopePolicy
+
+                        app.enrich.set_scope(_ScopePolicy.from_dict(scope_dict))
+                    asset_id = str(body.get("asset_id", "")).strip()
+                    if not asset_id and body.get("host"):
+                        found = app.assets.find_by_canonical_key(str(body["host"]).strip().lower())
+                        asset_id = found.asset_id if found is not None else ""
+                    if not asset_id:
+                        self._send_json(400, {"error": "asset_id or host is required"})
+                        return
+                    try:
+                        app.enrich.start()
+                        accepted = app.enrich.submit(asset_id, kind=str(body.get("kind", "auto")))
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(202, {"asset_id": asset_id, "accepted": accepted, **app.enrich.stats()})
+                    return
+
+                if path == "/api/notify/channels":
+                    ok_p, _ = self._require_perm("notify:manage")
+                    if not ok_p:
+                        return
+                    try:
+                        channel = app.notify.add_channel(
+                            kind=str(body.get("kind", "")),
+                            name=str(body.get("name", "")),
+                            config=dict(body.get("config") or {}),
+                            enabled=bool(body.get("enabled", True)),
+                            min_severity=str(body.get("min_severity", "info")),
+                            event_filter=list(body.get("event_filter") or []),
+                            rate_per_min=int(body.get("rate_per_min", 0) or 0),
+                            digest=bool(body.get("digest", False)),
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(201, channel)
+                    return
+
+                if path.startswith("/api/notify/channels/") and path.endswith("/test"):
+                    ok_p, _ = self._require_perm("notify:manage")
+                    if not ok_p:
+                        return
+                    cid = path[len("/api/notify/channels/") : -len("/test")].strip("/")
+                    self._send_json(200, app.notify.test_channel(cid))
+                    return
+
+                if path == "/api/osint/keys":
+                    ok_p, _ = self._require_perm("kb:manage")
+                    if not ok_p:
+                        return
+                    from xterfusion.execution.osint_tools import set_api_key
+
+                    provider = str(body.get("provider", "")).strip().lower()
+                    value = str(body.get("key", "") or body.get("value", ""))
+                    if not provider or not value:
+                        self._send_json(400, {"error": "provider and key are required"})
+                        return
+                    try:
+                        masked = set_api_key(
+                            app.store, provider, value, rpm=int(body.get("rpm", 30) or 30)
+                        )
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(200, {"provider": provider, "masked": masked})
                     return
 
                 if path == "/api/knowledge/ingest":
@@ -2614,6 +2858,41 @@ class WebConsoleServer:
                     self._send_json(200, updated)
                     return
 
+                if path.startswith("/api/asset-sources/"):
+                    ok_p, _ = self._require_perm("resource:manage")
+                    if not ok_p:
+                        return
+                    source_id = path[len("/api/asset-sources/") :].strip("/")
+                    try:
+                        updated_source = app.asset_import.update_source(
+                            source_id,
+                            name=body.get("name"),
+                            kind=body.get("kind"),
+                            config=body.get("config"),
+                            enabled=body.get("enabled"),
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    if updated_source is None:
+                        self._send_json(404, {"error": f"Unknown asset source: {source_id}"})
+                        return
+                    self._send_json(200, updated_source)
+                    return
+
+                if path.startswith("/api/notify/channels/"):
+                    ok_p, _ = self._require_perm("notify:manage")
+                    if not ok_p:
+                        return
+                    channel_id = path[len("/api/notify/channels/") :].strip("/")
+                    try:
+                        updated_channel = app.notify.update_channel(channel_id, body)
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(200, updated_channel)
+                    return
+
                 if path.startswith("/api/roles/"):
                     ok_p, _ = self._require_perm("kb:manage")
                     if not ok_p:
@@ -2909,6 +3188,22 @@ class WebConsoleServer:
                     self._send_json(200 if ok else 404, {"deleted": ok, "node_id": nid})
                     return
 
+                if path.startswith("/api/asset-sources/"):
+                    ok_p, _ = self._require_perm("resource:manage")
+                    if not ok_p:
+                        return
+                    source_id = path[len("/api/asset-sources/") :].strip("/")
+                    self._send_json(200, {"deleted": app.asset_import.delete_source(source_id), "source_id": source_id})
+                    return
+
+                if path.startswith("/api/notify/channels/"):
+                    ok_p, _ = self._require_perm("notify:manage")
+                    if not ok_p:
+                        return
+                    channel_id = path[len("/api/notify/channels/") :].strip("/")
+                    self._send_json(200, {"deleted": app.notify.delete_channel(channel_id), "channel_id": channel_id})
+                    return
+
                 if path.startswith("/api/roles/"):
                     ok_p, _ = self._require_perm("kb:manage")
                     if not ok_p:
@@ -2962,6 +3257,10 @@ class WebConsoleServer:
     def start(self, blocking: bool = False) -> tuple[str, int]:
         if not self.app.proxy.is_running():
             self.app.proxy.start()
+        try:
+            self.app.notify.start_dispatcher(3.0)
+        except Exception:
+            pass
         self._server = _DaemonThreadingHTTPServer((self.host, self.port), self._make_handler())
         self.port = int(self._server.server_address[1])
         if blocking:
@@ -2977,6 +3276,10 @@ class WebConsoleServer:
         return self.host, self.port
 
     def stop(self) -> None:
+        try:
+            self.app.notify.stop_dispatcher()
+        except Exception:
+            pass
         self.jobs.signal_stop()
         self.app.proxy.stop()
         if self._server is not None:

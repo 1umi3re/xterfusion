@@ -68,6 +68,7 @@ class CampaignManager:
     def __init__(self, store: StateStore, control_plane: ControlPlane) -> None:
         self.store = store
         self.control = control_plane
+        self.notifier: Any = None
 
     def create_campaign(
         self,
@@ -239,6 +240,25 @@ class CampaignManager:
                 "unlock_cidrs": unlock_cidrs,
                 "pivot_node_id": pivot_node_id,
             },
+        )
+        from xterfusion.notify.hooks import emit_safe
+
+        emit_safe(
+            self.notifier,
+            event_type="stage_gate.pending",
+            severity="critical",
+            title=f"跨阶段审批待决：{target_stage}",
+            summary=f"zone={target_zone} cidrs={unlock_cidrs} campaign={campaign_id}",
+            payload={
+                "gate_id": gid,
+                "campaign_id": campaign_id,
+                "target_stage": target_stage,
+                "target_zone": target_zone,
+                "unlock_cidrs": list(unlock_cidrs or []),
+                "pivot_node_id": pivot_node_id,
+            },
+            task_id=campaign_id,
+            dedupe_key=f"stage_gate:{gid}",
         )
         return self.get_stage_gate(gid)  # type: ignore[return-value]
 

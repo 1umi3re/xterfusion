@@ -455,3 +455,39 @@
 - [ ] Skills/Roles/Knowledge 前端页面
 - [ ] 在线 embedding 配置 UI（当前默认离线 HashingEmbedder）
 - [ ] 角色模型层级到 Harness 模型选择的实际映射
+
+---
+
+## P3 触达面与运营（2026-12-07）
+
+### P3.1 Browser MCP — 已完成
+- [x] `browser_mcp/server.mjs`（10 工具、http/https-only、懒加载 Playwright）
+- [x] MCP 协议冒烟测试；默认不注册
+- [ ] 前端预览/截图证据联动（下一轮）
+
+### P3.2 OSINT — 已完成
+- [x] Shodan/FOFA/Quake/ZoomEye/VirusTotal + API Key 保险库/限速/规范化
+- [x] 被动 Scope 门控 + Broker 豁免集 + router 集成
+- [x] 72 单测 + 6 集成测试 + `/api/osint/keys`
+
+### P3.3 资产 — 已完成
+- [x] CSV/JSON/ScopeSentry 导入 + 来源 CRUD（掩码）
+- [x] EnrichEngine（DNS/HTTP 补全、冷却、Scope fail-closed）
+- [x] 资产 DSL（AND/OR/括号/操作符）与 `/api/assets`
+- [x] 29 单测 + 集成测试
+
+### P3.4 通知 — 已完成
+- [x] 6 渠道 + outbox/重试/限速 + 掩码/目标变更/SSRF/重定向
+- [x] 事件钩子：审批/任务/Finding/StageGate；Web Server dispatcher
+- [x] 58 单测 + 本地 webhook 端到端
+- [x] `/api/notify/*`
+
+### P3.5 WebShell — 已完成
+- [x] add/list/exec/file/remove + 掩码 + 任务隔离 + Scope 复核
+- [x] 25 单测 + Broker 生命周期集成测试
+- [ ] 前端管理页（下一轮）
+
+### P3 待办（下一轮）
+- [ ] Browser/OSINT/Assets/Notify/WebShell 前端页面
+- [ ] 通知 digest 聚合、邮件/IM 渠道真实联调
+- [ ] 资产补全 HTTPS CA 信任与代理联动

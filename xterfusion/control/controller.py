@@ -38,6 +38,7 @@ class ControlPlane:
         self.coverage = coverage
         self.approval_engine = approval_engine
         self.budget_manager = budget_manager
+        self.notifier: Any = None
 
     def create_task(
         self,
@@ -163,6 +164,19 @@ class ControlPlane:
             event_type="task_status_changed",
             payload={"status": status.value, "reason": reason},
         )
+        if status.value in ("completed", "failed", "stopped"):
+            from xterfusion.notify.hooks import emit_safe
+
+            emit_safe(
+                getattr(self, "notifier", None),
+                event_type=f"task.{status.value}",
+                severity="medium" if status.value == "completed" else "high",
+                title=f"任务{status.value}：{task_id}",
+                summary=reason[:500],
+                payload={"task_id": task_id, "status": status.value, "reason": reason},
+                task_id=task_id,
+                dedupe_key=f"task:{task_id}:{status.value}",
+            )
         return self.get_task(task_id)  # type: ignore[return-value]
 
     def is_execution_allowed(self, task_id: str) -> tuple[bool, str]:
