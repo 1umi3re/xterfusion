@@ -77,6 +77,18 @@ curl -s -X POST http://127.0.0.1:8765/api/mcp/servers   -H 'Content-Type: applic
 
 > 设计参考：CyberStrikeAI（Apache-2.0）的工具目录/技能/MCP 思路与 ARTEX（AGPL-3.0）的审批审计/通知安全设计；当前提交未复制两项目源码，见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)。
 
+## 攻击知识与角色（P2，2026-12-07）
+
+在工具底座之上补齐「怎么打」的知识层，并把它绑定到任务与治理：
+
+- **Skills（24 个内置技能包，`xterfusion/skillpacks/*/SKILL.md`）**：Agent Skills 规范（frontmatter `name/description/metadata.tags/license/allowed-tools`），覆盖 web 注入/SSTI/XSS、auth-JWT-OAuth、SSRF/云元数据、文件上传/LFI/RCE、API/GraphQL/IDOR、WAF/CDN 绕过、HTTP 请求走私、AD、云 IAM、K8s/容器、二进制逆向、移动 APK、取证/隐写、OSINT 攻击面、源码/依赖、Linux/Windows 提权、后渗透/隧道方法、凭据攻击、AI/LLM 应用、红队 OPSEC、验证与报告规范。用户目录 `<data_dir>/skills` 可覆盖/新增，索引注入 ≤2KB，`skill_load` 按章节加载 ≤12KB。
+- **Roles（13 个角色模板，`xterfusion/rolestemplates/*.yaml`）**：默认、信息收集、Web 应用、API、AD、云、容器/K8s、二进制、取证、后渗透、综合漏洞扫描、CTF、报告。角色含 prompt、工具白名单、技能标签、模型层级、`risk_ceiling`、最大轮次；建任务可绑定 `role_id`，Worker 自动注入角色 prompt/工具偏好/技能索引/知识片段。
+- **Knowledge Base / RAG（`xterfusion/knowledge/`）**：md/txt/html/json/csv 入库；Markdown 感知切块（1600/200）；在线 OpenAI 兼容 embedding 或离线确定性 `HashingEmbedder`；FTS5 BM25 + 余弦 RRF 混合检索；15 篇原创种子文档（SQLi/XSS/SSRF/SSTI/XXE/反序列化/JWT/LFI/上传/竞态/AD/云/K8s/源码/验证报告）；`kb_search` 工具与自动 prompt 注入（≤2KB）。
+- **任务级治理（Broker 强制）**：`tasks.role_id / skills_json / tool_allowlist_json` 落库；Broker 在 Spec 校验后、执行前强制「任务工具白名单」与「角色风险上限」两道门（`action_denied_role_policy` 审计），`META_TOOLS`（tool_search/tool_help/skill_list/skill_load/kb_search/job_*）不受白名单影响；风险超限动作在审批前直接拒绝。
+- **Prompt 集成**：bridge prompt 新增 `role` / `skills_index` / `skill_bodies` / `knowledge_snippets` 键与 ROLE/SKILLS/KNOWLEDGE 规则；native 与 pi/dsh/claude 共用同一构造器，注入均有硬上限。
+- **API**：`GET /api/skills`、`GET /api/skills/{id}?section=`、`POST /api/skills/reload`、`GET/POST /api/roles`、`PATCH/DELETE /api/roles/{id}`、`GET /api/knowledge/{stats,documents,search}`、`POST /api/knowledge/{ingest,reindex}`、`DELETE /api/knowledge/documents/{id}`；`POST /api/tasks` 新增 `role_id`、`skills`、`tool_allowlist` 字段。
+- **测试**：Skills 37、Roles 26、Knowledge 32、P2 集成 8，另有 `test_yamlmini` 12；全部离线可回归。
+
 ## 快速开始
 
 ### 1. 查看本机 Harness 与执行通道就绪状态

@@ -1256,6 +1256,10 @@ class WorkerAgent:
         self.planner = planner
         self.evidence_store = evidence_store
         self.finding_aggregator = finding_aggregator or FindingAggregator(store, exploration_graph)
+        # P2 task-scoped prompt context resolvers (wired by XterFusionApp).
+        self.role_resolver: Any = None
+        self.skills_resolver: Any = None
+        self.knowledge_resolver: Any = None
         if harness is None:
             from xterfusion.harnesses.native import NativeHarness
             from xterfusion.runtime.llm import DeterministicRuleProvider
@@ -1272,6 +1276,30 @@ class WorkerAgent:
         else:
             self.harness = harness
         self.fallback_harness = fallback_harness
+
+    def _inject_task_context(self, ctx: Any) -> None:
+        """Attach role prompt, skills index/bodies and KB snippets to the harness context."""
+        try:
+            role = self.role_resolver(ctx.task_id) if self.role_resolver else None
+            if role:
+                ctx.params["role"] = role
+            if self.skills_resolver:
+                skills = self.skills_resolver(ctx.task_id) or {}
+                if skills.get("skills_index"):
+                    ctx.params["skills_index"] = str(skills["skills_index"])[:2000]
+                if skills.get("skill_bodies"):
+                    ctx.params["skill_bodies"] = list(skills["skill_bodies"])[:3]
+            if self.knowledge_resolver:
+                query = " ".join(
+                    str(part)
+                    for part in (ctx.title, ctx.summary, ctx.params.get("target", ""))
+                    if part
+                )
+                snippets = self.knowledge_resolver(ctx.task_id, query) or []
+                if snippets:
+                    ctx.params["knowledge_snippets"] = list(snippets)[:3]
+        except Exception:
+            return
 
     def execute_intent(
         self,
@@ -1329,6 +1357,8 @@ class WorkerAgent:
             remaining_budget=budget_snapshot.to_dict(),
             session_mode_override=session_decision.mode if session_decision.mode != "intent" else "",
         )
+        self._inject_task_context(ctx)
+
         self.store.record_audit(
             task_id=task_id,
             actor=wid,

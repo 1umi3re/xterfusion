@@ -421,3 +421,37 @@
 - [ ] 适配器/MCP 前端页面
 - [ ] MCP stdio 容器隔离执行（当前 host 子进程，仅管理员可注册）
 - [ ] 适配器 CLI（`adapters list|probe`、`mcp list|test`）
+
+---
+
+## P2 攻击知识与角色（2026-12-07）
+
+### P2.1 Skills — 已完成
+- [x] Agent Skills frontmatter/校验/目录扫描/用户覆盖
+- [x] 24 个原创技能包（web/auth/ssrf/ad/cloud/k8s/binary/mobile/forensics/osint/source/privesc/post-exploitation/reporting/ai-llm/opsec）
+- [x] `skill_list` / `skill_load` 工具 + 索引注入
+- [x] 37 项测试
+
+### P2.2 Roles — 已完成
+- [x] 13 个角色模板（默认/信息收集/Web/API/AD/云/K8s/二进制/取证/后渗透/漏洞扫描/CTF/报告）
+- [x] `RoleService` ensure/seed/CRUD，builtin 不可删
+- [x] 建任务 `role_id` 绑定 + Worker prompt/工具/风险注入
+- [x] 26 项测试
+
+### P2.3 Knowledge Base / RAG — 已完成
+- [x] 多格式加载、Markdown 切块、离线/在线 embedding
+- [x] FTS5 + 余弦 RRF 混合检索、来源返回、上限控制
+- [x] 15 篇原创种子文档 + `kb_search` + 自动注入
+- [x] 32 项测试
+
+### P2.4 治理与集成 — 已完成
+- [x] `tasks.role_id/skills_json/tool_allowlist_json` 迁移
+- [x] Broker 任务工具白名单 + 角色风险上限门
+- [x] bridge prompt role/skills/knowledge 键与规则
+- [x] Web API（skills/roles/knowledge + 建任务字段）
+- [x] 8 项 P2 集成测试
+
+### P2 待办（下一轮）
+- [ ] Skills/Roles/Knowledge 前端页面
+- [ ] 在线 embedding 配置 UI（当前默认离线 HashingEmbedder）
+- [ ] 角色模型层级到 Harness 模型选择的实际映射

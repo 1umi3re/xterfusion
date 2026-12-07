@@ -12,7 +12,7 @@ from xterfusion.control.controller import ControlPlane
 from xterfusion.control.resource_governor import ResourceGovernor
 from xterfusion.control.scope import ScopeEnforcer
 from xterfusion.execution.sandbox import ExecutionChannel, ExecutionTimeoutError
-from xterfusion.execution.tools_spec import META_TOOLS, ToolRegistry
+from xterfusion.execution.tools_spec import META_TOOLS, RISK_RANK, ToolRegistry
 from xterfusion.models import (
     ActionProposal,
     ActionResult,
@@ -122,6 +122,28 @@ class ToolBroker:
             )
             self.resource_governor.record_violation(proposal.task_id, spec_val.reason, self.control_plane)
             return ActionResult(action_id=action_id, status=ActionStatus.DENIED, reason=spec_val.reason)
+
+        # 2.55 Task-scoped role ceiling + per-task tool allowlist (P2 governance)
+        gate_ok, gate_reason = self._task_role_gate(proposal, spec_val.effective_impact)
+        if not gate_ok:
+            action_id = self._persist_action(
+                proposal=proposal,
+                effective_scope=effective_scope,
+                status=ActionStatus.DENIED,
+                reason=gate_reason,
+                explanation=call_explanation,
+            )
+            self.store.record_audit(
+                task_id=proposal.task_id,
+                actor="tool_broker",
+                event_type="action_denied_role_policy",
+                payload={
+                    "action_id": action_id,
+                    "tool_name": proposal.tool_name,
+                    "reason": gate_reason,
+                },
+            )
+            return ActionResult(action_id=action_id, status=ActionStatus.DENIED, reason=gate_reason)
 
         # 2.6 Resource Quota, Concurrency & Global Emergency Kill-Switch Gate
         tool_rpm = int(spec_val.spec["rate_limit_rpm"]) if spec_val.spec else 120
@@ -321,6 +343,44 @@ class ToolBroker:
             payload=payload,
         )
         return ActionResult(action_id=action_id, status=ActionStatus.DENIED, reason=reason)
+
+    def _task_role_gate(
+        self, proposal: ActionProposal, effective_impact: str
+    ) -> tuple[bool, str]:
+        """Enforce per-task role risk ceiling and tool allowlist before any execution."""
+        if proposal.tool_name in META_TOOLS or proposal.tool_name == "job_start":
+            return True, ""
+        row = self.store.fetchone(
+            "SELECT role_id, tool_allowlist_json FROM tasks WHERE task_id = ?",
+            (proposal.task_id,),
+        )
+        if row is None:
+            return True, ""
+        try:
+            allowlist = json.loads(row.get("tool_allowlist_json") or "[]")
+        except (TypeError, ValueError):
+            allowlist = []
+        if isinstance(allowlist, list) and allowlist:
+            if proposal.tool_name not in {str(x) for x in allowlist}:
+                return (
+                    False,
+                    f"任务工具白名单不允许工具 '{proposal.tool_name}'。",
+                )
+        role_id = str(row.get("role_id") or "").strip()
+        if role_id:
+            role = self.store.fetchone(
+                "SELECT risk_ceiling FROM role_templates WHERE role_id = ?", (role_id,)
+            )
+            if role is not None:
+                ceiling = str(role.get("risk_ceiling") or "high").lower()
+                impact_rank = RISK_RANK.get(str(effective_impact).lower(), 1)
+                ceiling_rank = RISK_RANK.get(ceiling, 3)
+                if impact_rank > ceiling_rank:
+                    return (
+                        False,
+                        f"角色 '{role_id}' 的风险上限为 {ceiling}，动作风险 {effective_impact} 超限。",
+                    )
+        return True, ""
 
     def resume_approved_action(self, action_id: str) -> ActionResult:
         """Resume or finalize an action waiting on human approval."""

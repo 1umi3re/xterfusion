@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     scope_json TEXT NOT NULL,
     status TEXT NOT NULL,
     stop_reason TEXT NOT NULL DEFAULT '',
+    role_id TEXT NOT NULL DEFAULT '',
+    skills_json TEXT NOT NULL DEFAULT '[]',
+    tool_allowlist_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -585,8 +588,7 @@ CREATE TABLE IF NOT EXISTS async_jobs (
     created_at TEXT NOT NULL,
     started_at TEXT NOT NULL DEFAULT '',
     finished_at TEXT NOT NULL DEFAULT '',
-    updated_at TEXT NOT NULL,
-    FOREIGN KEY(task_id) REFERENCES tasks(task_id)
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS resource_policies (
@@ -871,6 +873,9 @@ class StateStore:
             ("tool_specs", "user_modified", "INTEGER NOT NULL DEFAULT 0"),
             ("tool_specs", "execution_mode", "TEXT NOT NULL DEFAULT 'sync'"),
             ("tool_specs", "adapter_meta_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("tasks", "role_id", "TEXT NOT NULL DEFAULT ''"),
+            ("tasks", "skills_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("tasks", "tool_allowlist_json", "TEXT NOT NULL DEFAULT '[]'"),
         ]
         for table, col, col_def in migrations:
             cols = {

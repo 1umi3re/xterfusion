@@ -22,6 +22,7 @@ from .tools_spec import (
     render_tool_index,
 )
 from .adapters import AdapterExecutor
+from .jobs import AsyncJobManager, JOB_TOOLS
 from .pentest_channel import PentestChannel, default_pentest_proxy_url
 from .artifact_tools import (
     NEW_TOOL_NAMES,
@@ -36,6 +37,8 @@ from .artifact_tools import (
 
 __all__ = [
     "AdapterExecutor",
+    "AsyncJobManager",
+    "JOB_TOOLS",
     "PentestChannel",
     "default_pentest_proxy_url",
     "ToolBroker",

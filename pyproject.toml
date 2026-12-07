@@ -15,3 +15,15 @@ xterfusion = "xterfusion.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["xterfusion*"]
+
+[tool.setuptools.package-data]
+xterfusion = [
+    "toolpacks/adapters/*.json",
+    "toolpacks/wordlists/*.txt",
+    "skillpacks/*/SKILL.md",
+    "skillpacks/*/reference*.md",
+    "skillpacks/*/references/*",
+    "skillpacks/*/scripts/*",
+    "rolestemplates/*.yaml",
+    "knowledge/seed/*.md",
+]

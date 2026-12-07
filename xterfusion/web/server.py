@@ -1288,6 +1288,72 @@ class WebConsoleServer:
                     )
                     return
 
+                if path == "/api/skills":
+                    self._send_json(
+                        200,
+                        {
+                            "skills": [s.to_dict() for s in app.skills.list()],
+                            "errors": list(app.skills.errors),
+                            "total": len(app.skills),
+                        },
+                    )
+                    return
+
+                if path.startswith("/api/skills/") and path != "/api/skills/reload":
+                    skill_id = path[len("/api/skills/") :].strip("/")
+                    try:
+                        loaded = app.skills.load(
+                            skill_id,
+                            section=query.get("section", [""])[0].strip() or None,
+                            max_chars=int(query.get("max_chars", ["12000"])[0] or 12000),
+                        )
+                    except KeyError:
+                        self._send_json(404, {"error": f"Unknown skill: {skill_id}"})
+                        return
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(200, loaded)
+                    return
+
+                if path == "/api/roles":
+                    self._send_json(
+                        200,
+                        {
+                            "roles": app.roles.list_roles(),
+                            "tiers": ["fast", "standard", "strong"],
+                            "ceilings": ["low", "medium", "high", "critical"],
+                        },
+                    )
+                    return
+
+                if path.startswith("/api/roles/"):
+                    role_id = path[len("/api/roles/") :].strip("/")
+                    role = app.roles.get(role_id)
+                    if role is None:
+                        self._send_json(404, {"error": f"Unknown role: {role_id}"})
+                        return
+                    self._send_json(200, role)
+                    return
+
+                if path == "/api/knowledge/stats":
+                    self._send_json(200, app.kb.stats())
+                    return
+
+                if path == "/api/knowledge/documents":
+                    self._send_json(200, {"documents": app.kb.list_documents()})
+                    return
+
+                if path == "/api/knowledge/search":
+                    q = (query.get("q") or query.get("query") or [""])[0].strip()
+                    if not q:
+                        self._send_json(400, {"error": "q is required"})
+                        return
+                    top_k = int(query.get("top_k", ["5"])[0] or 5)
+                    results = app.kb.search(q, top_k=max(1, min(10, top_k)))
+                    self._send_json(200, {"query": q, "total": len(results), "results": results})
+                    return
+
                 if path == "/api/scripts":
                     tid_f = query.get("task_id", [""])[0].strip() or None
                     self._send_json(200, {"scripts": app.script_vcs.list_scripts(task_id=tid_f)})
@@ -1361,6 +1427,27 @@ class WebConsoleServer:
                     self._send_json(200, {"jobs": server_ref.jobs.list_jobs()})
                     return
 
+                if path == "/api/async-jobs":
+                    task_filter = query.get("task_id", [""])[0].strip()
+                    limit = query.get("limit", ["50"])[0]
+                    try:
+                        limit_i = max(1, min(200, int(limit)))
+                    except ValueError:
+                        limit_i = 50
+                    self._send_json(
+                        200, {"jobs": app.jobs.list(task_id=task_filter, limit=limit_i)}
+                    )
+                    return
+
+                if path.startswith("/api/async-jobs/") and not path.endswith("/cancel"):
+                    job_id = path[len("/api/async-jobs/") :].strip("/")
+                    job = app.jobs.status(job_id)
+                    if job is None:
+                        self._send_json(404, {"error": f"Unknown async job: {job_id}"})
+                        return
+                    self._send_json(200, job)
+                    return
+
                 self._send_json(404, {"error": f"Route not found: {path}"})
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1377,6 +1464,30 @@ class WebConsoleServer:
                     scope = ScopePolicy.from_dict(scope_dict)
                     task = app.control.create_task(name=name, raw_goal=raw_goal, scope=scope)
                     tid = task["task_id"]
+                    role_id = str(body.get("role_id", "")).strip()
+                    if role_id and app.roles.get(role_id) is None:
+                        app.control.delete_task(tid)
+                        self._send_json(400, {"error": f"Unknown role: {role_id}"})
+                        return
+                    skill_ids = [str(x) for x in (body.get("skills") or [])]
+                    unknown_skills = [sid for sid in skill_ids if app.skills.get(sid) is None]
+                    if unknown_skills:
+                        app.control.delete_task(tid)
+                        self._send_json(400, {"error": f"Unknown skills: {unknown_skills}"})
+                        return
+                    allowlist = [str(x) for x in (body.get("tool_allowlist") or [])]
+                    with app.store.transaction() as conn:
+                        conn.execute(
+                            "UPDATE tasks SET role_id = ?, skills_json = ?, tool_allowlist_json = ?, "
+                            "updated_at = ? WHERE task_id = ?",
+                            (
+                                role_id,
+                                json.dumps(skill_ids, ensure_ascii=False),
+                                json.dumps(allowlist, ensure_ascii=False),
+                                utc_now_iso(),
+                                tid,
+                            ),
+                        )
                     if body.get("import_ieasm"):
                         ie = app.collab.submit(
                             CollabTaskRequest(
@@ -1800,6 +1911,61 @@ class WebConsoleServer:
                         )
                         results[spec.name] = probe
                     self._send_json(200, {"probed": len(results), "results": results})
+                    return
+
+                if path.startswith("/api/async-jobs/") and path.endswith("/cancel"):
+                    ok_p, _ = self._require_perm("task:manage")
+                    if not ok_p:
+                        return
+                    job_id = path[len("/api/async-jobs/") : -len("/cancel")].strip("/")
+                    self._send_json(200, app.jobs.cancel(job_id))
+                    return
+
+                if path == "/api/skills/reload":
+                    ok_p, _ = self._require_perm("kb:manage")
+                    if not ok_p:
+                        return
+                    count = app.skills.reload()
+                    self._send_json(200, {"reloaded": count, "errors": list(app.skills.errors)})
+                    return
+
+                if path == "/api/roles":
+                    ok_p, _ = self._require_perm("kb:manage")
+                    if not ok_p:
+                        return
+                    try:
+                        created = app.roles.create(body)
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(201, created)
+                    return
+
+                if path == "/api/knowledge/ingest":
+                    ok_p, _ = self._require_perm("kb:manage")
+                    if not ok_p:
+                        return
+                    try:
+                        if body.get("path"):
+                            result = app.kb.ingest_path(str(body["path"]), allow_outside_root=True)
+                        else:
+                            result = app.kb.ingest_text(
+                                title=str(body.get("title", "")).strip() or "Untitled",
+                                text=str(body.get("text", "")),
+                                category=str(body.get("category", "")),
+                                tags=list(body.get("tags") or []),
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(201, result)
+                    return
+
+                if path == "/api/knowledge/reindex":
+                    ok_p, _ = self._require_perm("kb:manage")
+                    if not ok_p:
+                        return
+                    self._send_json(200, app.kb.reindex())
                     return
 
                 if path == "/api/mcp/servers":
@@ -2448,6 +2614,22 @@ class WebConsoleServer:
                     self._send_json(200, updated)
                     return
 
+                if path.startswith("/api/roles/"):
+                    ok_p, _ = self._require_perm("kb:manage")
+                    if not ok_p:
+                        return
+                    role_id = path[len("/api/roles/") :].strip("/")
+                    try:
+                        updated_role = app.roles.update(role_id, body)
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    if updated_role is None:
+                        self._send_json(404, {"error": f"Unknown role: {role_id}"})
+                        return
+                    self._send_json(200, updated_role)
+                    return
+
                 if path.startswith("/api/mcp/servers/"):
                     ok_p, _ = self._require_perm("mcp:manage")
                     if not ok_p:
@@ -2725,6 +2907,27 @@ class WebConsoleServer:
                         cur = conn.execute("DELETE FROM managed_nodes WHERE node_id = ?", (nid,))
                         ok = cur.rowcount > 0
                     self._send_json(200 if ok else 404, {"deleted": ok, "node_id": nid})
+                    return
+
+                if path.startswith("/api/roles/"):
+                    ok_p, _ = self._require_perm("kb:manage")
+                    if not ok_p:
+                        return
+                    role_id = path[len("/api/roles/") :].strip("/")
+                    try:
+                        deleted = app.roles.delete(role_id)
+                    except ValueError as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                    self._send_json(200 if deleted else 404, {"deleted": deleted, "role_id": role_id})
+                    return
+
+                if path.startswith("/api/knowledge/documents/"):
+                    ok_p, _ = self._require_perm("kb:manage")
+                    if not ok_p:
+                        return
+                    doc_id = path[len("/api/knowledge/documents/") :].strip("/")
+                    self._send_json(200, {"deleted": app.kb.delete_document(doc_id), "doc_id": doc_id})
                     return
 
                 if path.startswith("/api/mcp/servers/"):

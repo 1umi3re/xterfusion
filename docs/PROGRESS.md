@@ -704,3 +704,13 @@
 - **镜像/文档**：`docker/Dockerfile.pentest`、`scripts/build_pentest_image.sh`、内置 common 词表；README/ARCHITECTURE/THIRD_PARTY 更新。
 - **验证**：新增 6 个测试文件共 110 项；全量 `python3 -m unittest discover -s tests` 回归通过（详见提交说明）。
 - **下步**：P1 作业管理器（background 执行/取消/孤儿回收）、适配器/MCP 前端页面、P2 Skills/Roles/KB。
+
+---
+
+### [S67] P2 攻击知识与角色（Skills / Roles / KB）— 已完成（2026-12-07）
+- **Skills**：24 个原创技能包 + `SkillRegistry`（索引/检索/按章节加载/用户覆盖）+ 37 项测试；`skill_list`/`skill_load` 元工具接入 Broker。
+- **Roles**：13 个角色模板 + `RoleService`（ensure/seed/CRUD/只收不扩）+ 26 项测试；任务 `role_id` 绑定，角色 prompt/工具白名单/risk_ceiling/技能标签注入 Worker。
+- **Knowledge**：md/txt/html/json/csv 入库、离线 HashingEmbedder/在线 OpenAI embedding、FTS5+余弦 RRF、15 篇原创种子、`kb_search` 工具与自动注入 + 32 项测试。
+- **集成**：App 启动即建 schema/seed；`WorkerAgent._inject_task_context` 注入 role/skills/knowledge；bridge prompt 新增 4 键与 3 条规则；Broker 新增任务工具白名单与角色风险上限门（`action_denied_role_policy`）；Web API 新增 skills/roles/knowledge 与建任务 `role_id/skills/tool_allowlist`。
+- **验证**：P2 集成 8 项 + yamlmini 12 项；全量 `python3 -m unittest discover -s tests` 通过；`pnpm --dir frontend build` 通过。
+- **下步**：P1 收尾（前端适配器/MCP 页面、cleanup 强制）、P3 浏览器/OSINT/资产同步/通知/WebShell。

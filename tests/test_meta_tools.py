@@ -46,7 +46,7 @@ class TestMetaSpecs(unittest.TestCase):
     def test_meta_specs_seeded_and_allowed(self) -> None:
         names = {s["tool_name"] for s in DEFAULT_TOOL_SPECS}
         self.assertTrue({"tool_search", "tool_help"}.issubset(names))
-        self.assertEqual(META_TOOLS, {"tool_search", "tool_help"})
+        self.assertTrue({"tool_search", "tool_help"}.issubset(META_TOOLS))
         for spec in DEFAULT_TOOL_SPECS:
             if spec["tool_name"] in META_TOOLS:
                 self.assertEqual(spec["default_decision"], "allow")

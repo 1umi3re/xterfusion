@@ -359,6 +359,9 @@ class ChannelRouter(ExecutionChannel):
         default_worker_node_id: str = "",
         adapter_executor: Any = None,
         mcp_channel: Any = None,
+        jobs: Any = None,
+        skills: Any = None,
+        knowledge: Any = None,
     ) -> None:
         self.store = store
         self.default_channel = default_channel
@@ -368,6 +371,9 @@ class ChannelRouter(ExecutionChannel):
         self.default_worker_node_id = default_worker_node_id.strip()
         self.adapter_executor = adapter_executor
         self.mcp_channel = mcp_channel
+        self.jobs = jobs
+        self.skills = skills
+        self.knowledge = knowledge
 
     def register_node(
         self,
@@ -599,6 +605,12 @@ class ChannelRouter(ExecutionChannel):
     ) -> ChannelExecutionOutput:
         from xterfusion.execution.tools_spec import META_TOOLS
 
+        if proposal.tool_name in ("job_start", "job_status", "job_wait", "job_cancel"):
+            return self._run_job_tool(action_id, proposal)
+
+        if proposal.tool_name in ("skill_list", "skill_load", "kb_search"):
+            return self._run_knowledge_tool(action_id, proposal)
+
         if proposal.tool_name in META_TOOLS:
             return self._run_meta_tool(action_id, proposal)
 
@@ -725,6 +737,141 @@ class ChannelRouter(ExecutionChannel):
             self._ingest_remote_traffic(proposal.task_id, action_id, out_res)
             return out_res
         return self.default_channel.execute(action_id, proposal, effective_scope)
+
+    # ---------------------------------------------------------- skill/kb tools
+    def _run_knowledge_tool(
+        self,
+        action_id: str,
+        proposal: ActionProposal,
+    ) -> ChannelExecutionOutput:
+        import json as _json
+        import time as _time
+
+        started = _time.monotonic()
+
+        def _out(payload: dict[str, Any], code: int = 0) -> ChannelExecutionOutput:
+            return ChannelExecutionOutput(
+                exit_code=code,
+                stdout=_json.dumps(payload, ensure_ascii=False),
+                stderr="" if code == 0 else str(payload.get("error", ""))[:2000],
+                duration_ms=max(1, int((_time.monotonic() - started) * 1000)),
+                node_audit={"channel": "meta", "tool": proposal.tool_name},
+            )
+
+        params = dict(proposal.params or {})
+        if proposal.tool_name == "skill_list":
+            if self.skills is None:
+                return _out({"error": "skill registry is not configured"}, 1)
+            tags = params.get("tags") or []
+            if isinstance(tags, str):
+                tags = [t.strip() for t in tags.split(",") if t.strip()]
+            try:
+                limit = int(params.get("limit", 20) or 20)
+            except (TypeError, ValueError):
+                limit = 20
+            limit = max(1, min(50, limit))
+            skills = self.skills.list(tags=tags or None)
+            return _out(
+                {
+                    "total": len(skills),
+                    "returned": len(skills[:limit]),
+                    "skills": [s.to_dict() for s in skills[:limit]],
+                    "hint": "Call skill_load(skill_id=...) for the full playbook.",
+                }
+            )
+        if proposal.tool_name == "skill_load":
+            if self.skills is None:
+                return _out({"error": "skill registry is not configured"}, 1)
+            skill_id = str(params.get("skill_id", "")).strip()
+            if not skill_id:
+                return _out({"error": "skill_id is required"}, 1)
+            try:
+                max_chars = int(params.get("max_chars", 12000) or 12000)
+            except (TypeError, ValueError):
+                max_chars = 12000
+            max_chars = max(1000, min(24000, max_chars))
+            try:
+                loaded = self.skills.load(
+                    skill_id,
+                    section=str(params.get("section", "") or "") or None,
+                    max_chars=max_chars,
+                )
+            except KeyError:
+                return _out({"error": f"unknown skill '{skill_id}'"}, 1)
+            return _out(loaded)
+        # kb_search
+        if self.knowledge is None:
+            return _out({"error": "knowledge base is not configured"}, 1)
+        query = str(params.get("query", "")).strip()
+        if not query:
+            return _out({"error": "query is required"}, 1)
+        try:
+            top_k = int(params.get("top_k", 5) or 5)
+        except (TypeError, ValueError):
+            top_k = 5
+        try:
+            max_chars = int(params.get("max_chars", 6000) or 6000)
+        except (TypeError, ValueError):
+            max_chars = 6000
+        try:
+            results = self.knowledge.search(
+                query, top_k=max(1, min(10, top_k)), max_chars=max(500, min(20000, max_chars))
+            )
+        except Exception as exc:  # noqa: BLE001
+            return _out({"error": f"knowledge search failed: {type(exc).__name__}: {exc}"}, 1)
+        return _out({"query": query, "total": len(results), "results": results})
+
+    # --------------------------------------------------------------- job tools
+    def _run_job_tool(
+        self,
+        action_id: str,
+        proposal: ActionProposal,
+    ) -> ChannelExecutionOutput:
+        import json as _json
+        import time as _time
+
+        started = _time.monotonic()
+
+        def _out(payload: dict[str, Any], code: int = 0) -> ChannelExecutionOutput:
+            return ChannelExecutionOutput(
+                exit_code=code,
+                stdout=_json.dumps(payload, ensure_ascii=False),
+                stderr="" if code == 0 else str(payload.get("error", ""))[:2000],
+                duration_ms=max(1, int((_time.monotonic() - started) * 1000)),
+                node_audit={"channel": "job", "tool": proposal.tool_name},
+            )
+
+        if self.jobs is None:
+            return _out({"error": "async job manager is not configured"}, 1)
+        params = dict(proposal.params or {})
+        if proposal.tool_name == "job_start":
+            try:
+                job = self.jobs.start(
+                    task_id=proposal.task_id,
+                    intent_id=proposal.intent_id,
+                    worker_id=proposal.worker_id,
+                    tool_name=str(params.get("tool_name", "")),
+                    target=proposal.target,
+                    port=proposal.port,
+                    params=params.get("params") or {},
+                    rationale=proposal.rationale or "",
+                    estimated_impact=str(params.get("estimated_impact") or proposal.estimated_impact or "medium"),
+                    timeout_sec=float(params.get("timeout_sec") or 600.0),
+                )
+            except ValueError as exc:
+                return _out({"error": str(exc)}, 1)
+            return _out(job)
+        job_id = str(params.get("job_id", "")).strip()
+        if not job_id:
+            return _out({"error": "job_id is required"}, 1)
+        if proposal.tool_name == "job_status":
+            job = self.jobs.status(job_id)
+            return _out(job or {"error": f"unknown job '{job_id}'"}, 0 if job else 1)
+        if proposal.tool_name == "job_wait":
+            job = self.jobs.wait(job_id, float(params.get("timeout_sec") or 30.0))
+            return _out(job or {"error": f"unknown job '{job_id}'"}, 0 if job else 1)
+        result = self.jobs.cancel(job_id)
+        return _out(result, 0 if result.get("cancelled") or result.get("status") in ("completed", "failed", "denied", "unknown", "orphaned") else 1)
 
     # ------------------------------------------------------------- meta tools
     def _run_meta_tool(

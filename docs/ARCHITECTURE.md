@@ -153,3 +153,36 @@ ActionProposal
 
 - `tool_specs` 新增 `source/spec_hash/user_modified/execution_mode/adapter_meta_json` 列（增量迁移）；内置/适配器 spec 采用 hash 感知 upsert，运营 PATCH 后 `user_modified=1` 永不被覆盖。
 - 新表 `tool_adapters`、`mcp_servers`、`mcp_tools`、`async_jobs`（预留）。
+
+---
+
+## 11. P2 攻击知识与角色（2026-12-07）
+
+### 11.1 模块
+
+- `xterfusion/skills/`：Agent Skills 规范解析（复用 `xterfusion/yamlmini.py`）、目录扫描、索引/检索、按章节加载、文件元数据；`xterfusion/skillpacks/` 24 个原创技能包。
+- `xterfusion/roles/`：`RoleService` + `ROLE_SCHEMA_SQL`（自有 `ensure_schema`）、`load_role_templates`；`xterfusion/rolestemplates/` 13 个角色 YAML。
+- `xterfusion/knowledge/`：`chunker`、`loaders`、`embed`（Hashing/OpenAI）、`index`（`kb_documents/kb_chunks/kb_fts` 自有 `ensure_schema`）、`seed/` 15 篇原创文档。
+- `xterfusion/yamlmini.py`：零依赖 YAML 子集解析（frontmatter、块标量、嵌套 map/list），供 skills/roles 共用。
+
+### 11.2 任务作用域注入链
+
+```
+tasks.role_id / tasks.skills_json / tasks.tool_allowlist_json
+  → XterFusionApp.resolve_task_role / resolve_task_skills / resolve_task_knowledge
+    → WorkerAgent._inject_task_context(ctx)
+      → ctx.params: role{...}, skills_index, skill_bodies, knowledge_snippets
+        → build_harness_bridge_prompt payload (all harnesses)
+```
+
+### 11.3 治理门（Broker 2.55）
+
+- `_task_role_gate(proposal, effective_impact)` 在 ToolSpec 校验之后、资源配额/Scope/审批之前执行：
+  - 任务 `tool_allowlist_json` 非空且工具不在其中 → DENY（`action_denied_role_policy`）；`META_TOOLS` 与 `job_start` 例外（job 子动作仍单独过门）。
+  - 任务绑定角色时读取 `role_templates.risk_ceiling`，`effective_impact` 高于上限 → DENY。
+- 读工具 `skill_list/skill_load/kb_search` 为只读元工具：Broker 目标 Scope 豁免、仍走预算/证据/审计；由 `ChannelRouter._run_knowledge_tool` 处理。
+
+### 11.4 迁移与内容策略
+
+- `tasks` 增量列 `role_id/skills_json/tool_allowlist_json`；`role_templates/kb_*` 由各自 `ensure_schema()` 在 App 启动时建表；角色种子 `INSERT OR IGNORE`，运营编辑保留。
+- 技能包/种子文档均为原创（见 `docs/THIRD_PARTY.md`），未复制参考项目文本；`pyproject.toml` 增加 package-data，保证 wheel 携带 JSON/YAML/MD 资源。

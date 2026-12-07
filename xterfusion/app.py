@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import threading
@@ -33,6 +34,7 @@ from xterfusion.control import (
 )
 from xterfusion.execution import (
     AdapterExecutor,
+    AsyncJobManager,
     ChannelRouter,
     DockerSandboxChannel,
     ExecutionChannel,
@@ -47,8 +49,11 @@ from xterfusion.execution import (
     default_pentest_proxy_url,
 )
 from xterfusion.graphs import AssetGraph, CoverageCalculator, ExplorationGraph
+from xterfusion.knowledge import HashingEmbedder, KnowledgeBase
 from xterfusion.harnesses.native import NativeHarness
 from xterfusion.mcp import MCPChannel, MCPManager
+from xterfusion.roles import RoleService
+from xterfusion.skills import SkillRegistry
 from xterfusion.harnesses import (
     ClaudeHarness,
     DSHHarness,
@@ -104,6 +109,23 @@ class XterFusionApp:
 
         self.store = StateStore(self.data_dir / "state.sqlite")
         self.evidence = EvidenceStore(self.store, self.data_dir / "evidence")
+        # P2: skills / roles / knowledge base (offline by default).
+        self.skills = SkillRegistry(user_dir=self.data_dir / "skills")
+        self.roles = RoleService(self.store)
+        self.roles.ensure_schema()
+        self.role_seed = self.roles.seed_builtin()
+        self.kb = KnowledgeBase(
+            self.store,
+            self.data_dir / "knowledge",
+            embedder=HashingEmbedder(),
+        )
+        self.kb.ensure_schema()
+        self.kb_seed: dict[str, Any] = {}
+        try:
+            if int(self.kb.stats().get("documents", 0)) == 0:
+                self.kb_seed = self.kb.ingest_seed()
+        except Exception:
+            self.kb_seed = {}
         self.assets = AssetGraph(self.store)
         self.exploration = ExplorationGraph(self.store)
         self.coverage = CoverageCalculator(self.store, self.assets, self.exploration, self.evidence)
@@ -212,6 +234,8 @@ class XterFusionApp:
             default_worker_node_id=os.environ.get("XF_DEFAULT_WORKER_NODE_ID", "").strip(),
             adapter_executor=self.adapter_executor,
             mcp_channel=self.mcp_channel,
+            skills=self.skills,
+            knowledge=self.kb,
         )
         # Auto-register isolated CTF worker container if configured via environment (docker-compose.ctf.yml)
         ctf_worker_url = os.environ.get("XF_CTF_WORKER_URL", "").strip()
@@ -249,6 +273,14 @@ class XterFusionApp:
             tool_registry=self.tool_registry,
             resource_governor=self.resource_governor,
         )
+        self.jobs = AsyncJobManager(self.store, self.broker)
+        try:
+            self.jobs.reconcile_orphans()
+        except Exception:
+            pass
+        if hasattr(self.channel_router, "jobs"):
+            self.channel_router.jobs = self.jobs
+
         self.verifier = IndependentVerifier(
             self.store, self.exploration, self.evidence, self.broker
         )
@@ -358,6 +390,10 @@ class XterFusionApp:
                 else None
             ),
         )
+        # P2 task-scoped context resolvers (role prompt, skills index/bodies, KB snippets).
+        self.worker_agent.role_resolver = self.resolve_task_role
+        self.worker_agent.skills_resolver = self.resolve_task_skills
+        self.worker_agent.knowledge_resolver = self.resolve_task_knowledge
         self.orchestrator = Orchestrator(
             self.store,
             self.assets,
@@ -568,6 +604,128 @@ class XterFusionApp:
             "harnesses": self.harnesses.list_availability(),
         }
 
+    # ------------------------------------------------------------------ P2 resolvers
+    ROLE_SKILL_TAG_ALIASES: dict[str, tuple[str, ...]] = {
+        "k8s": ("kubernetes", "kubernetes-container"),
+        "container": ("kubernetes", "container"),
+        "ad": ("active-directory",),
+        "active-directory": ("active-directory",),
+        "privesc": ("privilege-escalation",),
+        "linux": ("linux-privilege-escalation",),
+        "windows": ("windows-privilege-escalation",),
+        "ai-llm": ("ai-llm-app-attack",),
+        "opsec": ("redteam-opsec",),
+        "recon": ("osint", "attack-surface"),
+        "osint": ("osint",),
+        "api": ("api", "graphql"),
+        "cloud": ("cloud",),
+        "mobile": ("mobile",),
+        "binary": ("binary",),
+        "forensics": ("forensics",),
+        "post-exploitation": ("post-exploitation",),
+        "source": ("source",),
+        "auth": ("auth",),
+        "ssrf": ("ssrf",),
+        "web": ("web-",),
+        "injection": ("web-",),
+        "reporting": ("reporting",),
+        "credential": ("credential",),
+        "waf": ("waf",),
+    }
+
+    def resolve_task_role(self, task_id: str) -> dict[str, Any] | None:
+        try:
+            row = self.store.fetchone(
+                "SELECT role_id FROM tasks WHERE task_id = ?", (task_id,)
+            )
+            role_id = str((row or {}).get("role_id") or "").strip()
+            if not role_id:
+                return None
+            role = self.roles.get(role_id)
+            if not role:
+                return None
+            return {
+                "role_id": role.get("role_id", ""),
+                "name": role.get("name", ""),
+                "prompt": str(role.get("prompt", ""))[:3000],
+                "tools": list(role.get("tools") or []),
+                "risk_ceiling": role.get("risk_ceiling", "high"),
+                "skills_tags": list(role.get("skills_tags") or []),
+                "model_tier": role.get("model_tier", "standard"),
+                "max_turns": int(role.get("max_turns") or 12),
+            }
+        except Exception:
+            return None
+
+    def _role_skill_ids(self, task_id: str, role: dict[str, Any] | None) -> tuple[list[str], list[str]]:
+        pinned: list[str] = []
+        row = self.store.fetchone(
+            "SELECT skills_json FROM tasks WHERE task_id = ?", (task_id,)
+        )
+        try:
+            pinned = [str(x) for x in json.loads((row or {}).get("skills_json") or "[]")]
+        except (TypeError, ValueError):
+            pinned = []
+        selected: list[str] = []
+        for sid in pinned:
+            if self.skills.get(sid) is not None and sid not in selected:
+                selected.append(sid)
+        tags: list[str] = []
+        for tag in (role or {}).get("skills_tags") or []:
+            key = str(tag).strip().lower()
+            tags.extend(self.ROLE_SKILL_TAG_ALIASES.get(key, (key,)))
+        if tags:
+            for summary in self.skills.list(tags=tags):
+                if summary.id not in selected:
+                    selected.append(summary.id)
+        return selected, pinned
+
+    def resolve_task_skills(self, task_id: str) -> dict[str, Any]:
+        try:
+            role = self.resolve_task_role(task_id)
+            selected, pinned = self._role_skill_ids(task_id, role)
+            if not selected:
+                return {}
+            index_lines: list[str] = []
+            bodies: list[dict[str, Any]] = []
+            for sid in selected[:16]:
+                summary = self.skills.get(sid)
+                if summary is None:
+                    continue
+                index_lines.append(f"- {summary.id}: {summary.description[:110]}")
+                if sid in pinned and len(bodies) < 3:
+                    loaded = self.skills.load(sid, max_chars=4000)
+                    bodies.append({"id": sid, "content": str(loaded.get("content", ""))[:4000]})
+            return {
+                "skills_index": "\n".join(index_lines)[:2000],
+                "skill_bodies": bodies,
+                "skill_ids": selected,
+            }
+        except Exception:
+            return {}
+
+    def resolve_task_knowledge(self, task_id: str, query: str = "") -> list[dict[str, Any]]:
+        try:
+            text = (query or "").strip()
+            if not text:
+                return []
+            results = self.kb.search(text[:500], top_k=3, max_chars=2000)
+            return [
+                {
+                    "title": str(r.get("title", ""))[:120],
+                    "heading": str(r.get("heading", ""))[:120],
+                    "text": str(r.get("text", ""))[:900],
+                    "source": str(r.get("source_path", ""))[:200],
+                }
+                for r in results
+            ]
+        except Exception:
+            return []
+
     def close(self) -> None:
+        try:
+            self.jobs.close()
+        except Exception:
+            pass
         self.proxy.stop()
         self.store.close()
