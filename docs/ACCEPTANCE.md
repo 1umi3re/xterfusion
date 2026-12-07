@@ -19,13 +19,14 @@
 | P5 前端与清理治理 | 6 个新 Tab（共 23）、cleanup 账本与完成门禁 | `f2c331e` |
 | P6 真实场景用例 | 60 项功能矩阵、60 条真实靶场用例、企业 12 容器 9/9、CTF 6/6 | `b38e89a` |
 | P7 适配器扩展 | 适配器 78→143（+65）、扩展单元/真实 Docker 用例 | `8ad4697` |
-| P8 镜像工具补全 | xf-pentest 镜像 141/142 个适配器二进制可用（99.3%）、镜像校验门禁与真实用例 | 本次提交 |
+| P8 镜像工具补全 | xf-pentest 镜像 141/142 个适配器二进制可用（99.3%）、镜像校验门禁与真实用例 | `09929c3` |
+| P9 镜像拆分 | 基础版 slim 3.18GB（49 常用工具）+ 完整版 18.4GB（141/142），变体构建/校验/真实用例 | 本次提交 |
 
 ## 2. 能力清单（可核实）
 
 | 能力 | 数量/证据 |
 | --- | --- |
-| 外部 CLI 适配器 | 143（`xterfusion/toolpacks/adapters/*.json`，11 类，0 校验错误；镜像内置二进制 141/142=99.3%） |
+| 外部 CLI 适配器 | 143（`xterfusion/toolpacks/adapters/*.json`，11 类，0 校验错误）；基础版镜像 49 个常用工具 100%，完整版镜像 141/142=99.3% |
 | 内置工具契约 | 45（含 9 个 META 工具、5 OSINT、5 WebShell、5 清理/作业/技能/KB） |
 | MCP 传输 | stdio / streamable HTTP（JSON/SSE 响应）；工具命名 `mcp__server__tool` |
 | 技能包 | 24 个原创 SKILL.md（Agent Skills 规范，索引 + 按章节加载） |
@@ -39,9 +40,9 @@
 ## 2.5 P6 真实场景用例测试（企业/真实环境）
 
 - 用例套件：`tests/usecases/`（真实 HTTP 靶标、真实 MCP 进程、真实 Docker 容器、真实 Chromium、真实 SMTP/Webhook、真实 OSINT 协议）。
-- 功能矩阵：`tests/usecases/matrix.py`（64 项功能点，P1–P5 + 内置工具链 + 真实靶场）；报告 `docs/reports/usecase_report.md`。
+- 功能矩阵：`tests/usecases/matrix.py`（66 项功能点，P1–P5 + 内置工具链 + 真实靶场）；报告 `docs/reports/usecase_report.md`。
 - 执行器：`scripts/run_usecase_suite.py [--docker --browser --web-e2e --frontend-build --enterprise]`。
-- 实测：完整门禁 **73/73 用例通过**，矩阵 uncovered=0；企业三区 **12/12 容器健康 + 9/9 检查 PASS**；CTF 六分类 **6/6 解题并独立验证**；全量 unittest **878 tests OK**。
+- 实测：完整门禁 **77/77 用例通过**，矩阵 uncovered=0；企业三区 **12/12 容器健康 + 9/9 检查 PASS**；CTF 六分类 **6/6 解题并独立验证**；全量 unittest **884 tests OK**。
 - 真实场景发现并修复：URL 类适配器 target 被裸主机覆盖（ffuf/gobuster 丢 FUZZ/端口）、有状态 MCP stdio 会话跨动作丢失（浏览器）、干净容器中 PyYAML 硬依赖导致 CLI 启动失败。
 - 详细说明与边界见 [USE_CASE_TESTING.md](USE_CASE_TESTING.md)。
 
@@ -52,10 +53,10 @@
 ```bash
 # 1) 全量单元/集成/E2E 测试（含 124 项 Web API E2E）
 python3 -m unittest discover -s tests
-# 结果：exit 0；878 项测试全部通过（含 P6/P7 真实场景用例；重环境用例按门禁跳过）
+# 结果：exit 0；884 项测试全部通过（含 P6/P7 真实场景用例；重环境用例按门禁跳过）
 
 python3 scripts/run_usecase_suite.py --docker --browser --web-e2e --frontend-build
-# 结果：73/73 用例通过，矩阵 uncovered=0；Web API E2E 124/124；前端构建通过
+# 结果：77/77 用例通过，矩阵 uncovered=0；Web API E2E 124/124；前端构建通过
 # 注：录制代理相关用例要求环境未设置 no_proxy 绕过（宿主 shell 若设置
 #     no_proxy=127.0.0.1 会使 urllib 直连本地靶标，导致既有的 404 != 403 假失败；
 #     用 `env -u no_proxy -u NO_PROXY python3 -m unittest discover -s tests` 可复现全绿）。

@@ -425,6 +425,26 @@ FEATURE_MATRIX: list[dict] = [
         "gated": "XF_USECASE_PENTEST_IMAGE=1 + XF_USECASE_DOCKER=1",
         "real_scenario": "真实 xf-pentest 容器内新装工具对本地靶标/工作区样本执行",
     },
+    {
+        "area": "镜像工具补全",
+        "feature": "基础版镜像（xf-pentest:slim）常用工具集与体积约束",
+        "tests": [],
+        "external_suite": "scripts/verify_pentest_image.py --profile slim + tests.test_pentest_image_inventory (slim)",
+        "gated": "XF_PENTEST_VARIANT=slim / XF_TEST_PENTEST_SLIM_IMAGE=1",
+        "real_scenario": "官方 Kali 基础镜像 + 常用 recon/web/凭据/AD/取证工具，按 manifest 100% 校验且小于完整版",
+    },
+    {
+        "area": "镜像工具补全",
+        "feature": "基础版镜像真实适配器执行（nmap/ffuf/nikto/hydra/sqlmap/httpx/whatweb/binwalk/file/exiftool）",
+        "tests": [
+            "tests.usecases.test_uc_pentest_slim.TestSlimImageAdapters.test_nmap_ffuf_nikto_real_target",
+            "tests.usecases.test_uc_pentest_slim.TestSlimImageAdapters.test_hydra_and_sqlmap_real_target",
+            "tests.usecases.test_uc_pentest_slim.TestSlimImageAdapters.test_binwalk_file_exiftool_workspace",
+            "tests.usecases.test_uc_pentest_slim.TestSlimImageAdapters.test_httpx_whatweb_real_target",
+        ],
+        "gated": "XF_USECASE_PENTEST_SLIM=1 + XF_USECASE_DOCKER=1",
+        "real_scenario": "真实 xf-pentest:slim 容器内常用工具对本地靶标/工作区样本执行",
+    },
     # ---------------------------------------------------------------- 真实靶场（外部）
     {
         "area": "真实靶场",

@@ -782,3 +782,12 @@
 - **其它修复**：httpx 适配器 Scope 绑定从 host 修正为 url（否则端口/路径被裸主机覆盖）。
 - **最终验证**：镜像清单 142 个适配器二进制 / 141 可用（99.3%），仅 hashpump 可选；完整用例门禁 **73/73**（矩阵 64 项/uncovered=0，含 124 项 Web E2E、前端构建、镜像清单校验）；全量 unittest **878 tests OK**。
 
+---
+
+### [S74] 拆分渗透镜像：基础版（slim）+ 完整版（full）— 已完成（2026-12-08）
+- **基础版 `xf-pentest:slim`**：`docker/Dockerfile.pentest-slim` 从官方 `kalilinux/kali-rolling:latest` 构建，只装 49 个常用工具（nmap/masscan/hping3/nc/socat/dig/whois/traceroute/tcpdump、ffuf/gobuster/nikto/sqlmap/whatweb/httpx/nuclei、hydra/john/hashcat、smbclient/smbmap/rpcclient/ldapsearch/nxc/impacket/responder、chisel/proxychains4、binwalk/exiftool/steghide、gdb/r2/binutils/patchelf、openssl/ssh 等）；`apt clean`+删除文档/缓存后实测 **3.18GB**（完整版 18.4GB，降低约 83%）。
+- **构建脚本**：`scripts/build_pentest_image.sh slim|full|all [tag]`，默认 full 保持兼容；slim 使用 `kalilinux/kali-rolling` 基础，full 使用 `xf-kali-ctf`；构建末尾按变体调用 `verify_pentest_image.py --profile slim|full`，缺失必需工具则失败。
+- **清单/校验**：`docker/pentest_slim_tools.txt`（49 项必需工具 manifest）；`scripts/verify_pentest_image.py --profile slim`（100% 覆盖）；slim 不再包含冗余目录爆破器/WP 扫描器/exploitdb/云 SDK/源码扫描/重型取证。
+- **测试**：`tests/test_pentest_image_inventory.py` 增加 slim 清单与体积约束用例；`tests/usecases/test_uc_pentest_slim.py` 4 项真实基础版用例（nmap/ffuf/nikto、hydra/sqlmap、binwalk/file/exiftool、httpx/whatweb）；runner 新增 `--pentest-slim`。
+- **结果**：slim 49/49 工具可用（体积 3.18GB）；slim 真实用例 4/4；完整镜像仍 141/142；完整用例门禁 **77/77**（矩阵 66 项/uncovered=0，含 124 项 Web E2E、前端构建、两版镜像清单）；全量 unittest **884 tests OK**。
+

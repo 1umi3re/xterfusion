@@ -1,9 +1,9 @@
 # 全域渗透测试 Agent — 真实场景用例报告
 
-- 生成时间：2026-12-07T17:58:36.523522+00:00
-- 环境开关：{"XF_USECASE_DOCKER": "1", "XF_USECASE_BROWSER": "1", "XF_USECASE_ENTERPRISE": "", "XF_USECASE_PENTEST_IMAGE": "1"}
-- 用例：73（通过 73 / 失败 0 / 错误 0 / 跳过 0）
-- 功能矩阵：64 项功能点，已真实覆盖 54，未覆盖 0
+- 生成时间：2026-12-07T23:32:15.911342+00:00
+- 环境开关：{"XF_USECASE_DOCKER": "1", "XF_USECASE_BROWSER": "1", "XF_USECASE_ENTERPRISE": "", "XF_USECASE_PENTEST_IMAGE": "1", "XF_USECASE_PENTEST_SLIM": "1"}
+- 用例：77（通过 77 / 失败 0 / 错误 0 / 跳过 0）
+- 功能矩阵：66 项功能点，已真实覆盖 55，未覆盖 0
 
 ## 功能矩阵
 
@@ -69,6 +69,8 @@
 | 既有产品功能 | XBOW / Cybench / TSecBench 基准 | 报告驱动/容器化的基准适配与评分链路（既有离线验收） | external |
 | 镜像工具补全 | xf-pentest 镜像内置工具全覆盖（138/142 适配器二进制，97.2%） | 真实镜像以 no-network/cap-drop/read-only 启动，逐个 command -v 校验适配器二进制 | external |
 | 镜像工具补全 | 完整镜像真实适配器执行（httpx/whatweb/feroxbuster/dirsearch/katana/nuclei/checksec/ropper/pdfid/源码扫描） | 真实 xf-pentest 容器内新装工具对本地靶标/工作区样本执行 | covered |
+| 镜像工具补全 | 基础版镜像（xf-pentest:slim）常用工具集与体积约束 | 官方 Kali 基础镜像 + 常用 recon/web/凭据/AD/取证工具，按 manifest 100% 校验且小于完整版 | external |
+| 镜像工具补全 | 基础版镜像真实适配器执行（nmap/ffuf/nikto/hydra/sqlmap/httpx/whatweb/binwalk/file/exiftool） | 真实 xf-pentest:slim 容器内常用工具对本地靶标/工作区样本执行 | covered |
 | 真实靶场 | 依赖零安装启动（stdlib-only 容器运行） | 干净 python:*-alpine / bookworm 镜像中运行 node-agent/control-plane | external |
 | 真实靶场 | 企业三区隔离靶场全链演练 | 5 层企业网络 + 12 容器真实拓扑，验证跨区攻击链与禁入区阻断 | external |
 | 真实靶场 | CTF 六分类真实靶场 | 6 类 CTF 容器靶场解题/验证/报告 | external |
@@ -76,7 +78,9 @@
 
 ## 外部真实靶场 / E2E
 
-- `/usr/sbin/python3 scripts/e2e_all_web_apis.py` → exit=0 ok=True (4.29s)
-- `pnpm --dir frontend build` → exit=0 ok=True (4.85s)
-- `/usr/sbin/python3 -m unittest tests.test_pentest_image_inventory` → exit=0 ok=True (1.46s)
-- `/usr/sbin/python3 scripts/verify_pentest_image.py --image xf-pentest:latest` → exit=0 ok=True (0.56s)
+- `/usr/sbin/python3 scripts/e2e_all_web_apis.py` → exit=0 ok=True (4.12s)
+- `pnpm --dir frontend build` → exit=0 ok=True (4.8s)
+- `/usr/sbin/python3 -m unittest tests.test_pentest_image_inventory` → exit=0 ok=True (2.22s)
+- `/usr/sbin/python3 scripts/verify_pentest_image.py --image xf-pentest:slim --profile slim` → exit=0 ok=True (0.42s)
+- `/usr/sbin/python3 -m unittest tests.test_pentest_image_inventory` → exit=0 ok=True (3.26s)
+- `/usr/sbin/python3 scripts/verify_pentest_image.py --image xf-pentest:latest` → exit=0 ok=True (0.39s)

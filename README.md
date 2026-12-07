@@ -52,18 +52,23 @@
 - **`tool_search` / `tool_help` 元工具 + 紧凑 `tool_index`**：内置工具全量目录 + 外部工具索引分离，100+ 工具不再挤爆提示预算；模型先检索再调用，返回分类/风险/参数摘要/可用性/安装提示。
 - **MCP 客户端联邦（`xterfusion/mcp/`）**：stdio 与 streamable HTTP（JSON/SSE 响应）传输，服务器注册 → `initialize`/`tools/list` 发现 → `mcp__<server>__<tool>` ToolSpec 同步 → 经 ToolBroker 审批/预算/证据调用；MCP 工具默认 `high`/`ask`，从声明目标参数（url/target/host/domain/ip/...）抽取目标做 Scope 复核；env/headers 支持 `${VAR}` 展开，API 回显掩码。
 - **代理鉴权**：非 loopback 绑定通过 `XF_PROXY_AUTH_TOKEN` 强制 Proxy-Authorization，容器侧代理 URL 自动内嵌 token，避免变成开放代理。
-- **镜像与可用性**：`scripts/build_pentest_image.sh` 基于 `xf-kali-ctf:latest` 构建完整的 `xf-pentest:latest`（143 个适配器对应的 **141/142 个二进制可用，99.3%**；strip nmap file caps；apt/pip/gem/GitHub release 全量安装；metasploit 通过 `XF_PENTEST_FULL=1` 可选），构建末尾自动运行 `scripts/verify_pentest_image.py` 逐个 `command -v` 校验，`POST /api/tool-adapters/probe` 记录运行时可用性/安装提示。仅上游不可得的 `hashpump` 标记为可选并附原因。
+- **镜像与可用性**：`scripts/build_pentest_image.sh` 支持两个变体：
+  - **基础版 `xf-pentest:slim`（约 3.2GB）**：官方 Kali 基础镜像 + 49 个常用 recon/web/凭据/AD/取证/二进制工具，manifest 100% 校验通过；适合日常/边缘/CI。
+  - **完整版 `xf-pentest:latest`（约 18.4GB）**：143 个适配器对应的 **141/142 个二进制可用（99.3%）**，含云 SDK、源码/CI 扫描、重型取证、mobile 与全部 Go/Python 工具；metasploit 通过 `XF_PENTEST_FULL=1` 可选。
+  构建末尾自动运行 `scripts/verify_pentest_image.py` 逐个 `command -v` 校验（slim 用 `--profile slim`，full 用全量清单），`POST /api/tool-adapters/probe` 记录运行时可用性/安装提示。仅上游不可得的 `hashpump` 标记为可选并附原因。
 - **API**：`GET /api/tool-adapters`、`POST /api/tool-adapters/probe`、`GET/POST /api/mcp/servers`、`PATCH/DELETE /api/mcp/servers/{id}`、`POST /api/mcp/servers/{id}/test|refresh`、`GET /api/mcp/tools`、`PATCH /api/mcp/tools/{name}`。
 - **测试**：新增 `tests/test_scope_extensions.py`（29）、`tests/test_toolpacks.py`（34）、`tests/test_adapter_execution.py`（17）、`tests/test_meta_tools.py`（11）、`tests/test_mcp.py`（17）、`tests/test_proxy_auth.py`（2），共 110 项；外部工具目录/argv/Scope/容器参数/MCP 协议/代理鉴权全部离线可回归。
 
 ### 启用步骤
 
 ```bash
-# 1) 构建 pentest 镜像（可选；也可指向已有 Kali 镜像）
-./scripts/build_pentest_image.sh
+# 1) 构建 pentest 镜像（按需选择基础版/完整版；也可指向已有 Kali 镜像）
+./scripts/build_pentest_image.sh slim     # 基础版：xf-pentest:slim（约 3.2GB）
+./scripts/build_pentest_image.sh full     # 完整版：xf-pentest:latest（约 18.4GB）
+./scripts/build_pentest_image.sh all      # 两者都构建
 
 # 2) 启动控制面（自动注册 143 个适配器与 tool_search/tool_help）
-export XF_PENTEST_IMAGE=xf-pentest:latest
+export XF_PENTEST_IMAGE=xf-pentest:slim      # 或 xf-pentest:latest
 export XF_PROXY_AUTH_TOKEN="$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')"
 export XF_PROXY_BIND_HOST=0.0.0.0   # 容器经 host.docker.internal 访问录制代理
 python3 -m xterfusion --data-dir .xterfusion_data serve --host 127.0.0.1 --port 8765
@@ -149,16 +154,22 @@ curl -s 'http://127.0.0.1:8765/api/assets?dsl=value%20contains%20corp.local'
 - **清理账本（Cleanup Ledger）**：写入类成功动作（上传/解包/生成 payload/脚本/WebShell/非 GET 探测/适配器产物）自动生成 open 项；`cleanup_list` / `cleanup_record` / `cleanup_waive` 工具与 `/api/cleanup` 管理；`resource_policies.cleanup_enforced=1` 时未清理任务不能 COMPLETED（自动降级 STOPPED 并提示先记录/豁免）。
 - **验证门禁**：Web API E2E **124/124**；全量 `python3 -m unittest discover -s tests` 通过；`pnpm --dir frontend build` 通过（tsc + vite）。
 
-## 完整渗透镜像（xf-pentest）
+## 渗透镜像版本：基础版 + 完整版
+
+| 变体 | Tag | 体积（实测） | 内容 | 构建 |
+| --- | --- | --- | --- | --- |
+| 基础版（slim） | `xf-pentest:slim` | **约 3.2GB** | Kali rolling 基础 + 49 个常用工具：nmap/masscan/hping3/nc/socat/dig/whois/traceroute/tcpdump、ffuf/gobuster/nikto/sqlmap/whatweb/httpx/nuclei、hydra/john/hashcat、smbclient/smbmap/rpcclient/ldapsearch/nxc/impacket/responder、chisel/proxychains4、binwalk/exiftool/steghide、gdb/r2/binutils/patchelf、openssl/ssh | `./scripts/build_pentest_image.sh slim` |
+| 完整版（full） | `xf-pentest:latest` | **约 18.4GB** | 143 适配器全工具集 + 云 SDK（aws/az/gcloud）+ 源码/CI 扫描 + 重型取证 + mobile + katana/subfinder/feroxbuster 等；141/142 二进制可用 | `./scripts/build_pentest_image.sh full` |
 
 ```bash
-./scripts/build_pentest_image.sh                 # 默认完整工具集（约 18GB，含 Azure/GCloud）
-XF_PENTEST_FULL=1 ./scripts/build_pentest_image.sh   # 额外安装 metasploit-framework
-python3 scripts/verify_pentest_image.py --image xf-pentest:latest   # 镜像工具清单校验
-export XF_PENTEST_IMAGE=xf-pentest:latest
+./scripts/build_pentest_image.sh all              # 一次构建两个变体
+XF_PENTEST_FULL=1 ./scripts/build_pentest_image.sh full   # full 额外安装 metasploit
+python3 scripts/verify_pentest_image.py --image xf-pentest:slim --profile slim
+python3 scripts/verify_pentest_image.py --image xf-pentest:latest
+export XF_PENTEST_IMAGE=xf-pentest:slim            # 按需切换基础版/完整版
 ```
 
-镜像内置工具覆盖：nmap/sqlmap/ffuf/gobuster/nikto/nuclei/subfinder/httpx/katana/naabu/dnsx/feroxbuster/dalfox、hydra/medusa/ncrack/john/hashcat/responder、impacket/netexec/bloodhound/certipy/kerbrute、chisel/ligolo-ng/proxychains4、smbclient/smbmap/rpcclient/ldapsearch、apktool/jadx、binwalk/foremost/sleuthkit/bulk-extractor/pngcheck、file/nm/ldd/patchelf/strace/ltrace/gdb/r2/ROPgadget/ropper/volatility3、trivy/syft/grype/cosign/kubectl/crictl/aws/az、semgrep/checkov/bandit/njsscan/gitleaks/trufflehog/tfsec/hadolint/shellcheck、gcloud/waybackurls/kics、zsteg/one_gadget 等（99.3% 适配器二进制覆盖）。报告：`docs/reports/pentest_image_inventory.json`。
+基础版清单：`docker/pentest_slim_tools.txt`；完整版工具覆盖：nmap/sqlmap/ffuf/gobuster/nikto/nuclei/subfinder/httpx/katana/naabu/dnsx/feroxbuster/dalfox、hydra/medusa/ncrack/john/hashcat/responder、impacket/netexec/bloodhound/certipy/kerbrute、chisel/ligolo-ng/proxychains4、smbclient/smbmap/rpcclient/ldapsearch、apktool/jadx、binwalk/foremost/sleuthkit/bulk-extractor/pngcheck、file/nm/ldd/patchelf/strace/ltrace/gdb/r2/ROPgadget/ropper/volatility3、trivy/syft/grype/cosign/kubectl/crictl/aws/az、semgrep/checkov/bandit/njsscan/gitleaks/trufflehog/tfsec/hadolint/shellcheck、gcloud/waybackurls/kics、zsteg/one_gadget 等（99.3% 适配器二进制覆盖）。报告：`docs/reports/pentest_image_inventory.json`。
 
 ## 真实场景用例测试（企业/真实环境门禁）
 
@@ -166,11 +177,11 @@ export XF_PENTEST_IMAGE=xf-pentest:latest
 
 ```bash
 python3 scripts/run_usecase_suite.py                        # 快速门禁（约 40s）
-python3 scripts/run_usecase_suite.py --docker --browser --web-e2e --frontend-build
+python3 scripts/run_usecase_suite.py --docker --browser --pentest-slim --web-e2e --frontend-build
 python3 scripts/run_usecase_suite.py --enterprise           # 企业/CTF 真实靶场
 ```
 
-报告：`docs/reports/usecase_report.md`（64 项功能矩阵 + 结果）；说明与边界：[docs/USE_CASE_TESTING.md](docs/USE_CASE_TESTING.md)。
+报告：`docs/reports/usecase_report.md`（66 项功能矩阵 + 结果）；说明与边界：[docs/USE_CASE_TESTING.md](docs/USE_CASE_TESTING.md)。
 
 ## 快速开始
 

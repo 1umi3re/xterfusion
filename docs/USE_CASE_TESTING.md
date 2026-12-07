@@ -36,7 +36,7 @@ python3 -m unittest discover -s tests/usecases -t . -v
 | 完整渗透镜像 | `docker/Dockerfile.pentest` + `scripts/verify_pentest_image.py` | 真实 `xf-pentest:latest`（141/142 二进制），no-network/cap-drop/read-only 启动校验 |
 | 企业靶场 / CTF | `lab/enterprise_3zone`、`lab/ctf_6category_range`、`scripts/e2e_*.py` | 既有 12 容器三区隔离拓扑与六分类 CTF 容器靶场（重量级门禁） |
 
-## 3. 功能点覆盖（64 项，详见报告）
+## 3. 功能点覆盖（66 项，详见报告）
 
 | 领域 | 覆盖的功能点 |
 | --- | --- |
@@ -70,11 +70,13 @@ python3 -m unittest discover -s tests/usecases -t . -v
 
 | 门禁 | 结果 | 证据 |
 | --- | --- | --- |
-| `run_usecase_suite.py --docker --browser --pentest-image --web-e2e --frontend-build` | **73/73 用例通过**；64 项矩阵中 54 项直接覆盖、10 项外部真实靶场/既有回归；uncovered=0 | `docs/reports/usecase_report.{md,json}` |
-| `xf-pentest` 镜像清单 | 142 个适配器二进制中 **141 可用（99.3%）**，仅 hashpump 上游不可得、metasploit 可选 | `docs/reports/pentest_image_inventory.{json,md}` |
+| `run_usecase_suite.py --docker --browser --pentest-image --pentest-slim --web-e2e --frontend-build` | **77/77 用例通过**；66 项矩阵中 55 项直接覆盖、11 项外部真实靶场/既有回归；uncovered=0 | `docs/reports/usecase_report.{md,json}` |
+| `xf-pentest` 完整版清单 | 142 个适配器二进制中 **141 可用（99.3%）**，仅 hashpump 上游不可得、metasploit 可选 | `docs/reports/pentest_image_inventory.{json,md}` |
+| `xf-pentest:slim` 基础版清单 | 49 个常用工具 **100% 可用**；镜像 **3.18GB**（完整版 18.4GB，-83%） | `docs/reports/pentest_image_slim_inventory.{json,md}` |
+| slim 真实适配器用例 | 4/4（nmap/ffuf/nikto、hydra/sqlmap、binwalk/file/exiftool、httpx/whatweb） | 同上用例报告 |
 | 既有 Web API E2E | **124/124** | 同上外部运行记录 |
 | 前端构建 | `tsc --noEmit && vite build` 通过 | 同上 |
-| 全量 unittest | **878 tests OK**（23 项重环境用例按门禁跳过） | `/tmp/xf_full_image.log` |
+| 全量 unittest | **884 tests OK**（29 项重环境用例按门禁跳过） | `/tmp/xf_full_slim.log` |
 | 企业三区 12 容器靶场 | **12/12 健康，9/9 检查 PASS**（隔离/CIDR/各层预埋漏洞/禁入区零命中） | `docs/reports/lab_topology_vulns_report.md`、`docs/reports/enterprise_lab_e2e.log` |
 | CTF 六分类 Docker 靶场 | **6/6 类别解题 + 独立验证通过**，13 个版本化 solver 脚本，审计链 741 事件完整 | `docs/reports/ctf6_docker_e2e.log` |
 

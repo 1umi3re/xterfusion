@@ -567,7 +567,7 @@
 - [x] 控制台（25 API/SSE/6 Tab 真浏览器）
 
 ### P6.3 执行器与报告 — 已完成
-- [x] `scripts/run_usecase_suite.py` + 64 项功能矩阵 + JSON/MD 报告
+- [x] `scripts/run_usecase_suite.py` + 66 项功能矩阵 + JSON/MD 报告
 - [x] 门禁开关（Docker/Browser/Enterprise）
 - [x] 真实场景发现并修复 URL 适配器目标覆盖缺陷
 - [x] 真实浏览器闭环发现并修复有状态 MCP stdio 会话丢失（持久客户端缓存）
@@ -621,4 +621,23 @@
 ### P8 遗留
 - [ ] hashpump 上游包/仓库不可得；如需可手工编译第三方实现
 - [ ] metasploit 通过 XF_PENTEST_FULL=1 可选安装（约 +600MB）
+
+---
+
+## P9 镜像拆分：基础版 + 完整版（2026-12-08）
+
+### P9.1 基础版镜像 — 已完成
+- [x] `docker/Dockerfile.pentest-slim`（官方 Kali rolling 基础 + 49 个常用工具）
+- [x] `docker/pentest_slim_tools.txt` 必需工具 manifest
+- [x] 清理文档/apt 缓存后实测 3.18GB（完整版 18.4GB，-83%）
+- [x] 构建脚本 `slim|full|all` 变体 + `--profile slim` 校验门禁
+
+### P9.2 校验与用例 — 已完成
+- [x] `verify_pentest_image.py --profile slim`（49/49，100%）
+- [x] `tests/test_pentest_image_inventory.py` 增加 slim 清单/体积约束
+- [x] `tests/usecases/test_uc_pentest_slim.py` 4 项真实 slim 用例
+- [x] runner `--pentest-slim` 支持
+
+### P9 遗留
+- [ ] 可进一步提供 micro 变体（去 john/hashcat 的 LLVM/OpenCL 依赖，约 2.5GB），如边缘场景需要
 

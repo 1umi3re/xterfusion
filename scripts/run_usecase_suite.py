@@ -231,6 +231,11 @@ def main() -> int:
         action="store_true",
         help="run complete xf-pentest image inventory + complete-image adapter use cases",
     )
+    parser.add_argument(
+        "--pentest-slim",
+        action="store_true",
+        help="run slim (基础版) xf-pentest:slim inventory + slim adapter use cases",
+    )
     parser.add_argument("--web-e2e", action="store_true", help="run scripts/e2e_all_web_apis.py")
     parser.add_argument("--frontend-build", action="store_true", help="run pnpm --dir frontend build")
     parser.add_argument("--json", default=str(ROOT / "docs" / "reports" / "usecase_report.json"))
@@ -244,6 +249,7 @@ def main() -> int:
         "XF_USECASE_BROWSER": "1" if args.browser else "",
         "XF_USECASE_ENTERPRISE": "1" if args.enterprise else "",
         "XF_USECASE_PENTEST_IMAGE": "1" if args.pentest_image else "",
+        "XF_USECASE_PENTEST_SLIM": "1" if args.pentest_slim else "",
     }
     for key, value in flags.items():
         if value:
@@ -260,6 +266,20 @@ def main() -> int:
         external_runs.append(run_command([sys.executable, "scripts/e2e_all_web_apis.py"], timeout=900))
     if args.frontend_build:
         external_runs.append(run_command(["pnpm", "--dir", "frontend", "build"], timeout=600))
+    if args.pentest_slim:
+        os.environ["XF_TEST_PENTEST_SLIM_IMAGE"] = "1"
+        external_runs.append(
+            run_command(
+                [sys.executable, "-m", "unittest", "tests.test_pentest_image_inventory"],
+                timeout=600,
+            )
+        )
+        external_runs.append(
+            run_command(
+                [sys.executable, "scripts/verify_pentest_image.py", "--image", "xf-pentest:slim", "--profile", "slim"],
+                timeout=600,
+            )
+        )
     if args.pentest_image:
         os.environ["XF_TEST_PENTEST_IMAGE"] = "1"
         external_runs.append(
