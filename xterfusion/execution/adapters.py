@@ -125,8 +125,42 @@ class AdapterExecutor(ExecutionChannel):
             str(k): v for k, v in dict(proposal.params).items() if not str(k).startswith("_")
         }
         # The broker-validated proposal target is authoritative for single-target adapters.
+        # URL-target adapters (ffuf/gobuster/...) must keep the worker-provided URL so the
+        # scheme, port and FUZZ keyword survive; its host is pinned to the authorized target
+        # and the adapter layer-3 batch scope check re-validates host/port.
         if spec.scope.target_param:
-            params[spec.scope.target_param] = proposal.target
+            if spec.scope.target_kind == "url":
+                provided_url = str(params.get(spec.scope.target_param) or "").strip()
+                if provided_url:
+                    from urllib.parse import urlparse
+
+                    provided_host = (urlparse(provided_url).hostname or "").strip()
+                    if not provided_host:
+                        return ChannelExecutionOutput(
+                            exit_code=126,
+                            stdout="",
+                            stderr=(
+                                f"Adapter parameter error: {spec.scope.target_param} must be an "
+                                "absolute http(s) URL including the authorized host."
+                            ),
+                            duration_ms=1,
+                            node_audit={"adapter": spec.name, "executed": False},
+                        )
+                    if provided_host.lower() != proposal.target.lower():
+                        return ChannelExecutionOutput(
+                            exit_code=126,
+                            stdout="",
+                            stderr=(
+                                f"Adapter parameter error: URL host {provided_host!r} must equal "
+                                f"the authorized target {proposal.target!r}."
+                            ),
+                            duration_ms=1,
+                            node_audit={"adapter": spec.name, "executed": False},
+                        )
+                else:
+                    params[spec.scope.target_param] = proposal.target
+            else:
+                params[spec.scope.target_param] = proposal.target
 
         confinement_error = _confine_workspace_params(spec, params)
         if confinement_error:

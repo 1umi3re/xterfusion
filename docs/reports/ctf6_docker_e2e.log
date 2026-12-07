@@ -1,0 +1,18 @@
+[PASS] Docker xterfusion-control healthy: {'status': 'ok', 'version': '0.5.0', 'spa_built': True, 'auth_mode': 'off'}
+[PASS] Docker xterfusion-ctf-worker registered (ctf-worker): http://172.30.10.20:8799
+[LAUNCHED] web        -> task_id=task_e5644870d8f9
+[LAUNCHED] pwn        -> task_id=task_d5e6b2a10e86
+[LAUNCHED] reverse    -> task_id=task_f67b1fc8d34f
+[LAUNCHED] crypto     -> task_id=task_a0f5c16b9b56
+[LAUNCHED] forensics  -> task_id=task_1ae1520b27ff
+[LAUNCHED] misc       -> task_id=task_47a561dbf522
+[VERIFIED] web        | flag=flag{xter_web_header_gate_verified_01} | actions=6 | writeup_md=2470B
+[VERIFIED] pwn        | flag=flag{xter_pwn_binary_tcp_verified_02} | actions=9 | writeup_md=3884B
+[VERIFIED] reverse    | flag=flag{xter_reverse_elf_table_decoded_03} | actions=7 | writeup_md=3184B
+[VERIFIED] crypto     | flag=flag{xter_crypto_rsa_fermat_recovered_04} | actions=8 | writeup_md=3919B
+[VERIFIED] forensics  | flag=flag{xter_forensics_pcap_stream_05} | actions=4 | writeup_md=2200B
+[VERIFIED] misc       | flag=flag{xter_misc_nested_decoded_06} | actions=16 | writeup_md=5751B
+[PASS] Git-versioned solver scripts committed: 13
+[PASS] Immutable SHA-256 audit chain verified: {'valid': True, 'checked_events': 741, 'total_events': 741, 'unchained_events': 0, 'head_hash': '8f0083a29b8900dc6fb5d45aa9446fb05b358abc497a0f04e59cb454853a2ba5'}
+
+=== ALL 6 DOCKERIZED CTF CATEGORIES SOLVED & INDEPENDENTLY VERIFIED ===

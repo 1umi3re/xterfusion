@@ -745,3 +745,13 @@
 - **清理治理**：`cleanup_ledger` + Broker 自动开账 + `cleanup_list/record/waive` 工具 + `cleanup_enforced` 完成门禁 + `/api/cleanup`。
 - **回归**：Web API E2E 124/124；全量 unittest 通过；前端构建通过。
 - **验收**：见 `docs/ACCEPTANCE.md`。
+
+---
+
+### [S71] 全域真实场景用例测试（功能点 × 真实靶场）— 已完成（2026-12-07）
+- **新增 `tests/usecases/`**：真实多漏洞 Web 靶标、OSINT/通知/SMTP 协议仿真、真实 MCP stdio/HTTP 进程、Docker Kali 适配器靶场、真实 Chromium UI 检查、SSE/API 产品面。
+- **矩阵**：`tests/usecases/matrix.py` 60 项功能点，覆盖 P1–P5 + 内置工具链 + 真实靶场；runner 自动生成覆盖率报告。
+- **执行器**：`scripts/run_usecase_suite.py`（快速/--docker/--browser/--enterprise/--web-e2e/--frontend-build）。
+- **真实缺陷修复**：URL 类适配器 target 被裸主机覆盖（ffuf/gobuster 丢 FUZZ/端口）→ 保留 URL + host 绑定授权目标；有状态 MCP stdio 会话跨动作丢失 → 持久客户端缓存；录制代理 no_proxy 假失败处理；异步作业取消语义用例化。
+- **结果**：完整门禁 60/60（矩阵 60 项/uncovered=0）；全量 unittest 854 tests OK；快速模式 51 passed / 9 gated skipped；企业三区 12 容器 9/9 PASS；CTF 六分类 6/6 验证通过；完整门禁含 Docker+Chromium+124 项 Web E2E+前端构建（Docker+Chromium+124 项 Web E2E+前端构建，见 docs/reports/usecase_report.md）；全量 unittest 850 tests OK；企业三区 12 容器靶场跑通（依赖零安装修复后）。
+- **企业环境修复**：PyYAML 改为可选依赖，保证干净 Python 镜像中 CLI/node-agent/control-plane 可启动。

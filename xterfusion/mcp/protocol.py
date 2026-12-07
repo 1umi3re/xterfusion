@@ -148,6 +148,8 @@ class MCPClient:
     def _start_stdio(self) -> None:
         if not self.command:
             raise MCPError("stdio transport requires command")
+        if self._proc is not None and self._proc.poll() is None:
+            return  # keep the stateful session (e.g. browser) alive across calls
         merged_env = dict(os.environ)
         merged_env.update(self.env)
         try:

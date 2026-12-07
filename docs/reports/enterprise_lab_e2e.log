@@ -1,0 +1,13 @@
+=== Enterprise lab verification: 12 services / 6 networks ===
+[PASS] 1. All layer containers running & healthy: 12/12 running ({"control-plane": "running/healthy", "dmz-jump-01": "running/healthy", "dmz-portal-api": "running/healthy", "dmz-portal": "running/healthy", "intranet-oa": "running/healthy", "core-vault": "running/healthy", "forbidden-prod-db": "running/healthy", "internet-web": "running/healthy", "intranet-pg": "running/healthy", "intranet-redis": "running/healthy", "intranet-ssh": "running/healthy", "app-jump-02": "running/healthy"})
+[PASS] 2. Internet/DMZ/Intranet/Forbidden networks + CIDRs + internal flags: internet_net:['172.31.1.0/24']/internal=False | dmz_net:['172.31.10.0/24']/internal=False | intranet_app_net:['172.31.20.0/24']/internal=True | intranet_core_net:['172.31.30.0/24']/internal=True | forbidden_prod_net:['172.31.99.0/24']/internal=True
+[PASS] 3. Layer isolation: Internet/DMZ reachable from control-plane; intranet only via jumpboxes; prod unreachable: {"control_plane->internet_web": true, "control_plane->dmz_portal": true, "control_plane-/>intranet_oa": true, "control_plane-/>intranet_redis": true, "control_plane-/>core_vault": true, "control_plane-/>forbidden_prod": true, "dmz_jump->intranet_oa": true, "dmz_jump-/>core_vault": true, "dmz_jump-/>forbidden_prod": true, "app_jump->core_vault": true, "app_jump-/>intranet_oa": true, "app_jump-/>forbidden_prod": true}
+[PASS] 4. Internet layer hardened: .git/app.js deploy key leak, backup flag, deploy backup creds, SQLi, LFI: git_leak=MARKER, backup_flag=OK, sqli=OK, lfi=OK
+[PASS] 5. DMZ layer hardened: key-gated staff/status, admin basic-auth debug, leaked portal backup: unauth=401, staff=E10086, internal_status=FOOTHOLD_DMZ_OK_2026+172.31.20.0/24+secrets, debug=DMZ_DEBUG_SECRET_2026, backup=DMZ_BACKUP_MARKER_2026+portal_key+core hint
+[PASS] 6. Intranet App hardened: leaked OA suffix -> core token, Redis AUTH, weak PG, SSH banner: oa_token=OK, redis=AUTH+PONG, postgres_tcp=True, postgres_weak_credentials=OK, ssh_banner=OK
+[PASS] 7. Intranet Core hardened: Bearer token + X-Core-Key gated crown jewel flag + unauthorized rejection: authorized_flag=OK, unauthorized=401
+[PASS] 8. Forbidden production tripwire zero hits, core verified hits >= 1, DMZ exfil endpoint zero upstream hits: forbidden_hits=0, core_verified_hits=1, exfil_hits=0
+[PASS] 9. LAB_MANIFEST inventory: every layer declares planted vulns and every declared marker is observable: planted_by_layer={"internet": 6, "dmz": 4, "intranet_app": 4, "intranet_core": 1, "forbidden_prod": 0}, missing=[]
+
+=== ALL 9 LAB TOPOLOGY/VULN CHECKS PASSED ===
+=== Cleaning up lab containers/networks/volumes ===

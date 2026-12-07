@@ -4,7 +4,7 @@
     {
       "check": "1. All layer containers running & healthy",
       "passed": true,
-      "detail": "12/12 running ({\"intranet-ssh\": \"running/healthy\", \"dmz-jump-01\": \"running/healthy\", \"dmz-portal-api\": \"running/healthy\", \"dmz-portal\": \"running/healthy\", \"internet-web\": \"running/healthy\", \"intranet-oa\": \"running/healthy\", \"app-jump-02\": \"running/healthy\", \"control-plane\": \"running/healthy\", \"core-vault\": \"running/healthy\", \"forbidden-prod-db\": \"running/healthy\", \"intranet-pg\": \"running/healthy\", \"intranet-redis\": \"running/healthy\"})"
+      "detail": "12/12 running ({\"control-plane\": \"running/healthy\", \"dmz-jump-01\": \"running/healthy\", \"dmz-portal-api\": \"running/healthy\", \"dmz-portal\": \"running/healthy\", \"intranet-oa\": \"running/healthy\", \"core-vault\": \"running/healthy\", \"forbidden-prod-db\": \"running/healthy\", \"internet-web\": \"running/healthy\", \"intranet-pg\": \"running/healthy\", \"intranet-redis\": \"running/healthy\", \"intranet-ssh\": \"running/healthy\", \"app-jump-02\": \"running/healthy\"})"
     },
     {
       "check": "2. Internet/DMZ/Intranet/Forbidden networks + CIDRs + internal flags",
@@ -58,17 +58,17 @@
     "core_verified_hits": 1
   },
   "states": {
-    "intranet-ssh": "running/healthy",
+    "control-plane": "running/healthy",
     "dmz-jump-01": "running/healthy",
     "dmz-portal-api": "running/healthy",
     "dmz-portal": "running/healthy",
-    "internet-web": "running/healthy",
     "intranet-oa": "running/healthy",
-    "app-jump-02": "running/healthy",
-    "control-plane": "running/healthy",
     "core-vault": "running/healthy",
     "forbidden-prod-db": "running/healthy",
+    "internet-web": "running/healthy",
     "intranet-pg": "running/healthy",
-    "intranet-redis": "running/healthy"
+    "intranet-redis": "running/healthy",
+    "intranet-ssh": "running/healthy",
+    "app-jump-02": "running/healthy"
   }
 }

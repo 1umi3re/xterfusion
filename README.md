@@ -149,6 +149,18 @@ curl -s 'http://127.0.0.1:8765/api/assets?dsl=value%20contains%20corp.local'
 - **清理账本（Cleanup Ledger）**：写入类成功动作（上传/解包/生成 payload/脚本/WebShell/非 GET 探测/适配器产物）自动生成 open 项；`cleanup_list` / `cleanup_record` / `cleanup_waive` 工具与 `/api/cleanup` 管理；`resource_policies.cleanup_enforced=1` 时未清理任务不能 COMPLETED（自动降级 STOPPED 并提示先记录/豁免）。
 - **验证门禁**：Web API E2E **124/124**；全量 `python3 -m unittest discover -s tests` 通过；`pnpm --dir frontend build` 通过（tsc + vite）。
 
+## 真实场景用例测试（企业/真实环境门禁）
+
+每个功能点都有基于真实运行组件的用例：真实 HTTP 靶标、真实 MCP 子进程/HTTP 服务、真实 Docker 容器适配器、真实 Chromium、真实 SMTP/Webhook 接收器，以及可选的 12 容器企业三区靶场与 CTF 六分类靶场。
+
+```bash
+python3 scripts/run_usecase_suite.py                        # 快速门禁（约 40s）
+python3 scripts/run_usecase_suite.py --docker --browser --web-e2e --frontend-build
+python3 scripts/run_usecase_suite.py --enterprise           # 企业/CTF 真实靶场
+```
+
+报告：`docs/reports/usecase_report.md`（60 项功能矩阵 + 结果）；说明与边界：[docs/USE_CASE_TESTING.md](docs/USE_CASE_TESTING.md)。
+
 ## 快速开始
 
 ### 1. 查看本机 Harness 与执行通道就绪状态

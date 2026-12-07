@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
 from typing import Any
 
@@ -94,6 +95,8 @@ class MCPManager:
         self.default_timeout_sec = float(default_timeout_sec)
         self.sandbox_root = sandbox_root
         self._failures: dict[str, int] = {}
+        self._persistent_clients: dict[str, Any] = {}
+        self._persistent_lock = threading.Lock()
 
     # ------------------------------------------------------------------ servers
     def add_server(
@@ -440,12 +443,21 @@ class MCPManager:
     def call_tool(self, full_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
         server, tool = self.resolve_tool(full_name)
         started = time.monotonic()
-        client = self._client_for(server)
+        persistent = (
+            str(server.get("transport", "stdio")) == "stdio"
+            and bool(server.get("persistent", True))
+        )
+        client = self._persistent_client(server) if persistent else self._client_for(server)
         try:
             client.connect()
             result = client.call_tool(str(tool["name"]), arguments or {})
+        except Exception:
+            if persistent:
+                self._drop_persistent_client(str(server.get("server_id", "")))
+            raise
         finally:
-            client.close()
+            if not persistent:
+                client.close()
         is_error = bool(result.get("isError"))
         text = content_to_text(result)
         return {
@@ -464,6 +476,36 @@ class MCPManager:
         return [str(n) for n in (names or DEFAULT_SCOPE_PARAM_NAMES)]
 
     # ------------------------------------------------------------------ internals
+    def _persistent_client(self, server: dict[str, Any]) -> Any:
+        server_id = str(server.get("server_id") or server.get("name") or "")
+        with self._persistent_lock:
+            cached = self._persistent_clients.get(server_id)
+            if cached is not None:
+                return cached
+            client = self._client_for(server)
+            self._persistent_clients[server_id] = client
+            return client
+
+    def _drop_persistent_client(self, server_id: str) -> None:
+        with self._persistent_lock:
+            client = self._persistent_clients.pop(server_id, None)
+        if client is not None:
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def close_clients(self) -> None:
+        """Stop all cached stateful MCP stdio sessions (app shutdown)."""
+        with self._persistent_lock:
+            clients = list(self._persistent_clients.values())
+            self._persistent_clients.clear()
+        for client in clients:
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001
+                pass
+
     def _client_for(self, server: dict[str, Any]) -> Any:
         transport = str(server.get("transport", "stdio"))
         return self.client_factory(

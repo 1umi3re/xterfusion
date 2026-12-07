@@ -545,3 +545,38 @@
 - [ ] 通知 digest 聚合、真实 IM/邮件联调
 - [ ] 在线 embedding 配置 UI、浏览器截图与证据联动
 - [ ] 资产图企业归属、更细粒度多租户
+
+---
+
+## P6 真实场景用例测试（2026-12-07）
+
+### P6.1 真实靶场基建 — 已完成
+- [x] 多漏洞 Web 靶标（登录/SQLi/LFI/备份/上传/IDOR/浏览器页）
+- [x] OSINT/通知/SMTP 协议仿真器（真实网络协议）
+- [x] 真实 MCP stdio/HTTP + ScopeSentry 形状资产工具
+- [x] Docker Kali 适配器靶场（缓存镜像、网关靶标）
+- [x] 真实 Chromium UI 检查脚本
+
+### P6.2 功能点用例 — 已完成
+- [x] 治理（Scope/审批/预算/幂等/证据/审计/代理/RBAC/白名单）
+- [x] 内置工具链（探测/凭据/归档/SQLite/上传/验证器/沙箱）
+- [x] MCP（stdio/HTTP/审批/Scope/ScopeSentry/浏览器）
+- [x] 知识（Skills/Roles/KB）
+- [x] 触达（OSINT/资产/通知 6 渠道/WebShell）
+- [x] 工作流（模板/触发器/侧问/LLM/复测/报告/企业/清理）
+- [x] 控制台（25 API/SSE/6 Tab 真浏览器）
+
+### P6.3 执行器与报告 — 已完成
+- [x] `scripts/run_usecase_suite.py` + 60 项功能矩阵 + JSON/MD 报告
+- [x] 门禁开关（Docker/Browser/Enterprise）
+- [x] 真实场景发现并修复 URL 适配器目标覆盖缺陷
+- [x] 真实浏览器闭环发现并修复有状态 MCP stdio 会话丢失（持久客户端缓存）
+- [x] 企业靶场发现并修复干净容器中 PyYAML 硬依赖（CLI 启动失败）
+
+### P6.4 真实靶场验证 — 已完成
+- [x] 企业三区 12 容器：12/12 健康，9/9 检查 PASS
+- [x] CTF 六分类 Docker：6/6 解题并独立验证，审计链完整
+
+### P6 遗留
+- [ ] 真实凭证 SaaS（Shodan/FOFA/IM/邮件）出网联调需在目标企业环境执行
+- [ ] 更多适配器（sqlmap/hydra/nuclei 等）按镜像可用性扩充真实用例

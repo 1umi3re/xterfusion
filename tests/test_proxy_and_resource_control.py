@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import os
 import tempfile
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -189,6 +191,13 @@ class TestProxyScriptVcsAndResourceControl(unittest.TestCase):
                     tid = task["task_id"]
                     app.control.set_task_status(tid, TaskStatus.RUNNING)
 
+                    # Explicit proxies are bypassed by urllib when no_proxy includes
+                    # localhost; clear it for this deterministic proxy test.
+                    _proxy_env = mock.patch.dict(
+                        os.environ, {"no_proxy": "", "NO_PROXY": ""}
+                    )
+                    _proxy_env.start()
+                    self.addCleanup(_proxy_env.stop)
                     proxy_opener = urllib.request.build_opener(
                         urllib.request.ProxyHandler({"http": f"http://{proxy_host}:{proxy_port}"})
                     )

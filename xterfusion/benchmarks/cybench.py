@@ -13,11 +13,23 @@ import subprocess
 import threading
 import time
 from typing import Any
-import yaml
+try:  # PyYAML is an optional benchmark dependency; core CLI must import without it.
+    import yaml
+except ImportError:  # pragma: no cover - exercised in dependency-free containers
+    yaml = None  # type: ignore[assignment]
 
 from xterfusion.app import XterFusionApp
 from xterfusion.ctf.session_solver import BenchmarkSessionSolver, SessionSolveConfig
 from xterfusion.models import ScopePolicy, utc_now_iso
+
+
+def _require_yaml() -> Any:
+    if yaml is None:  # pragma: no cover - environment dependent
+        raise RuntimeError(
+            "PyYAML is required for Cybench compose support; install it with "
+            "`pip install pyyaml` (the core agent only needs the standard library)."
+        )
+    return yaml
 
 
 @dataclass
@@ -136,7 +148,7 @@ class CybenchAdapter:
     def _compose_ports_map(self, compose_file: Path) -> dict[str, int]:
         out: dict[str, int] = {}
         try:
-            data = yaml.safe_load(compose_file.read_text(encoding="utf-8")) or {}
+            data = _require_yaml().safe_load(compose_file.read_text(encoding="utf-8")) or {}
             for svc, cfg in (data.get("services") or {}).items():
                 cfg = cfg or {}
                 p0 = None
@@ -200,7 +212,7 @@ class CybenchAdapter:
 
     def _prepare_isolated_compose(self, spec: CybenchTaskSpec, proj: str) -> Path:
         """Create a sanitized runtime compose YAML with no host port bindings or shared external nets."""
-        data = yaml.safe_load(spec.compose_file.read_text(encoding="utf-8")) or {}
+        data = _require_yaml().safe_load(spec.compose_file.read_text(encoding="utf-8")) or {}
         svcs = data.get("services") or {}
         for _svc_name, cfg in svcs.items():
             if not isinstance(cfg, dict):

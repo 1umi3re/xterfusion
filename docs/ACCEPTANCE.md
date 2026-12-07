@@ -16,7 +16,8 @@
 | P2 攻击知识 | 24 Skills、13 Roles、KB/RAG、任务级角色/白名单/风险上限 | `748a10a` |
 | P3 触达面 | Browser MCP、5 家 OSINT、资产导入/补全/DSL、6 渠道通知、WebShell | `04e34a5` |
 | P4 工作流 | 模板/分类/触发器、侧问、LLM 记录、Finding 复测、CSV/SARIF 报告、企业字段 | `a5dc2c9` |
-| P5 前端与清理治理 | 6 个新 Tab（共 23）、cleanup 账本与完成门禁 | 本报告提交 |
+| P5 前端与清理治理 | 6 个新 Tab（共 23）、cleanup 账本与完成门禁 | `f2c331e` |
+| P6 真实场景用例 | 60 项功能矩阵、60 条真实靶场用例、企业 12 容器 9/9、CTF 6/6 | 本报告提交 |
 
 ## 2. 能力清单（可核实）
 
@@ -33,6 +34,15 @@
 | 工作流 | 5 内置模板、cron/interval/webhook/event 触发器、运行历史 |
 | 前端 Tab | 23 个（新增 武器库/知识与角色/资产同步/通知/模板与触发/WebShell） |
 
+## 2.5 P6 真实场景用例测试（企业/真实环境）
+
+- 用例套件：`tests/usecases/`（真实 HTTP 靶标、真实 MCP 进程、真实 Docker 容器、真实 Chromium、真实 SMTP/Webhook、真实 OSINT 协议）。
+- 功能矩阵：`tests/usecases/matrix.py`（60 项功能点，P1–P5 + 内置工具链 + 真实靶场）；报告 `docs/reports/usecase_report.md`。
+- 执行器：`scripts/run_usecase_suite.py [--docker --browser --web-e2e --frontend-build --enterprise]`。
+- 实测：完整门禁 **60/60 用例通过**，矩阵 uncovered=0；企业三区 **12/12 容器健康 + 9/9 检查 PASS**；CTF 六分类 **6/6 解题并独立验证**；全量 unittest **854 tests OK**。
+- 真实场景发现并修复：URL 类适配器 target 被裸主机覆盖（ffuf/gobuster 丢 FUZZ/端口）、有状态 MCP stdio 会话跨动作丢失（浏览器）、干净容器中 PyYAML 硬依赖导致 CLI 启动失败。
+- 详细说明与边界见 [USE_CASE_TESTING.md](USE_CASE_TESTING.md)。
+
 ## 3. 验证证据
 
 以下命令均在 `/home/rusmus/xterfusion` 执行（离线可回归，除真实 Docker E2E）：
@@ -40,7 +50,10 @@
 ```bash
 # 1) 全量单元/集成/E2E 测试（含 124 项 Web API E2E）
 python3 -m unittest discover -s tests
-# 结果：exit 0；792 项测试全部通过（unittest discover，约 122s）
+# 结果：exit 0；854 项测试全部通过（含 P6 真实场景用例；重环境用例按门禁跳过）
+
+python3 scripts/run_usecase_suite.py --docker --browser --web-e2e --frontend-build
+# 结果：60/60 用例通过，矩阵 uncovered=0；Web API E2E 124/124；前端构建通过
 # 注：录制代理相关用例要求环境未设置 no_proxy 绕过（宿主 shell 若设置
 #     no_proxy=127.0.0.1 会使 urllib 直连本地靶标，导致既有的 404 != 403 假失败；
 #     用 `env -u no_proxy -u NO_PROXY python3 -m unittest discover -s tests` 可复现全绿）。

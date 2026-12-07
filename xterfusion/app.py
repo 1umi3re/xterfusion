@@ -215,7 +215,14 @@ class XterFusionApp:
 
         # Hardened Docker channel + executor for declarative external CLI adapters.
         pentest_proxy_url = os.environ.get("XF_PENTEST_PROXY_URL", "").strip()
-        if not pentest_proxy_url:
+        if pentest_proxy_url.lower() in ("none", "-", "off", "disabled"):
+            pentest_proxy_url = ""
+        if not pentest_proxy_url and os.environ.get("XF_PENTEST_PROXY_URL", "").strip().lower() not in (
+            "none",
+            "-",
+            "off",
+            "disabled",
+        ):
             pentest_proxy_url = default_pentest_proxy_url(
                 os.environ.get("XF_PROXY_BIND_HOST", "").strip() or proxy_host, proxy_port
             )
@@ -914,6 +921,10 @@ class XterFusionApp:
         )
 
     def close(self) -> None:
+        try:
+            self.mcp.close_clients()
+        except Exception:
+            pass
         try:
             self.jobs.close()
         except Exception:
