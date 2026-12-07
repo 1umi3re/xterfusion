@@ -1,6 +1,6 @@
 # 全域渗透测试 Agent — 真实场景用例报告
 
-- 生成时间：2026-12-07T16:52:45.869963+00:00
+- 生成时间：2026-12-07T17:58:36.523522+00:00
 - 环境开关：{"XF_USECASE_DOCKER": "1", "XF_USECASE_BROWSER": "1", "XF_USECASE_ENTERPRISE": "", "XF_USECASE_PENTEST_IMAGE": "1"}
 - 用例：73（通过 73 / 失败 0 / 错误 0 / 跳过 0）
 - 功能矩阵：64 项功能点，已真实覆盖 54，未覆盖 0
@@ -76,7 +76,7 @@
 
 ## 外部真实靶场 / E2E
 
-- `/usr/sbin/python3 scripts/e2e_all_web_apis.py` → exit=0 ok=True (4.03s)
-- `pnpm --dir frontend build` → exit=0 ok=True (4.76s)
-- `/usr/sbin/python3 -m unittest tests.test_pentest_image_inventory` → exit=0 ok=True (0.85s)
-- `/usr/sbin/python3 scripts/verify_pentest_image.py --image xf-pentest:latest` → exit=0 ok=True (0.42s)
+- `/usr/sbin/python3 scripts/e2e_all_web_apis.py` → exit=0 ok=True (4.29s)
+- `pnpm --dir frontend build` → exit=0 ok=True (4.85s)
+- `/usr/sbin/python3 -m unittest tests.test_pentest_image_inventory` → exit=0 ok=True (1.46s)
+- `/usr/sbin/python3 scripts/verify_pentest_image.py --image xf-pentest:latest` → exit=0 ok=True (0.56s)

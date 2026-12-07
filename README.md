@@ -52,7 +52,7 @@
 - **`tool_search` / `tool_help` 元工具 + 紧凑 `tool_index`**：内置工具全量目录 + 外部工具索引分离，100+ 工具不再挤爆提示预算；模型先检索再调用，返回分类/风险/参数摘要/可用性/安装提示。
 - **MCP 客户端联邦（`xterfusion/mcp/`）**：stdio 与 streamable HTTP（JSON/SSE 响应）传输，服务器注册 → `initialize`/`tools/list` 发现 → `mcp__<server>__<tool>` ToolSpec 同步 → 经 ToolBroker 审批/预算/证据调用；MCP 工具默认 `high`/`ask`，从声明目标参数（url/target/host/domain/ip/...）抽取目标做 Scope 复核；env/headers 支持 `${VAR}` 展开，API 回显掩码。
 - **代理鉴权**：非 loopback 绑定通过 `XF_PROXY_AUTH_TOKEN` 强制 Proxy-Authorization，容器侧代理 URL 自动内嵌 token，避免变成开放代理。
-- **镜像与可用性**：`scripts/build_pentest_image.sh` 基于 `xf-kali-ctf:latest` 构建完整的 `xf-pentest:latest`（143 个适配器对应的 **138/142 个二进制可用，97.2%**；strip nmap file caps；apt/pip/gem/GitHub release 全量安装；metasploit 通过 `XF_PENTEST_FULL=1` 可选），构建末尾自动运行 `scripts/verify_pentest_image.py` 逐个 `command -v` 校验，`POST /api/tool-adapters/probe` 记录运行时可用性/安装提示。仅 4 个上游不可得工具（gcloud/hashpump/kics/waybackurls）标记为可选并附原因。
+- **镜像与可用性**：`scripts/build_pentest_image.sh` 基于 `xf-kali-ctf:latest` 构建完整的 `xf-pentest:latest`（143 个适配器对应的 **141/142 个二进制可用，99.3%**；strip nmap file caps；apt/pip/gem/GitHub release 全量安装；metasploit 通过 `XF_PENTEST_FULL=1` 可选），构建末尾自动运行 `scripts/verify_pentest_image.py` 逐个 `command -v` 校验，`POST /api/tool-adapters/probe` 记录运行时可用性/安装提示。仅上游不可得的 `hashpump` 标记为可选并附原因。
 - **API**：`GET /api/tool-adapters`、`POST /api/tool-adapters/probe`、`GET/POST /api/mcp/servers`、`PATCH/DELETE /api/mcp/servers/{id}`、`POST /api/mcp/servers/{id}/test|refresh`、`GET /api/mcp/tools`、`PATCH /api/mcp/tools/{name}`。
 - **测试**：新增 `tests/test_scope_extensions.py`（29）、`tests/test_toolpacks.py`（34）、`tests/test_adapter_execution.py`（17）、`tests/test_meta_tools.py`（11）、`tests/test_mcp.py`（17）、`tests/test_proxy_auth.py`（2），共 110 项；外部工具目录/argv/Scope/容器参数/MCP 协议/代理鉴权全部离线可回归。
 
@@ -152,13 +152,13 @@ curl -s 'http://127.0.0.1:8765/api/assets?dsl=value%20contains%20corp.local'
 ## 完整渗透镜像（xf-pentest）
 
 ```bash
-./scripts/build_pentest_image.sh                 # 默认完整工具集（约 3.6GB）
+./scripts/build_pentest_image.sh                 # 默认完整工具集（约 18GB，含 Azure/GCloud）
 XF_PENTEST_FULL=1 ./scripts/build_pentest_image.sh   # 额外安装 metasploit-framework
 python3 scripts/verify_pentest_image.py --image xf-pentest:latest   # 镜像工具清单校验
 export XF_PENTEST_IMAGE=xf-pentest:latest
 ```
 
-镜像内置工具覆盖：nmap/sqlmap/ffuf/gobuster/nikto/nuclei/subfinder/httpx/katana/naabu/dnsx/feroxbuster/dalfox、hydra/medusa/ncrack/john/hashcat/responder、impacket/netexec/bloodhound/certipy/kerbrute、chisel/ligolo-ng/proxychains4、smbclient/smbmap/rpcclient/ldapsearch、apktool/jadx、binwalk/foremost/sleuthkit/bulk-extractor/pngcheck、file/nm/ldd/patchelf/strace/ltrace/gdb/r2/ROPgadget/ropper/volatility3、trivy/syft/grype/cosign/kubectl/crictl/aws/az、semgrep/checkov/bandit/njsscan/gitleaks/trufflehog/tfsec/hadolint/shellcheck、zsteg/one_gadget 等。报告：`docs/reports/pentest_image_inventory.json`。
+镜像内置工具覆盖：nmap/sqlmap/ffuf/gobuster/nikto/nuclei/subfinder/httpx/katana/naabu/dnsx/feroxbuster/dalfox、hydra/medusa/ncrack/john/hashcat/responder、impacket/netexec/bloodhound/certipy/kerbrute、chisel/ligolo-ng/proxychains4、smbclient/smbmap/rpcclient/ldapsearch、apktool/jadx、binwalk/foremost/sleuthkit/bulk-extractor/pngcheck、file/nm/ldd/patchelf/strace/ltrace/gdb/r2/ROPgadget/ropper/volatility3、trivy/syft/grype/cosign/kubectl/crictl/aws/az、semgrep/checkov/bandit/njsscan/gitleaks/trufflehog/tfsec/hadolint/shellcheck、gcloud/waybackurls/kics、zsteg/one_gadget 等（99.3% 适配器二进制覆盖）。报告：`docs/reports/pentest_image_inventory.json`。
 
 ## 真实场景用例测试（企业/真实环境门禁）
 

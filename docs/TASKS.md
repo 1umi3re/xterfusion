@@ -609,8 +609,8 @@
 - [x] apt 工具组：recon/network/web/credentials/AD/forensics/binary/mobile/cloud/source
 - [x] pip/gem 工具组（semgrep/checkov/prowler/scoutsuite/njsscan/bandit/oletools/volatility3/certipy/zsteg/one_gadget 等）
 - [x] GitHub release：kerbrute/hadolint/tfsec/terrascan/kube-bench/osv-scanner/cloudfox/gau
-- [x] 源码安装：jwt_tool/graphql-cop/checksec；二进制名 shim：httpx/vol/certipy/scout/ligolo-proxy/nxc
-- [x] 覆盖 138/142 个适配器二进制（97.2%）；4 个上游不可得工具文档化为可选
+- [x] 源码安装：jwt_tool/graphql-cop/checksec、KICS（Go 构建）、waybackurls；gcloud 通过厂商 apt 仓库；二进制名 shim：httpx/vol/certipy/scout/ligolo-proxy/nxc
+- [x] 覆盖 141/142 个适配器二进制（99.3%）；仅 hashpump 上游不可得，文档化为可选；gcloud/waybackurls/kics 已内置
 
 ### P8.2 校验与用例 — 已完成
 - [x] `scripts/verify_pentest_image.py`（构建门禁 + JSON 报告）
@@ -619,6 +619,6 @@
 - [x] 修复 httpx 适配器 Scope 绑定
 
 ### P8 遗留
-- [ ] gcloud/hashpump/kics/waybackurls 需厂商仓库/源码构建，当前文档化为可选
+- [ ] hashpump 上游包/仓库不可得；如需可手工编译第三方实现
 - [ ] metasploit 通过 XF_PENTEST_FULL=1 可选安装（约 +600MB）
 

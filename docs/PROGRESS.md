@@ -776,9 +776,9 @@
 
 ### [S73] 补全镜像内置工具（xf-pentest 完整工具集）— 已完成（2026-12-08）
 - **Dockerfile.pentest 重写**：apt（Kali rolling）安装 recon/network/web/credentials/AD/forensics/binary/mobile/cloud/source 工具组；pip（`--ignore-installed` 规避 Debian RECORD 冲突）安装 semgrep/checkov/prowler/scoutsuite/njsscan/bandit/detect-secrets/oletools/volatility3/certipy 等；gem 安装 zsteg/one_gadget；GitHub release 安装 kerbrute/hadolint/tfsec/terrascan/kube-bench/osv-scanner/cloudfox/gau；源码安装 jwt_tool/graphql-cop/checksec；提供 httpx/vol/certipy/scout/ligolo-proxy 等二进制名 shim。
-- **覆盖结果**：143 个适配器对应 **142 个二进制，138 个可用（97.2%）**；仅 4 个上游不可得工具（gcloud/hashpump/kics/waybackurls）标记为可选并附原因；镜像约 3.6GB（`XF_PENTEST_FULL=1` 追加 metasploit）。
+- **覆盖结果**：143 个适配器对应 **142 个二进制，141 个可用（99.3%）**；仅 `hashpump` 上游不可得并文档化为可选；gcloud（厂商 apt 仓库）、waybackurls（Go 构建）、KICS（源码构建）已内置；镜像约 18GB（含 Azure CLI/GCloud；`XF_PENTEST_FULL=1` 追加 metasploit）。
 - **校验**：新增 `scripts/verify_pentest_image.py`（no-network/cap-drop/read-only 启动镜像逐个 `command -v`，缺失 required 则构建失败）与 `tests/test_pentest_image_inventory.py`；构建脚本末尾自动执行。
 - **真实用例**：新增 `tests/usecases/test_uc_pentest_image.py` 5 项（httpx/whatweb、feroxbuster/dirsearch、katana/nuclei、checksec/ropper/pdfid、gitleaks/bandit/semgrep），全部在完整镜像中真实执行通过。
 - **其它修复**：httpx 适配器 Scope 绑定从 host 修正为 url（否则端口/路径被裸主机覆盖）。
-- **最终验证**：镜像清单 142 个适配器二进制 / 138 可用（97.2%）+ 4 个可选；完整用例门禁 **73/73**（矩阵 64 项/uncovered=0，含 124 项 Web E2E、前端构建、镜像清单校验）；全量 unittest **878 tests OK**。
+- **最终验证**：镜像清单 142 个适配器二进制 / 141 可用（99.3%），仅 hashpump 可选；完整用例门禁 **73/73**（矩阵 64 项/uncovered=0，含 124 项 Web E2E、前端构建、镜像清单校验）；全量 unittest **878 tests OK**。
 
