@@ -963,7 +963,7 @@
     "proxy": "http",
     "scope": {
       "target_param": "target",
-      "target_kind": "host"
+      "target_kind": "url"
     },
     "params": [
       {

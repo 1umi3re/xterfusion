@@ -33,9 +33,10 @@ python3 -m unittest discover -s tests/usecases -t . -v
 | MCP 服务 | `tests/usecases/mcp_servers.py` | 真实 Python 子进程（stdio JSON-RPC）与真实 HTTP Streamable MCP；ScopeSentry 形状资产工具 |
 | Docker 适配器靶场 | `tests/usecases/docker_support.py` | 真实 Kali 容器执行 nmap/ffuf/gobuster/nikto/strings/exiftool，访问 Docker 网关后的真实靶标；镜像由本地基础镜像构建（剥离 nmap file caps） |
 | 浏览器 | `tests/usecases/ui_check.mjs` + `browser_mcp` | 真实 Chromium（Playwright）点击 6 个新 Tab、DOM 点击、截图、网络请求 |
+| 完整渗透镜像 | `docker/Dockerfile.pentest` + `scripts/verify_pentest_image.py` | 真实 `xf-pentest:latest`（138/142 二进制），no-network/cap-drop/read-only 启动校验 |
 | 企业靶场 / CTF | `lab/enterprise_3zone`、`lab/ctf_6category_range`、`scripts/e2e_*.py` | 既有 12 容器三区隔离拓扑与六分类 CTF 容器靶场（重量级门禁） |
 
-## 3. 功能点覆盖（62 项，详见报告）
+## 3. 功能点覆盖（64 项，详见报告）
 
 | 领域 | 覆盖的功能点 |
 | --- | --- |
@@ -69,10 +70,11 @@ python3 -m unittest discover -s tests/usecases -t . -v
 
 | 门禁 | 结果 | 证据 |
 | --- | --- | --- |
-| `run_usecase_suite.py --docker --browser --web-e2e --frontend-build` | **68/68 用例通过**；62 项矩阵中 53 项直接覆盖、9 项外部真实靶场/既有回归；uncovered=0 | `docs/reports/usecase_report.{md,json}` |
+| `run_usecase_suite.py --docker --browser --pentest-image --web-e2e --frontend-build` | **73/73 用例通过**；64 项矩阵中 54 项直接覆盖、10 项外部真实靶场/既有回归；uncovered=0 | `docs/reports/usecase_report.{md,json}` |
+| `xf-pentest` 镜像清单 | 142 个适配器二进制中 **138 可用（97.2%）**，4 个上游不可得工具文档化可选 | `docs/reports/pentest_image_inventory.{json,md}` |
 | 既有 Web API E2E | **124/124** | 同上外部运行记录 |
 | 前端构建 | `tsc --noEmit && vite build` 通过 | 同上 |
-| 全量 unittest | **872 tests OK**（17 项重环境用例按门禁跳过） | `/tmp/xf_full_final2.log` |
+| 全量 unittest | **878 tests OK**（23 项重环境用例按门禁跳过） | `/tmp/xf_full_image.log` |
 | 企业三区 12 容器靶场 | **12/12 健康，9/9 检查 PASS**（隔离/CIDR/各层预埋漏洞/禁入区零命中） | `docs/reports/lab_topology_vulns_report.md`、`docs/reports/enterprise_lab_e2e.log` |
 | CTF 六分类 Docker 靶场 | **6/6 类别解题 + 独立验证通过**，13 个版本化 solver 脚本，审计链 741 事件完整 | `docs/reports/ctf6_docker_e2e.log` |
 

@@ -1,9 +1,9 @@
 # 全域渗透测试 Agent — 真实场景用例报告
 
-- 生成时间：2026-12-07T14:02:01.855438+00:00
-- 环境开关：{"XF_USECASE_DOCKER": "1", "XF_USECASE_BROWSER": "1", "XF_USECASE_ENTERPRISE": ""}
-- 用例：68（通过 68 / 失败 0 / 错误 0 / 跳过 0）
-- 功能矩阵：62 项功能点，已真实覆盖 53，未覆盖 0
+- 生成时间：2026-12-07T16:52:45.869963+00:00
+- 环境开关：{"XF_USECASE_DOCKER": "1", "XF_USECASE_BROWSER": "1", "XF_USECASE_ENTERPRISE": "", "XF_USECASE_PENTEST_IMAGE": "1"}
+- 用例：73（通过 73 / 失败 0 / 错误 0 / 跳过 0）
+- 功能矩阵：64 项功能点，已真实覆盖 54，未覆盖 0
 
 ## 功能矩阵
 
@@ -67,6 +67,8 @@
 | 既有产品功能 | Chat / LLM 会话与流式消息 | 离线确定性 provider 的真实 HTTP 会话/消息/用量链路（既有验收，随全量套件执行） | external |
 | 既有产品功能 | 演练战役 / 节点 / 审批 / 日志等工作台 | 真实任务/审批/节点 API 全链（既有验收，随全量套件与 124 项 Web E2E 执行） | external |
 | 既有产品功能 | XBOW / Cybench / TSecBench 基准 | 报告驱动/容器化的基准适配与评分链路（既有离线验收） | external |
+| 镜像工具补全 | xf-pentest 镜像内置工具全覆盖（138/142 适配器二进制，97.2%） | 真实镜像以 no-network/cap-drop/read-only 启动，逐个 command -v 校验适配器二进制 | external |
+| 镜像工具补全 | 完整镜像真实适配器执行（httpx/whatweb/feroxbuster/dirsearch/katana/nuclei/checksec/ropper/pdfid/源码扫描） | 真实 xf-pentest 容器内新装工具对本地靶标/工作区样本执行 | covered |
 | 真实靶场 | 依赖零安装启动（stdlib-only 容器运行） | 干净 python:*-alpine / bookworm 镜像中运行 node-agent/control-plane | external |
 | 真实靶场 | 企业三区隔离靶场全链演练 | 5 层企业网络 + 12 容器真实拓扑，验证跨区攻击链与禁入区阻断 | external |
 | 真实靶场 | CTF 六分类真实靶场 | 6 类 CTF 容器靶场解题/验证/报告 | external |
@@ -74,5 +76,7 @@
 
 ## 外部真实靶场 / E2E
 
-- `/usr/sbin/python3 scripts/e2e_all_web_apis.py` → exit=0 ok=True (4.06s)
-- `pnpm --dir frontend build` → exit=0 ok=True (4.77s)
+- `/usr/sbin/python3 scripts/e2e_all_web_apis.py` → exit=0 ok=True (4.03s)
+- `pnpm --dir frontend build` → exit=0 ok=True (4.76s)
+- `/usr/sbin/python3 -m unittest tests.test_pentest_image_inventory` → exit=0 ok=True (0.85s)
+- `/usr/sbin/python3 scripts/verify_pentest_image.py --image xf-pentest:latest` → exit=0 ok=True (0.42s)

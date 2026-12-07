@@ -404,6 +404,27 @@ FEATURE_MATRIX: list[dict] = [
         "external_suite": "tests.test_xbow_benchmark + tests.test_cybench + tests.test_tsecbench",
         "real_scenario": "报告驱动/容器化的基准适配与评分链路（既有离线验收）",
     },
+    {
+        "area": "镜像工具补全",
+        "feature": "xf-pentest 镜像内置工具全覆盖（138/142 适配器二进制，97.2%）",
+        "tests": [],
+        "external_suite": "scripts/verify_pentest_image.py + tests.test_pentest_image_inventory",
+        "gated": "XF_TEST_PENTEST_IMAGE=1 + xf-pentest:latest",
+        "real_scenario": "真实镜像以 no-network/cap-drop/read-only 启动，逐个 command -v 校验适配器二进制",
+    },
+    {
+        "area": "镜像工具补全",
+        "feature": "完整镜像真实适配器执行（httpx/whatweb/feroxbuster/dirsearch/katana/nuclei/checksec/ropper/pdfid/源码扫描）",
+        "tests": [
+            "tests.usecases.test_uc_pentest_image.TestPentestImageAdapters.test_httpx_and_whatweb_real_target",
+            "tests.usecases.test_uc_pentest_image.TestPentestImageAdapters.test_feroxbuster_and_dirsearch_real_enumeration",
+            "tests.usecases.test_uc_pentest_image.TestPentestImageAdapters.test_nuclei_version_and_katana_crawl",
+            "tests.usecases.test_uc_pentest_image.TestPentestImageAdapters.test_checksec_ropper_pdfid_workspace_analysis",
+            "tests.usecases.test_uc_pentest_image.TestPentestImageAdapters.test_source_scanners_real_workspace",
+        ],
+        "gated": "XF_USECASE_PENTEST_IMAGE=1 + XF_USECASE_DOCKER=1",
+        "real_scenario": "真实 xf-pentest 容器内新装工具对本地靶标/工作区样本执行",
+    },
     # ---------------------------------------------------------------- 真实靶场（外部）
     {
         "area": "真实靶场",

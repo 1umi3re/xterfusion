@@ -567,7 +567,7 @@
 - [x] 控制台（25 API/SSE/6 Tab 真浏览器）
 
 ### P6.3 执行器与报告 — 已完成
-- [x] `scripts/run_usecase_suite.py` + 62 项功能矩阵 + JSON/MD 报告
+- [x] `scripts/run_usecase_suite.py` + 64 项功能矩阵 + JSON/MD 报告
 - [x] 门禁开关（Docker/Browser/Enterprise）
 - [x] 真实场景发现并修复 URL 适配器目标覆盖缺陷
 - [x] 真实浏览器闭环发现并修复有状态 MCP stdio 会话丢失（持久客户端缓存）
@@ -600,4 +600,25 @@
 ### P7 遗留
 - [ ] impacket/certipy/kerbrute/nuclei 等镜像未内置工具需在安装镜像后补充真实容器用例
 - [ ] hashcat 真实破解需带 OpenCL CPU runtime 的镜像
+
+---
+
+## P8 补全镜像内置工具（2026-12-08）
+
+### P8.1 镜像工具安装 — 已完成
+- [x] apt 工具组：recon/network/web/credentials/AD/forensics/binary/mobile/cloud/source
+- [x] pip/gem 工具组（semgrep/checkov/prowler/scoutsuite/njsscan/bandit/oletools/volatility3/certipy/zsteg/one_gadget 等）
+- [x] GitHub release：kerbrute/hadolint/tfsec/terrascan/kube-bench/osv-scanner/cloudfox/gau
+- [x] 源码安装：jwt_tool/graphql-cop/checksec；二进制名 shim：httpx/vol/certipy/scout/ligolo-proxy/nxc
+- [x] 覆盖 138/142 个适配器二进制（97.2%）；4 个上游不可得工具文档化为可选
+
+### P8.2 校验与用例 — 已完成
+- [x] `scripts/verify_pentest_image.py`（构建门禁 + JSON 报告）
+- [x] `tests/test_pentest_image_inventory.py`
+- [x] `tests/usecases/test_uc_pentest_image.py`（5 项真实完整镜像用例）
+- [x] 修复 httpx 适配器 Scope 绑定
+
+### P8 遗留
+- [ ] gcloud/hashpump/kics/waybackurls 需厂商仓库/源码构建，当前文档化为可选
+- [ ] metasploit 通过 XF_PENTEST_FULL=1 可选安装（约 +600MB）
 
