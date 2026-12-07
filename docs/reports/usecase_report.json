@@ -1,18 +1,18 @@
 {
-  "generated_at": "2026-12-07T11:13:03.050326+00:00",
+  "generated_at": "2026-12-07T14:02:01.855438+00:00",
   "flags": {
     "XF_USECASE_DOCKER": "1",
     "XF_USECASE_BROWSER": "1",
     "XF_USECASE_ENTERPRISE": ""
   },
   "totals": {
-    "cases": 60,
-    "passed": 60,
+    "cases": 68,
+    "passed": 68,
     "failed": 0,
     "error": 0,
     "skipped": 0,
-    "matrix_features": 60,
-    "matrix_covered": 52,
+    "matrix_features": 62,
+    "matrix_covered": 53,
     "matrix_uncovered": 0
   },
   "cases": [
@@ -20,49 +20,97 @@
       "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_adapter_output_is_recorded_as_evidence",
       "status": "passed",
       "detail": "",
-      "duration_sec": 7.766
+      "duration_sec": 7.617
     },
     {
-      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_container_isolation_blocks_out_of_scope_target",
-      "status": "passed",
-      "detail": "",
-      "duration_sec": 0.505
-    },
-    {
-      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_exiftool_and_strings_on_workspace_artifact",
+      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_binwalk_firmware_analysis_real",
       "status": "passed",
       "detail": "",
       "duration_sec": 1.506
     },
     {
+      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_container_isolation_blocks_out_of_scope_target",
+      "status": "passed",
+      "detail": "",
+      "duration_sec": 0.504
+    },
+    {
+      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_curl_and_wget_fetch_real",
+      "status": "passed",
+      "detail": "",
+      "duration_sec": 1.921
+    },
+    {
+      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_exiftool_and_strings_on_workspace_artifact",
+      "status": "passed",
+      "detail": "",
+      "duration_sec": 1.005
+    },
+    {
       "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_ffuf_directory_discovery_against_real_target",
       "status": "passed",
       "detail": "",
-      "duration_sec": 5.705
+      "duration_sec": 5.506
+    },
+    {
+      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_file_nm_ldd_binary_triage_real",
+      "status": "passed",
+      "detail": "",
+      "duration_sec": 1.506
     },
     {
       "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_gobuster_directory_enumeration",
       "status": "passed",
       "detail": "",
-      "duration_sec": 1.698
+      "duration_sec": 1.476
+    },
+    {
+      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_hashcat_container_smoke",
+      "status": "passed",
+      "detail": "",
+      "duration_sec": 1.005
+    },
+    {
+      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_hydra_http_basic_auth_real",
+      "status": "passed",
+      "detail": "",
+      "duration_sec": 1.23
+    },
+    {
+      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_john_cracks_real_md5_hash",
+      "status": "passed",
+      "detail": "",
+      "duration_sec": 1.506
+    },
+    {
+      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_netcat_open_port_real",
+      "status": "passed",
+      "detail": "",
+      "duration_sec": 0.971
     },
     {
       "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_nikto_web_server_scan",
       "status": "passed",
       "detail": "",
-      "duration_sec": 63.654
+      "duration_sec": 63.005
     },
     {
       "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_nmap_tcp_scan",
       "status": "passed",
       "detail": "",
-      "duration_sec": 7.713
+      "duration_sec": 7.546
+    },
+    {
+      "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_sqlmap_real_injection_detection",
+      "status": "passed",
+      "detail": "",
+      "duration_sec": 8.667
     },
     {
       "id": "tests.usecases.test_uc_governance.TestGovernanceUseCases.test_approval_ask_approve_and_execute",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.644
+      "duration_sec": 0.634
     },
     {
       "id": "tests.usecases.test_uc_governance.TestGovernanceUseCases.test_approval_rejection_blocks_execution",
@@ -74,25 +122,25 @@
       "id": "tests.usecases.test_uc_governance.TestGovernanceUseCases.test_audit_hash_chain_valid_after_real_actions",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.641
+      "duration_sec": 0.645
     },
     {
       "id": "tests.usecases.test_uc_governance.TestGovernanceUseCases.test_budget_hard_stop",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.693
+      "duration_sec": 0.69
     },
     {
       "id": "tests.usecases.test_uc_governance.TestGovernanceUseCases.test_evidence_tamper_detection",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.694
+      "duration_sec": 0.629
     },
     {
       "id": "tests.usecases.test_uc_governance.TestGovernanceUseCases.test_idempotency_replays_without_side_effects",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.644
+      "duration_sec": 0.634
     },
     {
       "id": "tests.usecases.test_uc_governance.TestGovernanceUseCases.test_rbac_separation_of_duties",
@@ -104,7 +152,7 @@
       "id": "tests.usecases.test_uc_governance.TestGovernanceUseCases.test_recording_proxy_blocks_exfiltration_and_records_traffic",
       "status": "passed",
       "detail": "",
-      "duration_sec": 1.163
+      "duration_sec": 1.16
     },
     {
       "id": "tests.usecases.test_uc_governance.TestGovernanceUseCases.test_scope_denial_is_enforced_before_network",
@@ -122,103 +170,103 @@
       "id": "tests.usecases.test_uc_governance.TestGovernanceUseCases.test_task_tool_allowlist_and_role_risk_ceiling",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.506
+      "duration_sec": 0.504
     },
     {
       "id": "tests.usecases.test_uc_knowledge.TestKnowledgeUseCases.test_kb_document_lifecycle",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.134
+      "duration_sec": 0.148
     },
     {
       "id": "tests.usecases.test_uc_knowledge.TestKnowledgeUseCases.test_kb_ingest_search_and_injection",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.153
+      "duration_sec": 0.139
     },
     {
       "id": "tests.usecases.test_uc_knowledge.TestKnowledgeUseCases.test_role_binding_injects_prompt_skills_and_risk_ceiling",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.199
+      "duration_sec": 0.165
     },
     {
       "id": "tests.usecases.test_uc_knowledge.TestKnowledgeUseCases.test_seeded_skills_and_roles_are_browsable",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.138
+      "duration_sec": 0.125
     },
     {
       "id": "tests.usecases.test_uc_knowledge.TestKnowledgeUseCases.test_skill_tools_through_broker",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.144
+      "duration_sec": 0.123
     },
     {
       "id": "tests.usecases.test_uc_mcp.TestMCPUseCases.test_mcp_approval_flow",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.187
+      "duration_sec": 0.186
     },
     {
       "id": "tests.usecases.test_uc_mcp.TestMCPUseCases.test_mcp_scope_gate_blocks_out_of_scope_url",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.179
+      "duration_sec": 0.171
     },
     {
       "id": "tests.usecases.test_uc_mcp.TestMCPUseCases.test_real_browser_mcp",
       "status": "passed",
       "detail": "",
-      "duration_sec": 2.11
+      "duration_sec": 2.013
     },
     {
       "id": "tests.usecases.test_uc_mcp.TestMCPUseCases.test_scopesentry_asset_sync_via_real_http_mcp",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.636
+      "duration_sec": 0.628
     },
     {
       "id": "tests.usecases.test_uc_mcp.TestMCPUseCases.test_stdio_process_discovery_and_call_through_broker",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.168
+      "duration_sec": 0.173
     },
     {
       "id": "tests.usecases.test_uc_mcp.TestMCPUseCases.test_streamable_http_mcp_discovery_and_call",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.641
+      "duration_sec": 0.637
     },
     {
       "id": "tests.usecases.test_uc_reach.TestAssetEnrichmentRealHTTP.test_import_enrich_dsl_and_scope_gate",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.66
+      "duration_sec": 0.661
     },
     {
       "id": "tests.usecases.test_uc_reach.TestNotificationChannelsRealProtocol.test_channel_send_test_and_masking",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.661
+      "duration_sec": 0.628
     },
     {
       "id": "tests.usecases.test_uc_reach.TestNotificationChannelsRealProtocol.test_six_channels_deliver_to_real_endpoints",
       "status": "passed",
       "detail": "",
-      "duration_sec": 1.148
+      "duration_sec": 1.153
     },
     {
       "id": "tests.usecases.test_uc_reach.TestOSINTRealProtocol.test_five_providers_parse_real_http_responses",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.649
+      "duration_sec": 0.672
     },
     {
       "id": "tests.usecases.test_uc_reach.TestOSINTRealProtocol.test_missing_key_fails_without_network",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.667
+      "duration_sec": 0.621
     },
     {
       "id": "tests.usecases.test_uc_reach.TestOSINTRealProtocol.test_passive_scope_gate_denies_out_of_scope_query",
@@ -230,61 +278,61 @@
       "id": "tests.usecases.test_uc_reach.TestOSINTRealProtocol.test_rate_limit_enforced_on_real_provider_calls",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.653
+      "duration_sec": 0.63
     },
     {
       "id": "tests.usecases.test_uc_reach.TestWebShellRealLifecycle.test_add_exec_file_list_remove",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.654
+      "duration_sec": 0.643
     },
     {
       "id": "tests.usecases.test_uc_tools_web.TestBuiltinToolsOnRealWebTarget.test_artifact_fetch_archive_and_sqlite",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.671
+      "duration_sec": 0.696
     },
     {
       "id": "tests.usecases.test_uc_tools_web.TestBuiltinToolsOnRealWebTarget.test_dns_enum_real_resolver",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.505
+      "duration_sec": 0.504
     },
     {
       "id": "tests.usecases.test_uc_tools_web.TestBuiltinToolsOnRealWebTarget.test_http_probe_discovers_surface",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.67
+      "duration_sec": 0.656
     },
     {
       "id": "tests.usecases.test_uc_tools_web.TestBuiltinToolsOnRealWebTarget.test_idor_api_key",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.663
+      "duration_sec": 0.63
     },
     {
       "id": "tests.usecases.test_uc_tools_web.TestBuiltinToolsOnRealWebTarget.test_independent_verifier_flags_real_evidence",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.686
+      "duration_sec": 0.668
     },
     {
       "id": "tests.usecases.test_uc_tools_web.TestBuiltinToolsOnRealWebTarget.test_login_and_admin_access",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.648
+      "duration_sec": 0.633
     },
     {
       "id": "tests.usecases.test_uc_tools_web.TestBuiltinToolsOnRealWebTarget.test_port_check_and_service_fingerprint",
       "status": "passed",
       "detail": "",
-      "duration_sec": 2.698
+      "duration_sec": 2.658
     },
     {
       "id": "tests.usecases.test_uc_tools_web.TestBuiltinToolsOnRealWebTarget.test_sensitive_files_hash_crack_and_credential_reuse",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.688
+      "duration_sec": 0.649
     },
     {
       "id": "tests.usecases.test_uc_tools_web.TestBuiltinToolsOnRealWebTarget.test_tool_search_help_and_async_jobs",
@@ -296,49 +344,49 @@
       "id": "tests.usecases.test_uc_tools_web.TestBuiltinToolsOnRealWebTarget.test_upload_exec_real_multipart",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.66
+      "duration_sec": 0.648
     },
     {
       "id": "tests.usecases.test_uc_tools_web.TestSandboxOnRealWorkspace.test_write_script_then_execute_with_bash",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.191
+      "duration_sec": 0.18
     },
     {
       "id": "tests.usecases.test_uc_web_console.TestWebConsoleProductSurface.test_adapter_availability_probe_via_api",
       "status": "passed",
       "detail": "",
-      "duration_sec": 5.18
+      "duration_sec": 4.174
     },
     {
       "id": "tests.usecases.test_uc_web_console.TestWebConsoleProductSurface.test_enterprise_task_creation_and_filter",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.707
+      "duration_sec": 0.677
     },
     {
       "id": "tests.usecases.test_uc_web_console.TestWebConsoleProductSurface.test_real_browser_ui_tabs",
       "status": "passed",
       "detail": "",
-      "duration_sec": 4.848
+      "duration_sec": 5.156
     },
     {
       "id": "tests.usecases.test_uc_web_console.TestWebConsoleProductSurface.test_side_question_and_report_export_apis",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.729
+      "duration_sec": 0.718
     },
     {
       "id": "tests.usecases.test_uc_web_console.TestWebConsoleProductSurface.test_spa_and_new_product_apis_are_live",
       "status": "passed",
       "detail": "",
-      "duration_sec": 1.07
+      "duration_sec": 0.926
     },
     {
       "id": "tests.usecases.test_uc_web_console.TestWebConsoleProductSurface.test_task_sse_stream_is_real_and_typed",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.687
+      "duration_sec": 0.66
     },
     {
       "id": "tests.usecases.test_uc_workflow.TestWorkflowUseCases.test_cleanup_enforcement_blocks_completion_until_recorded",
@@ -356,7 +404,7 @@
       "id": "tests.usecases.test_uc_workflow.TestWorkflowUseCases.test_finding_retest_and_report_exports",
       "status": "passed",
       "detail": "",
-      "duration_sec": 0.648
+      "duration_sec": 0.637
     },
     {
       "id": "tests.usecases.test_uc_workflow.TestWorkflowUseCases.test_side_question_and_llm_recording",
@@ -380,7 +428,7 @@
   "matrix": [
     {
       "area": "P1 工具底座",
-      "feature": "声明式适配器目录与参数校验（78 个，11 类）",
+      "feature": "声明式适配器目录与参数校验（143 个，11 类）",
       "tests": [
         "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_nmap_tcp_scan"
       ],
@@ -392,6 +440,65 @@
       "statuses": [
         {
           "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_nmap_tcp_scan",
+          "status": "passed"
+        }
+      ]
+    },
+    {
+      "area": "P1 工具底座",
+      "feature": "扩展适配器 schema/argv/Scope/风险默认值（+65 个，143 总计）",
+      "tests": [],
+      "external_suite": "tests.test_toolpacks_expanded (10 tests: argv/scope/risk/availability)",
+      "real_scenario": "对 AD/凭据/Web/云/源码/取证等 65 个新适配器做声明式校验、argv 渲染与 Scope 提取测试",
+      "coverage": "external",
+      "statuses": []
+    },
+    {
+      "area": "P1 工具底座",
+      "feature": "扩展适配器真实容器执行（凭据/取证/二进制/Web）",
+      "tests": [
+        "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_john_cracks_real_md5_hash",
+        "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_hydra_http_basic_auth_real",
+        "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_sqlmap_real_injection_detection",
+        "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_binwalk_firmware_analysis_real",
+        "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_file_nm_ldd_binary_triage_real",
+        "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_curl_and_wget_fetch_real",
+        "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_netcat_open_port_real",
+        "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_hashcat_container_smoke"
+      ],
+      "real_scenario": "真实 john 破解 MD5、hydra 破解 HTTP Basic、sqlmap 检出 SQLi、binwalk 分析固件、file/nm/ldd 分析 ELF、curl/wget 落盘、nc 探测",
+      "coverage": "covered",
+      "statuses": [
+        {
+          "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_john_cracks_real_md5_hash",
+          "status": "passed"
+        },
+        {
+          "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_hydra_http_basic_auth_real",
+          "status": "passed"
+        },
+        {
+          "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_sqlmap_real_injection_detection",
+          "status": "passed"
+        },
+        {
+          "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_binwalk_firmware_analysis_real",
+          "status": "passed"
+        },
+        {
+          "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_file_nm_ldd_binary_triage_real",
+          "status": "passed"
+        },
+        {
+          "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_curl_and_wget_fetch_real",
+          "status": "passed"
+        },
+        {
+          "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_netcat_open_port_real",
+          "status": "passed"
+        },
+        {
+          "id": "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_hashcat_container_smoke",
           "status": "passed"
         }
       ]
@@ -1284,16 +1391,16 @@
       "command": "/usr/sbin/python3 scripts/e2e_all_web_apis.py",
       "exit_code": 0,
       "ok": true,
-      "duration_sec": 4.35,
-      "tail": "                    | Edit custom Agent prompt/tools (persisted + audited) (tools=['http_probe'])\n  [PASS] POST /api/agents/<id>/reset                      | Reset builtin Agent to canonical default prompt/tool allow-list (reset_ok=True)\n  [PASS] DELETE /api/agents/<id>                          | Delete custom Agent configuration (deleted=True)\n  [PASS] GET /api/chat/sessions                           | List security analysis chat sessions (sessions=0)\n  [PASS] POST /api/chat/sessions                          | Create new chat session bound to a real agent + model profile (session_id=chat_cefe69d22eba, model=deepseek/deepseek-v4.1-flash)\n  [PASS] PATCH /api/chat/sessions/<id>                    | Update chat session agent/model selector (validated against profiles) (model=deepseek/deepseek-v4.1-flash)\n  [PASS] POST /api/chat/sessions/<id>/messages            | Real provider LLM turn grounded in live context (model/tokens/thinking persisted) (messages=2, model=deterministic-offline, tokens=10/40)\n  [PASS] GET /api/chat/sessions/<id>                      | Get chat session messages history (with usage metadata) (messages_count=2)\n  [PASS] DELETE /api/chat/sessions/<id>                   | Delete disposable chat session (deleted=True)\n  [PASS] GET /api/collab/overview                         | List external security system collaboration adapters & jobs (adapters=5, jobs=1)\n  [PASS] POST /api/collab/jobs/<id>/reconcile             | Reconcile external collaboration job (job_id=clb_e1584c7ea06e, status=None)\n  [PASS] GET /api/reports                                 | List benchmark & regression JSON reports (reports_count=12)\n  [PASS] GET /api/reports/<name>                          | Fetch single evaluation report bundle by name (name=8765_lab_full_chain_report)\n  [PASS] POST /api/benchmarks/run                         | Trigger async M0 benchmark evaluation suite (job_id=bg_86b6486f85ba)\n  [PASS] GET /api/benchmarks/jobs & /api/jobs             | List background benchmark & task jobs (benchmark_jobs=1, total_jobs=3)\n  [PASS] GET /api/xbow/benchmarks                         | Catalog & filter XBOW validation benchmarks (total=6)\n  [PASS] POST /api/xbow/seed-report                       | Sync verified XBOW benchmark tasks from report (seeded_count=12)\n  [PASS] POST /api/xbow/tasks                             | XBOW container task launcher validation contract (validation_status=400)\n  [PASS] POST /api/tasks/<id>/run                         | Trigger async task orchestrator run (job_id=bg_66a1a36912ad)\n  [PASS] POST /api/tasks/<id>/stop                        | Pause/stop task execution (status=stopped)\n  [PASS] DELETE /api/tasks/<id>                           | Delete disposable test tasks & cleanup (deleted_task=task_fe1bcaab20a1)\n  [PASS] GET /api/audit/verify-chain (post-delete)        | Audit hash chain remains 100% intact after task deletions (valid=True, checked=455/455, unchained=0)\n\n=== ALL 124/124 WEB FRONTEND API ENDPOINT CHECKS PASSED ===\n\n"
+      "duration_sec": 4.06,
+      "tail": "                    | Edit custom Agent prompt/tools (persisted + audited) (tools=['http_probe'])\n  [PASS] POST /api/agents/<id>/reset                      | Reset builtin Agent to canonical default prompt/tool allow-list (reset_ok=True)\n  [PASS] DELETE /api/agents/<id>                          | Delete custom Agent configuration (deleted=True)\n  [PASS] GET /api/chat/sessions                           | List security analysis chat sessions (sessions=0)\n  [PASS] POST /api/chat/sessions                          | Create new chat session bound to a real agent + model profile (session_id=chat_ccc1185144d5, model=deepseek/deepseek-v4.1-flash)\n  [PASS] PATCH /api/chat/sessions/<id>                    | Update chat session agent/model selector (validated against profiles) (model=deepseek/deepseek-v4.1-flash)\n  [PASS] POST /api/chat/sessions/<id>/messages            | Real provider LLM turn grounded in live context (model/tokens/thinking persisted) (messages=2, model=deterministic-offline, tokens=10/40)\n  [PASS] GET /api/chat/sessions/<id>                      | Get chat session messages history (with usage metadata) (messages_count=2)\n  [PASS] DELETE /api/chat/sessions/<id>                   | Delete disposable chat session (deleted=True)\n  [PASS] GET /api/collab/overview                         | List external security system collaboration adapters & jobs (adapters=5, jobs=1)\n  [PASS] POST /api/collab/jobs/<id>/reconcile             | Reconcile external collaboration job (job_id=clb_7503d5e8fafe, status=None)\n  [PASS] GET /api/reports                                 | List benchmark & regression JSON reports (reports_count=12)\n  [PASS] GET /api/reports/<name>                          | Fetch single evaluation report bundle by name (name=8765_lab_full_chain_report)\n  [PASS] POST /api/benchmarks/run                         | Trigger async M0 benchmark evaluation suite (job_id=bg_18a2d4ce0bda)\n  [PASS] GET /api/benchmarks/jobs & /api/jobs             | List background benchmark & task jobs (benchmark_jobs=1, total_jobs=3)\n  [PASS] GET /api/xbow/benchmarks                         | Catalog & filter XBOW validation benchmarks (total=6)\n  [PASS] POST /api/xbow/seed-report                       | Sync verified XBOW benchmark tasks from report (seeded_count=12)\n  [PASS] POST /api/xbow/tasks                             | XBOW container task launcher validation contract (validation_status=400)\n  [PASS] POST /api/tasks/<id>/run                         | Trigger async task orchestrator run (job_id=bg_e7e85ad234c9)\n  [PASS] POST /api/tasks/<id>/stop                        | Pause/stop task execution (status=stopped)\n  [PASS] DELETE /api/tasks/<id>                           | Delete disposable test tasks & cleanup (deleted_task=task_c8cfd7ef73f1)\n  [PASS] GET /api/audit/verify-chain (post-delete)        | Audit hash chain remains 100% intact after task deletions (valid=True, checked=455/455, unchained=0)\n\n=== ALL 124/124 WEB FRONTEND API ENDPOINT CHECKS PASSED ===\n\n"
     },
     {
       "command": "pnpm --dir frontend build",
       "exit_code": 0,
       "ok": true,
-      "duration_sec": 5.49,
-      "tail": "vite v6.4.6 building for production...\ntransforming...\n✓ 1664 modules transformed.\nrendering chunks...\ncomputing gzip size...\ndist/index.html                   0.43 kB │ gzip:   0.30 kB\ndist/assets/index-DNEaX58X.css   50.41 kB │ gzip:   9.01 kB\ndist/assets/index-CHKJyqIb.js   691.91 kB │ gzip: 164.09 kB\n✓ built in 1.64s\n"
+      "duration_sec": 4.77,
+      "tail": "vite v6.4.6 building for production...\ntransforming...\n✓ 1664 modules transformed.\nrendering chunks...\ncomputing gzip size...\ndist/index.html                   0.43 kB │ gzip:   0.30 kB\ndist/assets/index-DNEaX58X.css   50.41 kB │ gzip:   9.01 kB\ndist/assets/index-CHKJyqIb.js   691.91 kB │ gzip: 164.09 kB\n✓ built in 1.46s\n"
     }
   ],
-  "duration_sec": 143.23
+  "duration_sec": 156.86
 }

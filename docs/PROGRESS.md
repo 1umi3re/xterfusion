@@ -750,8 +750,25 @@
 
 ### [S71] 全域真实场景用例测试（功能点 × 真实靶场）— 已完成（2026-12-07）
 - **新增 `tests/usecases/`**：真实多漏洞 Web 靶标、OSINT/通知/SMTP 协议仿真、真实 MCP stdio/HTTP 进程、Docker Kali 适配器靶场、真实 Chromium UI 检查、SSE/API 产品面。
-- **矩阵**：`tests/usecases/matrix.py` 60 项功能点，覆盖 P1–P5 + 内置工具链 + 真实靶场；runner 自动生成覆盖率报告。
+- **矩阵**：`tests/usecases/matrix.py` 62 项功能点，覆盖 P1–P5 + 内置工具链 + 真实靶场；runner 自动生成覆盖率报告。
 - **执行器**：`scripts/run_usecase_suite.py`（快速/--docker/--browser/--enterprise/--web-e2e/--frontend-build）。
 - **真实缺陷修复**：URL 类适配器 target 被裸主机覆盖（ffuf/gobuster 丢 FUZZ/端口）→ 保留 URL + host 绑定授权目标；有状态 MCP stdio 会话跨动作丢失 → 持久客户端缓存；录制代理 no_proxy 假失败处理；异步作业取消语义用例化。
-- **结果**：完整门禁 60/60（矩阵 60 项/uncovered=0）；全量 unittest 854 tests OK；快速模式 51 passed / 9 gated skipped；企业三区 12 容器 9/9 PASS；CTF 六分类 6/6 验证通过；完整门禁含 Docker+Chromium+124 项 Web E2E+前端构建（Docker+Chromium+124 项 Web E2E+前端构建，见 docs/reports/usecase_report.md）；全量 unittest 850 tests OK；企业三区 12 容器靶场跑通（依赖零安装修复后）。
+- **结果**：完整门禁 68/68（矩阵 62 项/uncovered=0）；全量 unittest 872 tests OK；快速模式 51 passed / 9 gated skipped；企业三区 12 容器 9/9 PASS；CTF 六分类 6/6 验证通过；完整门禁含 Docker+Chromium+124 项 Web E2E+前端构建（Docker+Chromium+124 项 Web E2E+前端构建，见 docs/reports/usecase_report.md）；全量 unittest 850 tests OK；企业三区 12 容器靶场跑通（依赖零安装修复后）。
 - **企业环境修复**：PyYAML 改为可选依赖，保证干净 Python 镜像中 CLI/node-agent/control-plane 可启动。
+
+---
+
+### [S72] 第二步：扩展工具适配器（78→143，+65）— 已完成（2026-12-07）
+- **新增 65 个声明式适配器**（11 类，目录 0 校验错误）：
+  - AD/域：impacket GetNPUsers/GetUserSPNs/rpcdump/ntlmrelayx、certipy、kerbrute、adidnsdump（仅保留 target 可被 Scope 严格绑定的脚本；用户名/哈希经参数或受限 pattern 传入）。
+  - 凭据：medusa、ncrack、cewl、crunch；hydra 增补 port/service_path/stop_on_success。
+  - Web：commix、xsstrike、xsser、joomscan、droopescan、cmseek、wfuzz、dirb、wapiti、hakrawler、gospider、curl、wget。
+  - 网络/侦察：whois、dig、theHarvester、dnsrecon、nping、hping3、traceroute、mtr、netcat。
+  - 云：aws IAM/S3、az、gcloud、kubectl、crictl、syft、grype、cosign、cloudfox。
+  - 源码：bandit、njsscan、detect-secrets、tfsec、kics、hadolint、shellcheck。
+  - 二进制/取证：file、nm、ldd、patchelf、one_gadget、binwalk、fls、icat、pngcheck、bulk_extractor、pdfid、olevba。
+  - 隧道/漏洞利用：ssh、ligolo-proxy、ysoserial。
+- **测试**：新增 `tests/test_toolpacks_expanded.py`（10 项：目录/bootstrap 校验、65 项 argv 冒烟、9 组精确 argv、Scope 提取、危险默认值、只读默认值、必需参数、availability）；扩展真实 Docker 用例 8 项（john 破解 MD5、hydra 破解 HTTP Basic、sqlmap 检出 SQLi、binwalk、file/nm/ldd、curl/wget、nc、hashcat smoke）。
+- **真实缺陷修复**：容器 `--cap-drop=ALL` 后 root 无法写宿主 sandbox（john/hashcat/curl -o 等离线产物失败）→ PentestChannel 对非特权适配器以 sandbox 属主 uid 运行，特权 raw-socket 适配器保持镜像默认用户；john 的 `--format/--wordlist` 改为 `=` 形式。
+- **验证**：适配器目录 143/0 错误；`tests.test_toolpacks_expanded` 10/10；真实 Docker 15/15；完整用例门禁 68/68（矩阵 62 项/uncovered=0，含 124 项 Web E2E 与前端构建）；全量 unittest 872 tests OK。
+

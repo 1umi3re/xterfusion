@@ -12,10 +12,32 @@ FEATURE_MATRIX: list[dict] = [
     # ---------------------------------------------------------------- P1 工具底座
     {
         "area": "P1 工具底座",
-        "feature": "声明式适配器目录与参数校验（78 个，11 类）",
+        "feature": "声明式适配器目录与参数校验（143 个，11 类）",
         "tests": ["tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_nmap_tcp_scan"],
         "external": ["tests.test_toolpacks"],
         "real_scenario": "Kali 容器内真实 nmap 对 Docker 网关后的真实 HTTP 靶标执行 TCP 扫描",
+    },
+    {
+        "area": "P1 工具底座",
+        "feature": "扩展适配器 schema/argv/Scope/风险默认值（+65 个，143 总计）",
+        "tests": [],
+        "external_suite": "tests.test_toolpacks_expanded (10 tests: argv/scope/risk/availability)",
+        "real_scenario": "对 AD/凭据/Web/云/源码/取证等 65 个新适配器做声明式校验、argv 渲染与 Scope 提取测试",
+    },
+    {
+        "area": "P1 工具底座",
+        "feature": "扩展适配器真实容器执行（凭据/取证/二进制/Web）",
+        "tests": [
+            "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_john_cracks_real_md5_hash",
+            "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_hydra_http_basic_auth_real",
+            "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_sqlmap_real_injection_detection",
+            "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_binwalk_firmware_analysis_real",
+            "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_file_nm_ldd_binary_triage_real",
+            "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_curl_and_wget_fetch_real",
+            "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_netcat_open_port_real",
+            "tests.usecases.test_uc_docker_adapters.TestDockerAdaptersReal.test_hashcat_container_smoke",
+        ],
+        "real_scenario": "真实 john 破解 MD5、hydra 破解 HTTP Basic、sqlmap 检出 SQLi、binwalk 分析固件、file/nm/ldd 分析 ELF、curl/wget 落盘、nc 探测",
     },
     {
         "area": "P1 工具底座",

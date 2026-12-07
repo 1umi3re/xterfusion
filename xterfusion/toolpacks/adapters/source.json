@@ -1,28 +1,148 @@
 [
   {
-    "name": "semgrep",
-    "display_name": "semgrep 源码静态分析",
+    "name": "bandit",
+    "display_name": "bandit Python 安全扫描",
     "category": "source",
-    "short_description": "多语言源码安全规则扫描",
-    "description": "semgrep 对工作区源码做安全规则扫描；--config auto 需要联网拉取规则。",
-    "binary": "semgrep",
-    "base_args": ["scan"],
+    "short_description": "bandit Python 安全扫描",
+    "description": "对工作区 Python 代码做安全缺陷扫描（JSON/文本）。",
+    "binary": "bandit",
     "risk_level": "low",
     "default_decision": "allow",
-    "max_timeout_sec": 600,
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": true,
     "execution_mode": "background",
-    "allowed_channels": ["docker"],
-    "network": true,
-    "proxy": "http",
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "directory", "type": "string", "required": true, "format": "positional", "position": 10, "description": "工作区源码目录"},
-      {"name": "config", "type": "string", "flag": "--config", "format": "flag", "default": "auto", "description": "规则集，如 auto 或 p/security-audit"},
-      {"name": "json", "type": "bool", "flag": "--json", "format": "flag", "description": "JSON 输出"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "pip install semgrep"}
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "path",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区代码目录",
+        "position": 10
+      },
+      {
+        "name": "format",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出格式 json/txt",
+        "flag": "-f",
+        "default": "json"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出文件（工作区路径）",
+        "flag": "-o"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install bandit"
+    },
+    "base_args": [
+      "-r"
+    ]
+  },
+  {
+    "name": "detect_secrets",
+    "display_name": "detect-secrets 密钥扫描",
+    "category": "source",
+    "short_description": "detect-secrets 密钥扫描",
+    "description": "扫描工作区源码中的疑似密钥（结果可入库为证据）。",
+    "binary": "detect-secrets",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": true,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "path",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区目录/文件",
+        "position": 10
+      },
+      {
+        "name": "all_files",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "扫描所有文件",
+        "flag": "--all-files"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "JSON 输出文件（工作区路径）",
+        "flag": "--json-output"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install detect-secrets"
+    },
+    "base_args": [
+      "scan"
+    ]
   },
   {
     "name": "gitleaks",
@@ -31,45 +151,253 @@
     "short_description": "源码/仓库密钥泄露检测",
     "description": "gitleaks 对工作区源码/仓库做密钥与凭据泄露检测。",
     "binary": "gitleaks",
-    "base_args": ["detect"],
+    "base_args": [
+      "detect"
+    ],
     "risk_level": "low",
     "default_decision": "allow",
     "max_timeout_sec": 300,
-    "allowed_channels": ["docker"],
-    "network": false,
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "source", "type": "string", "required": true, "flag": "-s", "format": "flag", "description": "工作区源码目录"},
-      {"name": "no_git", "type": "bool", "flag": "--no-git", "format": "flag", "description": "按目录扫描而非 git 仓库"},
-      {"name": "format", "type": "string", "flag": "-f", "format": "flag", "description": "输出格式，如 json"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "下载 gitleaks release"}
+    "network": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "source",
+        "type": "string",
+        "required": true,
+        "flag": "-s",
+        "format": "flag",
+        "description": "工作区源码目录"
+      },
+      {
+        "name": "no_git",
+        "type": "bool",
+        "flag": "--no-git",
+        "format": "flag",
+        "description": "按目录扫描而非 git 仓库"
+      },
+      {
+        "name": "format",
+        "type": "string",
+        "flag": "-f",
+        "format": "flag",
+        "description": "输出格式，如 json"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "下载 gitleaks release"
+    }
   },
   {
-    "name": "trufflehog",
-    "display_name": "trufflehog 凭据扫描",
+    "name": "hadolint",
+    "display_name": "hadolint Dockerfile 检查",
     "category": "source",
-    "short_description": "高置信度凭据泄露扫描",
-    "description": "trufflehog filesystem 扫描工作区文件中的高置信度凭据。",
-    "binary": "trufflehog",
-    "base_args": ["filesystem"],
-    "positional_mode": "before_flags",
+    "short_description": "hadolint Dockerfile 检查",
+    "description": "对工作区 Dockerfile 做最佳实践与安全规则检查。",
+    "binary": "hadolint",
     "risk_level": "low",
     "default_decision": "allow",
-    "max_timeout_sec": 300,
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
     "execution_mode": "background",
-    "allowed_channels": ["docker"],
-    "network": false,
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "path", "type": "string", "required": true, "format": "positional", "position": 0, "description": "工作区源码目录"},
-      {"name": "json", "type": "bool", "flag": "--json", "format": "flag", "description": "JSON 行输出"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "下载 trufflehog release"}
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "file",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区 Dockerfile 路径",
+        "position": 10
+      },
+      {
+        "name": "format",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出格式 json/tty",
+        "flag": "--format"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "install hadolint"
+    }
+  },
+  {
+    "name": "kics",
+    "display_name": "kics IaC 扫描",
+    "category": "source",
+    "short_description": "kics IaC 扫描",
+    "description": "对工作区 IaC 做多规则安全扫描并生成报告。",
+    "binary": "kics",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": true,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "path",
+        "type": "string",
+        "required": true,
+        "format": "flag",
+        "description": "工作区 IaC 目录",
+        "flag": "-p"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出目录（工作区路径）",
+        "flag": "-o"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "version"
+      ],
+      "install_hint": "install kics"
+    },
+    "base_args": [
+      "scan"
+    ]
+  },
+  {
+    "name": "njsscan",
+    "display_name": "njsscan Node.js 安全扫描",
+    "category": "source",
+    "short_description": "njsscan Node.js 安全扫描",
+    "description": "对工作区 Node.js 代码做静态安全扫描。",
+    "binary": "njsscan",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": true,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "path",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区代码目录",
+        "position": 10
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "JSON 输出",
+        "flag": "--json"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出文件（工作区路径）",
+        "flag": "-o"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install njsscan"
+    }
   },
   {
     "name": "osv_scanner",
@@ -82,16 +410,304 @@
     "default_decision": "allow",
     "max_timeout_sec": 300,
     "execution_mode": "background",
-    "allowed_channels": ["docker"],
+    "allowed_channels": [
+      "docker"
+    ],
     "network": true,
     "proxy": "http",
-    "scope": {"target_param": "", "target_kind": "workspace"},
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
     "params": [
-      {"name": "path", "type": "string", "required": true, "flag": "-r", "format": "flag", "description": "工作区目录"},
-      {"name": "format", "type": "string", "flag": "--format", "format": "flag", "description": "输出格式，如 json"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+      {
+        "name": "path",
+        "type": "string",
+        "required": true,
+        "flag": "-r",
+        "format": "flag",
+        "description": "工作区目录"
+      },
+      {
+        "name": "format",
+        "type": "string",
+        "flag": "--format",
+        "format": "flag",
+        "description": "输出格式，如 json"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "下载 osv-scanner release"}
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "下载 osv-scanner release"
+    }
+  },
+  {
+    "name": "semgrep",
+    "display_name": "semgrep 源码静态分析",
+    "category": "source",
+    "short_description": "多语言源码安全规则扫描",
+    "description": "semgrep 对工作区源码做安全规则扫描；--config auto 需要联网拉取规则。",
+    "binary": "semgrep",
+    "base_args": [
+      "scan"
+    ],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 600,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "directory",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "工作区源码目录"
+      },
+      {
+        "name": "config",
+        "type": "string",
+        "flag": "--config",
+        "format": "flag",
+        "default": "auto",
+        "description": "规则集，如 auto 或 p/security-audit"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "flag": "--json",
+        "format": "flag",
+        "description": "JSON 输出"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install semgrep"
+    }
+  },
+  {
+    "name": "shellcheck",
+    "display_name": "shellcheck Shell 脚本检查",
+    "category": "source",
+    "short_description": "shellcheck Shell 脚本检查",
+    "description": "对工作区 Shell 脚本做静态检查。",
+    "binary": "shellcheck",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "file",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区脚本路径",
+        "position": 10
+      },
+      {
+        "name": "format",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出格式 json/gcc",
+        "flag": "-f"
+      },
+      {
+        "name": "severity",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "最低级别 error/warning/info",
+        "flag": "-S"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install shellcheck"
+    }
+  },
+  {
+    "name": "tfsec",
+    "display_name": "tfsec Terraform 扫描",
+    "category": "source",
+    "short_description": "tfsec Terraform 扫描",
+    "description": "对工作区 Terraform 代码做安全配置扫描。",
+    "binary": "tfsec",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": true,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "path",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区 Terraform 目录",
+        "position": 10
+      },
+      {
+        "name": "format",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出格式 json/default",
+        "flag": "--format"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出文件（工作区路径）",
+        "flag": "--out"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "install tfsec"
+    }
+  },
+  {
+    "name": "trufflehog",
+    "display_name": "trufflehog 凭据扫描",
+    "category": "source",
+    "short_description": "高置信度凭据泄露扫描",
+    "description": "trufflehog filesystem 扫描工作区文件中的高置信度凭据。",
+    "binary": "trufflehog",
+    "base_args": [
+      "filesystem"
+    ],
+    "positional_mode": "before_flags",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 300,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "path",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 0,
+        "description": "工作区源码目录"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "flag": "--json",
+        "format": "flag",
+        "description": "JSON 行输出"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "下载 trufflehog release"
+    }
   }
 ]

@@ -1,47 +1,260 @@
 [
   {
-    "name": "proxychains4",
-    "display_name": "proxychains4 代理链执行",
-    "category": "tunnel",
-    "short_description": "通过受控代理链执行命令",
-    "description": "proxychains4 通过受控代理链执行命令；默认 DENY，需运营显式启用并人工审批，避免绕过 Scope 出站。",
-    "binary": "proxychains4",
-    "base_args": ["-q"],
-    "risk_level": "high",
-    "default_decision": "deny",
-    "max_timeout_sec": 300,
-    "allowed_channels": ["docker"],
-    "network": true,
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "config", "type": "string", "flag": "-f", "format": "flag", "default": "/etc/proxychains4.conf", "description": "代理链配置路径"},
-      {"name": "command", "type": "string", "required": true, "format": "positional", "position": 10, "max_length": 1024, "description": "要执行的命令（argv 字符串，最多 32 token）"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
-    ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["-h"], "install_hint": "apt install proxychains4"}
-  },
-  {
     "name": "chisel",
     "display_name": "chisel TCP 隧道",
     "category": "tunnel",
     "short_description": "内网 TCP 隧道",
     "description": "chisel client 建立受控隧道；服务端地址必须位于授权 Scope 内。",
     "binary": "chisel",
-    "base_args": ["client"],
+    "base_args": [
+      "client"
+    ],
     "positional_mode": "before_flags",
     "risk_level": "high",
     "default_decision": "deny",
     "max_timeout_sec": 600,
-    "allowed_channels": ["docker"],
-    "network": true,
-    "scope": {"target_param": "server", "target_kind": "host"},
-    "params": [
-      {"name": "server", "type": "string", "required": true, "format": "positional", "position": 0, "description": "chisel 服务端地址（授权范围内）"},
-      {"name": "remote_spec", "type": "string", "required": true, "format": "positional", "position": 1, "description": "端口映射，如 8080:127.0.0.1:80"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "下载 chisel release"}
+    "network": true,
+    "scope": {
+      "target_param": "server",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "server",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 0,
+        "description": "chisel 服务端地址（授权范围内）"
+      },
+      {
+        "name": "remote_spec",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 1,
+        "description": "端口映射，如 8080:127.0.0.1:80"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "下载 chisel release"
+    }
+  },
+  {
+    "name": "ligolo_proxy",
+    "display_name": "ligolo-ng 代理",
+    "category": "tunnel",
+    "short_description": "ligolo-ng 代理",
+    "description": "启动 ligolo-ng 代理端，建立受控内网隧道。",
+    "binary": "ligolo-proxy",
+    "risk_level": "critical",
+    "default_decision": "ask",
+    "is_idempotent": true,
+    "max_timeout_sec": 600,
+    "rate_limit_rpm": 10,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "none"
+    },
+    "params": [
+      {
+        "name": "laddr",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "监听地址，如 0.0.0.0:11601",
+        "flag": "-laddr"
+      },
+      {
+        "name": "selfcert",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "自签证书",
+        "flag": "-selfcert"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "install ligolo-ng"
+    }
+  },
+  {
+    "name": "proxychains4",
+    "display_name": "proxychains4 代理链执行",
+    "category": "tunnel",
+    "short_description": "通过受控代理链执行命令",
+    "description": "proxychains4 通过受控代理链执行命令；默认 DENY，需运营显式启用并人工审批，避免绕过 Scope 出站。",
+    "binary": "proxychains4",
+    "base_args": [
+      "-q"
+    ],
+    "risk_level": "high",
+    "default_decision": "deny",
+    "max_timeout_sec": 300,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "config",
+        "type": "string",
+        "flag": "-f",
+        "format": "flag",
+        "default": "/etc/proxychains4.conf",
+        "description": "代理链配置路径"
+      },
+      {
+        "name": "command",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "max_length": 1024,
+        "description": "要执行的命令（argv 字符串，最多 32 token）"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "apt install proxychains4"
+    }
+  },
+  {
+    "name": "ssh",
+    "display_name": "ssh 远程命令执行",
+    "category": "tunnel",
+    "short_description": "ssh 远程命令执行",
+    "description": "通过 SSH 在授权主机执行命令/端口转发；默认强制人工审批。",
+    "binary": "ssh",
+    "risk_level": "high",
+    "default_decision": "ask",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 10,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "目标主机",
+        "position": 11
+      },
+      {
+        "name": "user",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "用户名",
+        "flag": "-l"
+      },
+      {
+        "name": "port",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "SSH 端口",
+        "flag": "-p"
+      },
+      {
+        "name": "key",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "私钥路径（工作区）",
+        "flag": "-i"
+      },
+      {
+        "name": "command",
+        "type": "string",
+        "required": false,
+        "format": "positional",
+        "description": "远程命令",
+        "position": 12
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-V"
+      ],
+      "install_hint": "apt install openssh-client"
+    }
   }
 ]

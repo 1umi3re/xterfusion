@@ -567,7 +567,7 @@
 - [x] 控制台（25 API/SSE/6 Tab 真浏览器）
 
 ### P6.3 执行器与报告 — 已完成
-- [x] `scripts/run_usecase_suite.py` + 60 项功能矩阵 + JSON/MD 报告
+- [x] `scripts/run_usecase_suite.py` + 62 项功能矩阵 + JSON/MD 报告
 - [x] 门禁开关（Docker/Browser/Enterprise）
 - [x] 真实场景发现并修复 URL 适配器目标覆盖缺陷
 - [x] 真实浏览器闭环发现并修复有状态 MCP stdio 会话丢失（持久客户端缓存）
@@ -580,3 +580,24 @@
 ### P6 遗留
 - [ ] 真实凭证 SaaS（Shodan/FOFA/IM/邮件）出网联调需在目标企业环境执行
 - [ ] 更多适配器（sqlmap/hydra/nuclei 等）按镜像可用性扩充真实用例
+
+---
+
+## P7 第二步：更多工具适配器与测试（2026-12-07）
+
+### P7.1 适配器扩展 — 已完成
+- [x] AD/域 7 个（impacket GetNPUsers/GetUserSPNs/rpcdump/ntlmrelayx、certipy、kerbrute、adidnsdump）
+- [x] 凭据 4 个（medusa、ncrack、cewl、crunch）+ hydra 能力补全
+- [x] Web 12 个（commix、xsstrike、xsser、joomscan、droopescan、cmseek、wfuzz、dirb、wapiti、hakrawler、gospider、curl/wget）
+- [x] 网络/侦察 9 个；云 10 个；源码 7 个；二进制 5 个；取证 7 个；隧道 2 个；漏洞利用 1 个
+- [x] 目录 78→143，0 校验错误
+
+### P7.2 测试用例 — 已完成
+- [x] `tests/test_toolpacks_expanded.py` 10 项（argv/Scope/风险/available）
+- [x] 真实 Docker 用例 +8（john/hydra/sqlmap/binwalk/file·nm·ldd/curl·wget/nc/hashcat smoke）
+- [x] 容器写权限修复（sandbox 属主 uid）与 john 参数修复
+
+### P7 遗留
+- [ ] impacket/certipy/kerbrute/nuclei 等镜像未内置工具需在安装镜像后补充真实容器用例
+- [ ] hashcat 真实破解需带 OpenCL CPU runtime 的镜像
+

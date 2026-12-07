@@ -1,28 +1,217 @@
 [
   {
-    "name": "trivy",
-    "display_name": "trivy 漏洞/配置扫描",
+    "name": "aws_iam_list_users",
+    "display_name": "aws IAM 用户枚举",
     "category": "cloud",
-    "short_description": "镜像/文件系统/仓库漏洞扫描",
-    "description": "trivy 扫描容器镜像、文件系统或仓库的漏洞、配置与密钥；镜像拉取需网络与镜像仓库访问。",
-    "binary": "trivy",
+    "short_description": "aws IAM 用户枚举",
+    "description": "只读枚举当前 AWS 账户 IAM 用户与策略（需已配置凭据）。",
+    "binary": "aws",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 120,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "none"
+    },
+    "params": [
+      {
+        "name": "profile",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "AWS profile",
+        "flag": "--profile"
+      },
+      {
+        "name": "region",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "区域",
+        "flag": "--region"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出格式",
+        "flag": "--output",
+        "default": "json"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install awscli"
+    },
+    "base_args": [
+      "iam",
+      "list-users"
+    ]
+  },
+  {
+    "name": "aws_s3_ls",
+    "display_name": "aws S3 存储桶枚举",
+    "category": "cloud",
+    "short_description": "aws S3 存储桶枚举",
+    "description": "只读列出授权 S3 桶对象。",
+    "binary": "aws",
     "risk_level": "medium",
     "default_decision": "ask",
-    "max_timeout_sec": 600,
-    "execution_mode": "background",
-    "allowed_channels": ["docker"],
-    "network": true,
-    "proxy": "http",
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "scan_type", "type": "enum", "enum": ["image", "fs", "repo", "config"], "required": true, "format": "positional", "position": 0, "description": "扫描类型"},
-      {"name": "target", "type": "string", "required": true, "format": "positional", "position": 1, "description": "镜像名或工作区路径"},
-      {"name": "severity", "type": "string", "flag": "--severity", "format": "flag", "description": "严重级别过滤"},
-      {"name": "format", "type": "string", "flag": "--format", "format": "flag", "description": "输出格式，如 json/table"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "下载 trivy release"}
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "none"
+    },
+    "params": [
+      {
+        "name": "bucket",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "s3://bucket/prefix",
+        "position": 10
+      },
+      {
+        "name": "profile",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "AWS profile",
+        "flag": "--profile"
+      },
+      {
+        "name": "region",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "区域",
+        "flag": "--region"
+      },
+      {
+        "name": "recursive",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "递归列出",
+        "flag": "--recursive"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install awscli"
+    },
+    "base_args": [
+      "s3",
+      "ls"
+    ]
+  },
+  {
+    "name": "az_vm_list",
+    "display_name": "az VM 只读枚举",
+    "category": "cloud",
+    "short_description": "az VM 只读枚举",
+    "description": "只读列出 Azure VM（需已登录凭据）。",
+    "binary": "az",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "none"
+    },
+    "params": [
+      {
+        "name": "subscription",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "订阅 ID/名称",
+        "flag": "--subscription"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install azure-cli"
+    },
+    "base_args": [
+      "vm",
+      "list",
+      "-o",
+      "json"
+    ]
   },
   {
     "name": "checkov",
@@ -35,39 +224,350 @@
     "default_decision": "allow",
     "max_timeout_sec": 600,
     "execution_mode": "background",
-    "allowed_channels": ["docker"],
-    "network": false,
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "directory", "type": "string", "required": true, "flag": "-d", "format": "flag", "description": "工作区 IaC 目录"},
-      {"name": "framework", "type": "string", "flag": "--framework", "format": "flag", "description": "框架，如 terraform/kubernetes"},
-      {"name": "output", "type": "string", "flag": "-o", "format": "flag", "description": "输出格式，如 json"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "pip install checkov"}
+    "network": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "directory",
+        "type": "string",
+        "required": true,
+        "flag": "-d",
+        "format": "flag",
+        "description": "工作区 IaC 目录"
+      },
+      {
+        "name": "framework",
+        "type": "string",
+        "flag": "--framework",
+        "format": "flag",
+        "description": "框架，如 terraform/kubernetes"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "flag": "-o",
+        "format": "flag",
+        "description": "输出格式，如 json"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install checkov"
+    }
   },
   {
-    "name": "terrascan",
-    "display_name": "terrascan IaC 扫描",
+    "name": "cloudfox",
+    "display_name": "cloudfox 云攻击面枚举",
     "category": "cloud",
-    "short_description": "IaC 安全策略扫描",
-    "description": "terrascan scan 对工作区 IaC 目录做安全策略扫描。",
-    "binary": "terrascan",
-    "base_args": ["scan"],
+    "short_description": "cloudfox 云攻击面枚举",
+    "description": "对 AWS/Azure/GCP 做只读攻击面枚举并输出报告。",
+    "binary": "cloudfox",
+    "risk_level": "high",
+    "default_decision": "ask",
+    "is_idempotent": true,
+    "max_timeout_sec": 600,
+    "rate_limit_rpm": 10,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": true,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "none"
+    },
+    "params": [
+      {
+        "name": "profile",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "云 profile",
+        "flag": "-p"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出目录（工作区路径）",
+        "flag": "-o"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "version"
+      ],
+      "install_hint": "install cloudfox"
+    },
+    "base_args": [
+      "aws"
+    ]
+  },
+  {
+    "name": "cosign_verify",
+    "display_name": "cosign 签名验证",
+    "category": "cloud",
+    "short_description": "cosign 签名验证",
+    "description": "验证容器镜像签名/证明（只读）。",
+    "binary": "cosign",
     "risk_level": "low",
     "default_decision": "allow",
-    "max_timeout_sec": 300,
-    "allowed_channels": ["docker"],
-    "network": false,
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "directory", "type": "string", "required": true, "flag": "-d", "format": "flag", "description": "工作区 IaC 目录"},
-      {"name": "output", "type": "string", "flag": "-o", "format": "flag", "description": "输出格式，如 json"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "is_idempotent": true,
+    "max_timeout_sec": 120,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "下载 terrascan release"}
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "none"
+    },
+    "params": [
+      {
+        "name": "image",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "镜像引用",
+        "position": 10
+      },
+      {
+        "name": "key",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "公钥路径（工作区）",
+        "flag": "--key"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "version"
+      ],
+      "install_hint": "install cosign"
+    },
+    "base_args": [
+      "verify"
+    ]
+  },
+  {
+    "name": "crictl_ps",
+    "display_name": "crictl 容器运行时枚举",
+    "category": "cloud",
+    "short_description": "crictl 容器运行时枚举",
+    "description": "只读列出容器运行时中的容器/Pod（节点侧容器审计）。",
+    "binary": "crictl",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 60,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "none"
+    },
+    "params": [
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "install crictl"
+    },
+    "base_args": [
+      "ps",
+      "-o",
+      "json"
+    ]
+  },
+  {
+    "name": "gcloud_projects_list",
+    "display_name": "gcloud 项目枚举",
+    "category": "cloud",
+    "short_description": "gcloud 项目枚举",
+    "description": "只读列出当前账号可见的 GCP 项目。",
+    "binary": "gcloud",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "none"
+    },
+    "params": [
+      {
+        "name": "account",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "账号",
+        "flag": "--account"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "install gcloud sdk"
+    },
+    "base_args": [
+      "projects",
+      "list",
+      "--format=json"
+    ]
+  },
+  {
+    "name": "grype",
+    "display_name": "grype 镜像/目录漏洞扫描",
+    "category": "cloud",
+    "short_description": "grype 镜像/目录漏洞扫描",
+    "description": "对工作区目录或镜像做漏洞匹配（SBOM/dir）。",
+    "binary": "grype",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "dir:/work/repo 或镜像",
+        "position": 10
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出格式",
+        "flag": "-o"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "version"
+      ],
+      "install_hint": "install grype"
+    }
   },
   {
     "name": "kube_bench",
@@ -79,15 +579,38 @@
     "risk_level": "low",
     "default_decision": "allow",
     "max_timeout_sec": 300,
-    "allowed_channels": ["docker"],
-    "network": false,
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "benchmark", "type": "string", "flag": "--benchmark", "format": "flag", "description": "基准版本，如 cis-1.8"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "下载 kube-bench release"}
+    "network": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "benchmark",
+        "type": "string",
+        "flag": "--benchmark",
+        "format": "flag",
+        "description": "基准版本，如 cis-1.8"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "下载 kube-bench release"
+    }
   },
   {
     "name": "kube_hunter",
@@ -100,15 +623,121 @@
     "default_decision": "ask",
     "max_timeout_sec": 300,
     "execution_mode": "background",
-    "allowed_channels": ["docker"],
-    "network": true,
-    "scope": {"target_param": "target", "target_kind": "host"},
-    "params": [
-      {"name": "target", "type": "string", "required": true, "flag": "--remote", "format": "flag", "description": "目标 K8s API/节点"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "pip install kube-hunter"}
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "--remote",
+        "format": "flag",
+        "description": "目标 K8s API/节点"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install kube-hunter"
+    }
+  },
+  {
+    "name": "kubectl_get",
+    "display_name": "kubectl 只读枚举",
+    "category": "cloud",
+    "short_description": "kubectl 只读枚举",
+    "description": "只读获取 Kubernetes 资源（get），用于集群暴露面审计。",
+    "binary": "kubectl",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 120,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "none"
+    },
+    "params": [
+      {
+        "name": "resource",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "资源类型，如 pods/secrets",
+        "position": 10
+      },
+      {
+        "name": "namespace",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "命名空间",
+        "flag": "-n"
+      },
+      {
+        "name": "all_namespaces",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "所有命名空间",
+        "flag": "-A"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出格式",
+        "flag": "-o"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "version",
+        "--client",
+        "--short"
+      ],
+      "install_hint": "install kubectl"
+    },
+    "base_args": [
+      "get"
+    ]
   },
   {
     "name": "prowler",
@@ -121,17 +750,53 @@
     "default_decision": "ask",
     "max_timeout_sec": 900,
     "execution_mode": "background",
-    "allowed_channels": ["docker"],
+    "allowed_channels": [
+      "docker"
+    ],
     "network": true,
     "proxy": "http",
-    "scope": {"target_param": "", "target_kind": "workspace"},
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
     "params": [
-      {"name": "provider", "type": "enum", "enum": ["aws", "azure", "gcp", "kubernetes"], "required": true, "format": "positional", "position": 0, "description": "云厂商"},
-      {"name": "output", "type": "string", "flag": "-M", "format": "flag", "description": "输出格式，如 json-ocsf"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+      {
+        "name": "provider",
+        "type": "enum",
+        "enum": [
+          "aws",
+          "azure",
+          "gcp",
+          "kubernetes"
+        ],
+        "required": true,
+        "format": "positional",
+        "position": 0,
+        "description": "云厂商"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "flag": "-M",
+        "format": "flag",
+        "description": "输出格式，如 json-ocsf"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "pip install prowler"}
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install prowler"
+    }
   },
   {
     "name": "scout_suite",
@@ -144,15 +809,231 @@
     "default_decision": "ask",
     "max_timeout_sec": 900,
     "execution_mode": "background",
-    "allowed_channels": ["docker"],
+    "allowed_channels": [
+      "docker"
+    ],
     "network": true,
     "proxy": "http",
-    "scope": {"target_param": "", "target_kind": "workspace"},
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
     "params": [
-      {"name": "provider", "type": "enum", "enum": ["aws", "azure", "gcp"], "required": true, "format": "positional", "position": 0, "description": "云厂商"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+      {
+        "name": "provider",
+        "type": "enum",
+        "enum": [
+          "aws",
+          "azure",
+          "gcp"
+        ],
+        "required": true,
+        "format": "positional",
+        "position": 0,
+        "description": "云厂商"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--help"], "install_hint": "pip install scoutsuite"}
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "pip install scoutsuite"
+    }
+  },
+  {
+    "name": "syft",
+    "display_name": "syft SBOM 生成",
+    "category": "cloud",
+    "short_description": "syft SBOM 生成",
+    "description": "为工作区目录/镜像生成软件物料清单（SBOM）。",
+    "binary": "syft",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "扫描目标，如 dir:/work/repo 或 registry:image"
+      },
+      {
+        "name": "format",
+        "type": "string",
+        "flag": "-o",
+        "format": "flag",
+        "description": "输出格式，如 json/syft-json"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "version"
+      ],
+      "install_hint": "install syft"
+    }
+  },
+  {
+    "name": "terrascan",
+    "display_name": "terrascan IaC 扫描",
+    "category": "cloud",
+    "short_description": "IaC 安全策略扫描",
+    "description": "terrascan scan 对工作区 IaC 目录做安全策略扫描。",
+    "binary": "terrascan",
+    "base_args": [
+      "scan"
+    ],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 300,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "directory",
+        "type": "string",
+        "required": true,
+        "flag": "-d",
+        "format": "flag",
+        "description": "工作区 IaC 目录"
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "flag": "-o",
+        "format": "flag",
+        "description": "输出格式，如 json"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "下载 terrascan release"
+    }
+  },
+  {
+    "name": "trivy",
+    "display_name": "trivy 漏洞/配置扫描",
+    "category": "cloud",
+    "short_description": "镜像/文件系统/仓库漏洞扫描",
+    "description": "trivy 扫描容器镜像、文件系统或仓库的漏洞、配置与密钥；镜像拉取需网络与镜像仓库访问。",
+    "binary": "trivy",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 600,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "scan_type",
+        "type": "enum",
+        "enum": [
+          "image",
+          "fs",
+          "repo",
+          "config"
+        ],
+        "required": true,
+        "format": "positional",
+        "position": 0,
+        "description": "扫描类型"
+      },
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 1,
+        "description": "镜像名或工作区路径"
+      },
+      {
+        "name": "severity",
+        "type": "string",
+        "flag": "--severity",
+        "format": "flag",
+        "description": "严重级别过滤"
+      },
+      {
+        "name": "format",
+        "type": "string",
+        "flag": "--format",
+        "format": "flag",
+        "description": "输出格式，如 json/table"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "下载 trivy release"
+    }
   }
 ]

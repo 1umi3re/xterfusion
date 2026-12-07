@@ -46,7 +46,7 @@
 
 在原有 23 个内置工具之上，新增「声明式外部工具适配器 + MCP 联邦 + 工具检索」层，使 Agent 可以在保留三层 Scope / 审批门 / 预算 / SHA-256 证据 / 独立验证器的前提下覆盖任意授权目标面：
 
-- **78 个外部 CLI 适配器**（`xterfusion/toolpacks/adapters/*.json`）：network/recon/web/ad/credentials/exploit/binary/forensics/cloud/source/tunnel 11 类，覆盖 nmap、masscan、rustscan、naabu、dnsx、subfinder、amass、nuclei、ffuf、feroxbuster、gobuster、dirsearch、nikto、sqlmap、dalfox、arjun、katana、gau、wpscan、whatweb、wafw00f、jwt_tool、httpx、hydra、john、hashcat、netexec、impacket、responder、bloodhound-python、ldapsearch、metasploit、msfvenom、searchsploit、checksec、gdb、radare2、objdump、readelf、strings、xxd、ROPgadget、ropper、apktool、jadx、volatility3、foremost、exiftool、steghide、zsteg、tshark、trivy、checkov、terrascan、kube-bench、kube-hunter、prowler、scout-suite、semgrep、gitleaks、trufflehog、osv-scanner、chisel、proxychains4 等。
+- **143 个外部 CLI 适配器**（`xterfusion/toolpacks/adapters/*.json`）：network/recon/web/ad/credentials/exploit/binary/forensics/cloud/source/tunnel 11 类，覆盖 impacket 常用脚本、certipy、kerbrute、medusa、ncrack、cewl、crunch、commix、xsstrike、xsser、wfuzz、dirb、wapiti、hakrawler、gospider、whois、dig、theHarvester、dnsrecon、nping、hping3、traceroute、mtr、netcat、curl、wget、aws/az/gcloud/kubectl、syft、grype、bandit、njsscan、detect-secrets、tfsec、kics、hadolint、shellcheck、binwalk、fls/icat、pngcheck、bulk_extractor、pdfid、olevba、file、nm、ldd、patchelf、one_gadget、ssh、ligolo-ng、ysoserial、nmap、masscan、rustscan、naabu、dnsx、subfinder、amass、nuclei、ffuf、feroxbuster、gobuster、dirsearch、nikto、sqlmap、dalfox、arjun、katana、gau、wpscan、whatweb、wafw00f、jwt_tool、httpx、hydra、john、hashcat、netexec、impacket、responder、bloodhound-python、ldapsearch、metasploit、msfvenom、searchsploit、checksec、gdb、radare2、objdump、readelf、strings、xxd、ROPgadget、ropper、apktool、jadx、volatility3、foremost、exiftool、steghide、zsteg、tshark、trivy、checkov、terrascan、kube-bench、kube-hunter、prowler、scout-suite、semgrep、gitleaks、trufflehog、osv-scanner、chisel、proxychains4 等。
 - **零 shell 执行契约**：JSON 参数 → 确定性 argv（flag/combined/concat/template/positional/raw），执行前做参数类型/枚举/正则/控制字符/目标数量校验；`metasploit`/`msfvenom`/`chisel`/`proxychains4` 默认 `deny`，高危工具默认 `ask`。
 - **PentestChannel（`xterfusion/execution/pentest_channel.py`）**：每命令一次性容器，`--read-only`、`--cap-drop=ALL`、`no-new-privileges`、tmpfs `/tmp`、内存/CPU/PID 限额、任务沙箱挂载 `/work`、MITM 代理与 CA 注入、`allow_raw_sockets` 时按需 `NET_RAW`；执行侧再次做 Layer-3 Scope 复核；工作区工具路径强制限定在 `/work`。
 - **`tool_search` / `tool_help` 元工具 + 紧凑 `tool_index`**：内置工具全量目录 + 外部工具索引分离，100+ 工具不再挤爆提示预算；模型先检索再调用，返回分类/风险/参数摘要/可用性/安装提示。
@@ -62,7 +62,7 @@
 # 1) 构建 pentest 镜像（可选；也可指向已有 Kali 镜像）
 ./scripts/build_pentest_image.sh
 
-# 2) 启动控制面（自动注册 78 个适配器与 tool_search/tool_help）
+# 2) 启动控制面（自动注册 143 个适配器与 tool_search/tool_help）
 export XF_PENTEST_IMAGE=xf-pentest:latest
 export XF_PROXY_AUTH_TOKEN="$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')"
 export XF_PROXY_BIND_HOST=0.0.0.0   # 容器经 host.docker.internal 访问录制代理
@@ -159,7 +159,7 @@ python3 scripts/run_usecase_suite.py --docker --browser --web-e2e --frontend-bui
 python3 scripts/run_usecase_suite.py --enterprise           # 企业/CTF 真实靶场
 ```
 
-报告：`docs/reports/usecase_report.md`（60 项功能矩阵 + 结果）；说明与边界：[docs/USE_CASE_TESTING.md](docs/USE_CASE_TESTING.md)。
+报告：`docs/reports/usecase_report.md`（62 项功能矩阵 + 结果）；说明与边界：[docs/USE_CASE_TESTING.md](docs/USE_CASE_TESTING.md)。
 
 ## 快速开始
 

@@ -1,15 +1,17 @@
 # 全域渗透测试 Agent — 真实场景用例报告
 
-- 生成时间：2026-12-07T11:13:03.050326+00:00
+- 生成时间：2026-12-07T14:02:01.855438+00:00
 - 环境开关：{"XF_USECASE_DOCKER": "1", "XF_USECASE_BROWSER": "1", "XF_USECASE_ENTERPRISE": ""}
-- 用例：60（通过 60 / 失败 0 / 错误 0 / 跳过 0）
-- 功能矩阵：60 项功能点，已真实覆盖 52，未覆盖 0
+- 用例：68（通过 68 / 失败 0 / 错误 0 / 跳过 0）
+- 功能矩阵：62 项功能点，已真实覆盖 53，未覆盖 0
 
 ## 功能矩阵
 
 | 领域 | 功能点 | 真实靶场场景 | 覆盖状态 |
 | --- | --- | --- | --- |
-| P1 工具底座 | 声明式适配器目录与参数校验（78 个，11 类） | Kali 容器内真实 nmap 对 Docker 网关后的真实 HTTP 靶标执行 TCP 扫描 | covered |
+| P1 工具底座 | 声明式适配器目录与参数校验（143 个，11 类） | Kali 容器内真实 nmap 对 Docker 网关后的真实 HTTP 靶标执行 TCP 扫描 | covered |
+| P1 工具底座 | 扩展适配器 schema/argv/Scope/风险默认值（+65 个，143 总计） | 对 AD/凭据/Web/云/源码/取证等 65 个新适配器做声明式校验、argv 渲染与 Scope 提取测试 | external |
+| P1 工具底座 | 扩展适配器真实容器执行（凭据/取证/二进制/Web） | 真实 john 破解 MD5、hydra 破解 HTTP Basic、sqlmap 检出 SQLi、binwalk 分析固件、file/nm/ldd 分析 ELF、curl/wget 落盘、nc 探测 | covered |
 | P1 工具底座 | Web 目录爆破适配器（ffuf/gobuster） | 真实 ffuf/gobuster 进程 + 容器网络访问带真实 200/403 路由的靶标 | covered |
 | P1 工具底座 | Web 服务器扫描适配器（nikto） | 真实 nikto 对靶标完成有界扫描并解析结果 | covered |
 | P1 工具底座 | 二进制/取证适配器（exiftool/strings） | 真实 exiftool/strings 读取任务工作区版本化产物 | covered |
@@ -72,5 +74,5 @@
 
 ## 外部真实靶场 / E2E
 
-- `/usr/sbin/python3 scripts/e2e_all_web_apis.py` → exit=0 ok=True (4.35s)
-- `pnpm --dir frontend build` → exit=0 ok=True (5.49s)
+- `/usr/sbin/python3 scripts/e2e_all_web_apis.py` → exit=0 ok=True (4.06s)
+- `pnpm --dir frontend build` → exit=0 ok=True (4.77s)

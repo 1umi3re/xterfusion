@@ -234,6 +234,7 @@ class AdapterExecutor(ExecutionChannel):
                 "argv": argv,
                 "_adapter": spec.name,
                 "_adapter_network": spec.network,
+                "_adapter_privileged": spec.privileged,
             }
         )
         channel_proposal = replace(proposal, params=channel_params)

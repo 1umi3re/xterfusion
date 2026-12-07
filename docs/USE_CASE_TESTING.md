@@ -35,11 +35,11 @@ python3 -m unittest discover -s tests/usecases -t . -v
 | 浏览器 | `tests/usecases/ui_check.mjs` + `browser_mcp` | 真实 Chromium（Playwright）点击 6 个新 Tab、DOM 点击、截图、网络请求 |
 | 企业靶场 / CTF | `lab/enterprise_3zone`、`lab/ctf_6category_range`、`scripts/e2e_*.py` | 既有 12 容器三区隔离拓扑与六分类 CTF 容器靶场（重量级门禁） |
 
-## 3. 功能点覆盖（60 项，详见报告）
+## 3. 功能点覆盖（62 项，详见报告）
 
 | 领域 | 覆盖的功能点 |
 | --- | --- |
-| P1 工具底座 | 78 适配器目录/参数校验、真实 Docker 适配器（nmap/ffuf/gobuster/nikto/exiftool/strings）、MCP stdio/HTTP/审批/ScopeSentry、工具检索/帮助/异步作业、三层 Scope、审批批准/拒绝、预算硬停、幂等重放、证据篡改检测、审计哈希链、录制代理、RBAC、任务白名单/风险上限、Pentest 容器隔离 |
+| P1 工具底座 | 143 适配器目录/参数校验、真实 Docker 适配器（nmap/ffuf/gobuster/nikto/exiftool/strings/john/hydra/sqlmap/binwalk/file/nm/ldd/curl/wget/netcat）、MCP stdio/HTTP/审批/ScopeSentry、工具检索/帮助/异步作业、三层 Scope、审批批准/拒绝、预算硬停、幂等重放、证据篡改检测、审计哈希链、录制代理、RBAC、任务白名单/风险上限、Pentest 容器隔离 |
 | P2 攻击知识 | Skills 索引/加载/检索/工具、Roles CRUD 与任务注入、KB 入库/检索/注入/生命周期 |
 | P3 触达面 | 真实 Chromium Browser MCP、5 家 OSINT 协议解析、OSINT 被动 Scope/缺 Key、资产导入/HTTP 补全/DSL、ScopeSentry 同步、6 渠道通知、渠道测试/掩码、WebShell 生命周期 |
 | P4 工作流 | 模板/分类/应用、cron 触发器/运行历史、Webhook 触发器、只读侧问、LLM 记录、Finding 复测、CSV/SARIF/MD/JSON 报告、企业字段/过滤、清理账本与完成门禁 |
@@ -69,10 +69,10 @@ python3 -m unittest discover -s tests/usecases -t . -v
 
 | 门禁 | 结果 | 证据 |
 | --- | --- | --- |
-| `run_usecase_suite.py --docker --browser --web-e2e --frontend-build` | **60/60 用例通过**；60 项矩阵中 52 项直接覆盖、8 项外部真实靶场/既有回归；uncovered=0 | `docs/reports/usecase_report.{md,json}` |
+| `run_usecase_suite.py --docker --browser --web-e2e --frontend-build` | **68/68 用例通过**；62 项矩阵中 53 项直接覆盖、9 项外部真实靶场/既有回归；uncovered=0 | `docs/reports/usecase_report.{md,json}` |
 | 既有 Web API E2E | **124/124** | 同上外部运行记录 |
 | 前端构建 | `tsc --noEmit && vite build` 通过 | 同上 |
-| 全量 unittest | **854 tests OK**（9 项重环境用例按门禁跳过） | `/tmp/xf_full_final2.log` |
+| 全量 unittest | **872 tests OK**（17 项重环境用例按门禁跳过） | `/tmp/xf_full_final2.log` |
 | 企业三区 12 容器靶场 | **12/12 健康，9/9 检查 PASS**（隔离/CIDR/各层预埋漏洞/禁入区零命中） | `docs/reports/lab_topology_vulns_report.md`、`docs/reports/enterprise_lab_e2e.log` |
 | CTF 六分类 Docker 靶场 | **6/6 类别解题 + 独立验证通过**，13 个版本化 solver 脚本，审计链 741 事件完整 | `docs/reports/ctf6_docker_e2e.log` |
 

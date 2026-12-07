@@ -1,25 +1,242 @@
 [
   {
-    "name": "volatility3",
-    "display_name": "volatility3 内存取证",
+    "name": "binwalk",
+    "display_name": "binwalk 固件/嵌入文件分析",
     "category": "forensics",
-    "short_description": "内存镜像插件分析",
-    "description": "volatility3（vol）对工作区内内存镜像执行插件分析，如 windows.pslist / linux.bash。",
-    "binary": "vol",
+    "short_description": "binwalk 固件/嵌入文件分析",
+    "description": "识别/提取工作区镜像中的嵌入文件系统与压缩流。",
+    "binary": "binwalk",
     "risk_level": "low",
     "default_decision": "allow",
-    "max_timeout_sec": 600,
-    "execution_mode": "background",
-    "allowed_channels": ["docker"],
-    "network": false,
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "image", "type": "string", "required": true, "flag": "-f", "format": "flag", "description": "工作区内存镜像路径"},
-      {"name": "plugin", "type": "string", "required": true, "format": "positional", "position": 10, "description": "插件名，如 windows.pslist"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "is_idempotent": true,
+    "max_timeout_sec": 300,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": true,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "pip install volatility3"}
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "file",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区镜像文件",
+        "position": 10
+      },
+      {
+        "name": "extract",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "提取嵌入内容",
+        "flag": "-e"
+      },
+      {
+        "name": "output_dir",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "提取目录（工作区路径）",
+        "flag": "-C"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "apt install binwalk"
+    }
+  },
+  {
+    "name": "bulk_extractor",
+    "display_name": "bulk_extractor 批量特征提取",
+    "category": "forensics",
+    "short_description": "bulk_extractor 批量特征提取",
+    "description": "从镜像/PCAP 中批量提取邮箱/URL/凭据等特征到工作区。",
+    "binary": "bulk_extractor",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 600,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": true,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "image",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区镜像/PCAP",
+        "position": 10
+      },
+      {
+        "name": "output_dir",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出目录（工作区路径）",
+        "flag": "-o"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "apt install bulk-extractor"
+    }
+  },
+  {
+    "name": "exiftool",
+    "display_name": "exiftool 元数据",
+    "category": "forensics",
+    "short_description": "文件元数据读取",
+    "description": "exiftool 读取文件 EXIF/文档/容器元数据。",
+    "binary": "exiftool",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 60,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "file",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "工作区文件路径"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-ver"
+      ],
+      "install_hint": "apt install libimage-exiftool-perl"
+    }
+  },
+  {
+    "name": "fls",
+    "display_name": "fls 文件系统列表",
+    "category": "forensics",
+    "short_description": "fls 文件系统列表",
+    "description": "列出磁盘镜像文件系统的文件/目录（Sleuth Kit）。",
+    "binary": "fls",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 300,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "image",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区镜像",
+        "position": 10
+      },
+      {
+        "name": "offset",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "分区偏移（扇区）",
+        "flag": "-o"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-V"
+      ],
+      "install_hint": "apt install sleuthkit"
+    },
+    "base_args": [
+      "-r",
+      "-p"
+    ]
   },
   {
     "name": "foremost",
@@ -32,38 +249,298 @@
     "default_decision": "allow",
     "max_timeout_sec": 600,
     "execution_mode": "background",
-    "allowed_channels": ["docker"],
+    "allowed_channels": [
+      "docker"
+    ],
     "network": false,
     "require_cleanup_on_write": true,
-    "scope": {"target_param": "", "target_kind": "workspace"},
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
     "params": [
-      {"name": "input", "type": "string", "required": true, "flag": "-i", "format": "flag", "description": "工作区输入镜像"},
-      {"name": "out_dir", "type": "string", "flag": "-o", "format": "flag", "description": "输出目录"},
-      {"name": "types", "type": "string", "flag": "-t", "format": "flag", "description": "文件类型，如 all/jpg,png"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+      {
+        "name": "input",
+        "type": "string",
+        "required": true,
+        "flag": "-i",
+        "format": "flag",
+        "description": "工作区输入镜像"
+      },
+      {
+        "name": "out_dir",
+        "type": "string",
+        "flag": "-o",
+        "format": "flag",
+        "description": "输出目录"
+      },
+      {
+        "name": "types",
+        "type": "string",
+        "flag": "-t",
+        "format": "flag",
+        "description": "文件类型，如 all/jpg,png"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["-h"], "install_hint": "apt install foremost"}
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "apt install foremost"
+    }
   },
   {
-    "name": "exiftool",
-    "display_name": "exiftool 元数据",
+    "name": "icat",
+    "display_name": "icat 按 inode 提取",
     "category": "forensics",
-    "short_description": "文件元数据读取",
-    "description": "exiftool 读取文件 EXIF/文档/容器元数据。",
-    "binary": "exiftool",
+    "short_description": "icat 按 inode 提取",
+    "description": "按 inode 从镜像提取文件内容（Sleuth Kit）。",
+    "binary": "icat",
     "risk_level": "low",
     "default_decision": "allow",
-    "max_timeout_sec": 60,
-    "allowed_channels": ["docker"],
-    "network": false,
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "file", "type": "string", "required": true, "format": "positional", "position": 10, "description": "工作区文件路径"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "is_idempotent": true,
+    "max_timeout_sec": 120,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["-ver"], "install_hint": "apt install libimage-exiftool-perl"}
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "image",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区镜像",
+        "position": 10
+      },
+      {
+        "name": "inode",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "inode 号",
+        "position": 11
+      },
+      {
+        "name": "offset",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "分区偏移",
+        "flag": "-o"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install sleuthkit"
+    }
+  },
+  {
+    "name": "olevba",
+    "display_name": "olevba Office 宏分析",
+    "category": "forensics",
+    "short_description": "olevba Office 宏分析",
+    "description": "提取/分析 Office 文档 VBA 宏。",
+    "binary": "olevba",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 120,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "file",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区 Office 文档",
+        "position": 10
+      },
+      {
+        "name": "decode",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "解码混淆字符串",
+        "flag": "-d"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "pip install oletools"
+    }
+  },
+  {
+    "name": "pdfid",
+    "display_name": "pdfid PDF 结构分析",
+    "category": "forensics",
+    "short_description": "pdfid PDF 结构分析",
+    "description": "统计 PDF 对象/JavaScript/OpenAction 等风险结构。",
+    "binary": "pdfid",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 60,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "file",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区 PDF",
+        "position": 10
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "pip install pdfid"
+    }
+  },
+  {
+    "name": "pngcheck",
+    "display_name": "pngcheck PNG 校验",
+    "category": "forensics",
+    "short_description": "pngcheck PNG 校验",
+    "description": "检查 PNG 结构/块完整性，辅助隐写与损坏分析。",
+    "binary": "pngcheck",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 60,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "file",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "工作区 PNG",
+        "position": 10
+      },
+      {
+        "name": "verbose",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "详细输出",
+        "flag": "-v"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "apt install pngcheck"
+    }
   },
   {
     "name": "steghide",
@@ -72,42 +549,59 @@
     "short_description": "JPEG/BMP 隐写数据提取",
     "description": "steghide extract 从载体文件中提取隐写数据到工作区。",
     "binary": "steghide",
-    "base_args": ["extract"],
+    "base_args": [
+      "extract"
+    ],
     "risk_level": "low",
     "default_decision": "allow",
     "max_timeout_sec": 60,
-    "allowed_channels": ["docker"],
-    "network": false,
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "stego_file", "type": "string", "required": true, "flag": "-sf", "format": "flag", "description": "工作区载体文件"},
-      {"name": "passphrase", "type": "string", "flag": "-p", "format": "flag", "description": "口令"},
-      {"name": "force", "type": "bool", "flag": "-f", "format": "flag", "description": "覆盖输出"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "apt install steghide"}
-  },
-  {
-    "name": "zsteg",
-    "display_name": "zsteg PNG/BMP 隐写",
-    "category": "forensics",
-    "short_description": "PNG/BMP LSB 隐写检测",
-    "description": "zsteg 检测 PNG/BMP 中的 LSB 隐写与嵌入数据。",
-    "binary": "zsteg",
-    "risk_level": "low",
-    "default_decision": "allow",
-    "max_timeout_sec": 120,
-    "allowed_channels": ["docker"],
     "network": false,
-    "scope": {"target_param": "", "target_kind": "workspace"},
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
     "params": [
-      {"name": "file", "type": "string", "required": true, "format": "positional", "position": 10, "description": "工作区图片路径"},
-      {"name": "all", "type": "bool", "flag": "-a", "format": "flag", "description": "尝试所有已知方法"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数"}
+      {
+        "name": "stego_file",
+        "type": "string",
+        "required": true,
+        "flag": "-sf",
+        "format": "flag",
+        "description": "工作区载体文件"
+      },
+      {
+        "name": "passphrase",
+        "type": "string",
+        "flag": "-p",
+        "format": "flag",
+        "description": "口令"
+      },
+      {
+        "name": "force",
+        "type": "bool",
+        "flag": "-f",
+        "format": "flag",
+        "description": "覆盖输出"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "gem install zsteg"}
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install steghide"
+    }
   },
   {
     "name": "tshark",
@@ -120,16 +614,156 @@
     "default_decision": "allow",
     "max_timeout_sec": 300,
     "execution_mode": "background",
-    "allowed_channels": ["docker"],
-    "network": false,
-    "scope": {"target_param": "", "target_kind": "workspace"},
-    "params": [
-      {"name": "pcap_file", "type": "string", "required": true, "flag": "-r", "format": "flag", "description": "工作区 PCAP 路径"},
-      {"name": "display_filter", "type": "string", "flag": "-Y", "format": "flag", "description": "显示过滤器，如 http.request"},
-      {"name": "fields", "type": "string", "flag": "-e", "format": "flag", "description": "输出字段，可多次但此处单字段"},
-      {"name": "additional_args", "type": "string", "format": "raw", "description": "追加参数（如 -T fields）"}
+    "allowed_channels": [
+      "docker"
     ],
-    "output": {"format": "text"},
-    "availability": {"version_args": ["--version"], "install_hint": "apt install tshark"}
+    "network": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "pcap_file",
+        "type": "string",
+        "required": true,
+        "flag": "-r",
+        "format": "flag",
+        "description": "工作区 PCAP 路径"
+      },
+      {
+        "name": "display_filter",
+        "type": "string",
+        "flag": "-Y",
+        "format": "flag",
+        "description": "显示过滤器，如 http.request"
+      },
+      {
+        "name": "fields",
+        "type": "string",
+        "flag": "-e",
+        "format": "flag",
+        "description": "输出字段，可多次但此处单字段"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数（如 -T fields）"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install tshark"
+    }
+  },
+  {
+    "name": "volatility3",
+    "display_name": "volatility3 内存取证",
+    "category": "forensics",
+    "short_description": "内存镜像插件分析",
+    "description": "volatility3（vol）对工作区内内存镜像执行插件分析，如 windows.pslist / linux.bash。",
+    "binary": "vol",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 600,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "image",
+        "type": "string",
+        "required": true,
+        "flag": "-f",
+        "format": "flag",
+        "description": "工作区内存镜像路径"
+      },
+      {
+        "name": "plugin",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "插件名，如 windows.pslist"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install volatility3"
+    }
+  },
+  {
+    "name": "zsteg",
+    "display_name": "zsteg PNG/BMP 隐写",
+    "category": "forensics",
+    "short_description": "PNG/BMP LSB 隐写检测",
+    "description": "zsteg 检测 PNG/BMP 中的 LSB 隐写与嵌入数据。",
+    "binary": "zsteg",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": false,
+    "scope": {
+      "target_param": "",
+      "target_kind": "workspace"
+    },
+    "params": [
+      {
+        "name": "file",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "工作区图片路径"
+      },
+      {
+        "name": "all",
+        "type": "bool",
+        "flag": "-a",
+        "format": "flag",
+        "description": "尝试所有已知方法"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "gem install zsteg"
+    }
   }
 ]

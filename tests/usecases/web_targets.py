@@ -165,7 +165,13 @@ class VulnerableWebApp:
                 elif path == "/search":
                     q = _query_value(query, "q")
                     if "'" in q and "OR" not in q.upper():
-                        self._send(500, "SQL syntax error near \"'\"", "text/plain")
+                        self._send(
+                            500,
+                            "You have an error in your SQL syntax; check the manual that "
+                            "corresponds to your MySQL server version for the right syntax to use "
+                            "near \"'q\"' at line 1",
+                            "text/plain",
+                        )
                     elif "OR" in q.upper() and "1" in q:
                         self._send(200, "alice (analyst)<br>admin (administrator)")
                     else:
@@ -223,6 +229,24 @@ class VulnerableWebApp:
                 elif path == "/slow":
                     time.sleep(2.0)
                     self._send(200, "slow done", "text/plain")
+                elif path == "/basic/" or path == "/basic":
+                    auth = str(self.headers.get("Authorization", ""))
+                    if auth.startswith("Basic "):
+                        import base64
+
+                        try:
+                            decoded = base64.b64decode(auth[6:]).decode("utf-8")
+                        except Exception:  # noqa: BLE001
+                            decoded = ""
+                        if decoded == "admin:admin123":
+                            self._send(200, "AUTHENTICATED_ADMIN", "text/plain")
+                            return
+                    self._send(
+                        401,
+                        "authentication required",
+                        "text/plain",
+                        headers={"WWW-Authenticate": 'Basic realm="Acme"'},
+                    )
                 elif path == "/health":
                     self._send(200, json.dumps({"status": "ok"}), "application/json")
                 elif path == "/redirect":

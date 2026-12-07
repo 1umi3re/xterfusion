@@ -1,5 +1,968 @@
 [
   {
+    "name": "amass",
+    "display_name": "amass 资产枚举",
+    "category": "recon",
+    "short_description": "OWASP 资产攻击面枚举",
+    "description": "amass enum 做被动/主动资产枚举，默认 passive 模式减少目标侧影响。",
+    "binary": "amass",
+    "base_args": [
+      "enum",
+      "-passive"
+    ],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 300,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-d",
+        "format": "flag",
+        "description": "目标域名"
+      },
+      {
+        "name": "active",
+        "type": "bool",
+        "flag": "-active",
+        "format": "flag",
+        "description": "主动模式（会直接联络目标）"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-version"
+      ],
+      "install_hint": "apt install amass 或 go install github.com/owasp-amass/amass/v4/...@master"
+    }
+  },
+  {
+    "name": "arp_scan",
+    "display_name": "arp-scan 局域网发现",
+    "category": "network",
+    "short_description": "ARP 二层主机发现",
+    "description": "arp-scan 对本地网段做 ARP 主机发现，需要 NET_RAW 与同二层网络。",
+    "binary": "arp-scan",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "privileged": true,
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "cidr"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 CIDR/接口"
+      },
+      {
+        "name": "localnet",
+        "type": "bool",
+        "flag": "--localnet",
+        "format": "flag",
+        "description": "扫描本地网段"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install arp-scan"
+    }
+  },
+  {
+    "name": "curl",
+    "display_name": "curl HTTP 客户端",
+    "category": "web",
+    "short_description": "curl HTTP 客户端",
+    "description": "受控 HTTP(S) 请求，支持请求头/方法/数据与保存响应到工作区。",
+    "binary": "curl",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 120,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 524288,
+    "require_explanation": true,
+    "require_cleanup_on_write": true,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "privileged": false,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "目标 URL",
+        "position": 10
+      },
+      {
+        "name": "method",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "HTTP 方法",
+        "flag": "-X"
+      },
+      {
+        "name": "header",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "请求头，可重复",
+        "flag": "-H"
+      },
+      {
+        "name": "data",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "请求体",
+        "flag": "-d"
+      },
+      {
+        "name": "insecure",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "跳过 TLS 校验",
+        "flag": "-k"
+      },
+      {
+        "name": "location",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "跟随重定向",
+        "flag": "-L",
+        "default": true
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "保存响应（工作区路径）",
+        "flag": "-o"
+      },
+      {
+        "name": "max_time",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "超时秒",
+        "flag": "--max-time"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install curl"
+    }
+  },
+  {
+    "name": "dig",
+    "display_name": "dig DNS 查询",
+    "category": "recon",
+    "short_description": "dig DNS 查询",
+    "description": "执行 DNS 记录查询（A/AAAA/MX/TXT/NS 等），用于被动/主动解析。",
+    "binary": "dig",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 60,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "域名",
+        "position": 10
+      },
+      {
+        "name": "record_type",
+        "type": "string",
+        "required": false,
+        "format": "positional",
+        "description": "记录类型，如 A/MX/TXT",
+        "position": 11
+      },
+      {
+        "name": "short",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "简洁输出",
+        "flag": "+short"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-v"
+      ],
+      "install_hint": "apt install dnsutils"
+    }
+  },
+  {
+    "name": "dnsenum",
+    "display_name": "dnsenum DNS 枚举",
+    "category": "recon",
+    "short_description": "DNS 记录与子域枚举",
+    "description": "dnsenum 枚举 DNS 记录、区域传送与子域。",
+    "binary": "dnsenum",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 180,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标域名"
+      },
+      {
+        "name": "threads",
+        "type": "int",
+        "flag": "--threads",
+        "format": "flag",
+        "description": "并发线程数"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "apt install dnsenum"
+    }
+  },
+  {
+    "name": "dnsrecon",
+    "display_name": "dnsrecon DNS 枚举",
+    "category": "recon",
+    "short_description": "dnsrecon DNS 枚举",
+    "description": "DNS 记录/子域/区域传送枚举。",
+    "binary": "dnsrecon",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "domain",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "domain",
+        "type": "string",
+        "required": true,
+        "format": "flag",
+        "description": "目标域名",
+        "flag": "-d"
+      },
+      {
+        "name": "type",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "枚举类型，如 std/brt/axfr",
+        "flag": "-t"
+      },
+      {
+        "name": "wordlist",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "子域词表（工作区路径）",
+        "flag": "-D"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "pip install dnsrecon"
+    }
+  },
+  {
+    "name": "dnsx",
+    "display_name": "dnsx DNS 解析枚举",
+    "category": "network",
+    "short_description": "批量 DNS 解析/记录枚举",
+    "description": "dnsx 对域名做 A/AAAA/CNAME 等记录解析，适合子域与资产发现。",
+    "binary": "dnsx",
+    "base_args": [
+      "-silent"
+    ],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-d",
+        "format": "flag",
+        "description": "目标域名"
+      },
+      {
+        "name": "a",
+        "type": "bool",
+        "flag": "-a",
+        "format": "flag",
+        "description": "查询 A 记录"
+      },
+      {
+        "name": "resp",
+        "type": "bool",
+        "flag": "-resp",
+        "format": "flag",
+        "description": "输出响应记录"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-version"
+      ],
+      "install_hint": "go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest"
+    }
+  },
+  {
+    "name": "enum4linux_ng",
+    "display_name": "enum4linux-ng SMB 枚举",
+    "category": "ad",
+    "short_description": "SMB/NetBIOS 枚举",
+    "description": "enum4linux-ng 枚举 SMB 共享、用户、组与策略。",
+    "binary": "enum4linux-ng",
+    "base_args": [
+      "-A"
+    ],
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 IP/主机"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "pip install enum4linux-ng"
+    }
+  },
+  {
+    "name": "fierce",
+    "display_name": "fierce DNS 侦察",
+    "category": "recon",
+    "short_description": "DNS 侦察与子域枚举",
+    "description": "fierce 对授权域名做 DNS 侦察与子域枚举。",
+    "binary": "fierce",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 180,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "--domain",
+        "format": "flag",
+        "description": "目标域名"
+      },
+      {
+        "name": "dns_server",
+        "type": "string",
+        "flag": "--dns-servers",
+        "format": "flag",
+        "description": "指定 DNS 服务器"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--help"
+      ],
+      "install_hint": "apt install fierce"
+    }
+  },
+  {
+    "name": "hping3",
+    "display_name": "hping3 定制报文探测",
+    "category": "network",
+    "short_description": "hping3 定制报文探测",
+    "description": "构造 TCP/UDP/ICMP 报文做端口/防火墙探测；需要 NET_RAW。",
+    "binary": "hping3",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 524288,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host",
+      "ports_param": "port"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "目标主机",
+        "position": 10
+      },
+      {
+        "name": "port",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "目标端口",
+        "flag": "-p"
+      },
+      {
+        "name": "count",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "发包数",
+        "flag": "-c"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-v"
+      ],
+      "install_hint": "apt install hping3"
+    },
+    "base_args": [
+      "-S"
+    ]
+  },
+  {
+    "name": "masscan",
+    "display_name": "masscan 高速端口扫描",
+    "category": "network",
+    "short_description": "高速无状态端口扫描",
+    "description": "masscan 高速端口扫描，需要 NET_RAW capability；默认仍受 Scope 端口/目标约束。",
+    "binary": "masscan",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 300,
+    "rate_limit_rpm": 5,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "privileged": true,
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host",
+      "ports_param": "ports"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 IP/CIDR"
+      },
+      {
+        "name": "ports",
+        "type": "string",
+        "required": true,
+        "flag": "-p",
+        "format": "concat",
+        "description": "端口或范围，如 80,443 或 1-1000"
+      },
+      {
+        "name": "rate",
+        "type": "int",
+        "flag": "--rate",
+        "format": "flag",
+        "description": "每秒发包数（默认 1000）"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text",
+      "error_patterns": [
+        "(?i)permission denied",
+        "(?i)failed"
+      ]
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install masscan"
+    }
+  },
+  {
+    "name": "mtr",
+    "display_name": "mtr 路由质量探测",
+    "category": "network",
+    "short_description": "mtr 路由质量探测",
+    "description": "持续追踪路由与丢包质量。",
+    "binary": "mtr",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 524288,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "目标主机",
+        "position": 10
+      },
+      {
+        "name": "count",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "探测轮数",
+        "flag": "-c"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-v"
+      ],
+      "install_hint": "apt install mtr-tiny"
+    },
+    "base_args": [
+      "-r"
+    ]
+  },
+  {
+    "name": "naabu",
+    "display_name": "naabu 端口扫描",
+    "category": "network",
+    "short_description": "ProjectDiscovery 端口扫描器",
+    "description": "naabu 端口扫描，支持主机与端口范围；输出可配合 httpx/nuclei。",
+    "binary": "naabu",
+    "base_args": [
+      "-silent"
+    ],
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 240,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host",
+      "ports_param": "ports"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "flag": "-host",
+        "format": "flag",
+        "description": "目标主机/IP/CIDR"
+      },
+      {
+        "name": "ports",
+        "type": "string",
+        "flag": "-p",
+        "format": "flag",
+        "description": "端口或范围"
+      },
+      {
+        "name": "top_ports",
+        "type": "int",
+        "flag": "-top-ports",
+        "format": "flag",
+        "description": "常见端口数量"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-version"
+      ],
+      "install_hint": "go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest"
+    }
+  },
+  {
+    "name": "nbtscan",
+    "display_name": "nbtscan NetBIOS 扫描",
+    "category": "network",
+    "short_description": "NetBIOS 名称扫描",
+    "description": "nbtscan 扫描 NetBIOS 名称服务，适合内网资产发现。",
+    "binary": "nbtscan",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "position": 10,
+        "description": "目标 IP/CIDR"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "apt install nbtscan"
+    }
+  },
+  {
+    "name": "netcat",
+    "display_name": "netcat TCP 探测",
+    "category": "network",
+    "short_description": "netcat TCP 探测",
+    "description": "TCP/UDP 连通性探测与横幅抓取（-z/-v）。",
+    "binary": "nc",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 60,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 524288,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host",
+      "ports_param": "port"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "目标主机",
+        "position": 10
+      },
+      {
+        "name": "port",
+        "type": "int",
+        "required": true,
+        "format": "positional",
+        "description": "目标端口",
+        "position": 11
+      },
+      {
+        "name": "zero",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "只探测不发送数据",
+        "flag": "-z"
+      },
+      {
+        "name": "verbose",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "详细输出",
+        "flag": "-v"
+      },
+      {
+        "name": "wait",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "超时秒",
+        "flag": "-w"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "-h"
+      ],
+      "install_hint": "apt install netcat-openbsd"
+    }
+  },
+  {
     "name": "nmap",
     "display_name": "nmap 端口与服务扫描",
     "category": "network",
@@ -94,26 +1057,31 @@
     }
   },
   {
-    "name": "masscan",
-    "display_name": "masscan 高速端口扫描",
+    "name": "nping",
+    "display_name": "nping 网络探测",
     "category": "network",
-    "short_description": "高速无状态端口扫描",
-    "description": "masscan 高速端口扫描，需要 NET_RAW capability；默认仍受 Scope 端口/目标约束。",
-    "binary": "masscan",
+    "short_description": "nping 网络探测",
+    "description": "发送 TCP/UDP/ICMP 探测包做连通性与端口探测；需要 NET_RAW。",
+    "binary": "nping",
     "risk_level": "medium",
     "default_decision": "ask",
-    "max_timeout_sec": 300,
-    "rate_limit_rpm": 5,
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 524288,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
     "execution_mode": "background",
     "allowed_channels": [
       "docker"
     ],
-    "privileged": true,
     "network": true,
+    "proxy": "none",
+    "privileged": true,
     "scope": {
       "target_param": "target",
       "target_kind": "host",
-      "ports_param": "ports"
+      "ports_param": "port"
     },
     "params": [
       {
@@ -121,23 +1089,99 @@
         "type": "string",
         "required": true,
         "format": "positional",
-        "position": 10,
-        "description": "目标 IP/CIDR"
+        "description": "目标主机",
+        "position": 10
       },
       {
-        "name": "ports",
+        "name": "port",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "目标端口",
+        "flag": "-p"
+      },
+      {
+        "name": "count",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "发包数",
+        "flag": "-c"
+      },
+      {
+        "name": "tcp",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "TCP 模式",
+        "flag": "--tcp"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install nmap"
+    }
+  },
+  {
+    "name": "rpcclient",
+    "display_name": "rpcclient SMB RPC 查询",
+    "category": "ad",
+    "short_description": "通过 SMB MSRPC 查询域内信息",
+    "description": "rpcclient 以空会话或给定凭据执行 MSRPC 查询。",
+    "binary": "rpcclient",
+    "positional_mode": "before_flags",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "max_timeout_sec": 120,
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
         "type": "string",
         "required": true,
-        "flag": "-p",
-        "format": "concat",
-        "description": "端口或范围，如 80,443 或 1-1000"
+        "format": "positional",
+        "position": 0,
+        "description": "目标主机"
       },
       {
-        "name": "rate",
-        "type": "int",
-        "flag": "--rate",
+        "name": "user",
+        "type": "string",
+        "flag": "-U",
         "format": "flag",
-        "description": "每秒发包数（默认 1000）"
+        "description": "用户名"
+      },
+      {
+        "name": "command",
+        "type": "string",
+        "flag": "-c",
+        "format": "flag",
+        "description": "rpcclient 命令，如 enumdomusers"
+      },
+      {
+        "name": "no_pass",
+        "type": "bool",
+        "flag": "-N",
+        "format": "flag",
+        "description": "空密码会话"
       },
       {
         "name": "additional_args",
@@ -147,17 +1191,13 @@
       }
     ],
     "output": {
-      "format": "text",
-      "error_patterns": [
-        "(?i)permission denied",
-        "(?i)failed"
-      ]
+      "format": "text"
     },
     "availability": {
       "version_args": [
         "--version"
       ],
-      "install_hint": "apt install masscan"
+      "install_hint": "apt install smbclient"
     }
   },
   {
@@ -219,493 +1259,6 @@
         "--version"
       ],
       "install_hint": "下载 rustscan release 或 cargo install rustscan"
-    }
-  },
-  {
-    "name": "naabu",
-    "display_name": "naabu 端口扫描",
-    "category": "network",
-    "short_description": "ProjectDiscovery 端口扫描器",
-    "description": "naabu 端口扫描，支持主机与端口范围；输出可配合 httpx/nuclei。",
-    "binary": "naabu",
-    "base_args": [
-      "-silent"
-    ],
-    "risk_level": "medium",
-    "default_decision": "ask",
-    "max_timeout_sec": 240,
-    "execution_mode": "background",
-    "allowed_channels": [
-      "docker"
-    ],
-    "network": true,
-    "scope": {
-      "target_param": "target",
-      "target_kind": "host",
-      "ports_param": "ports"
-    },
-    "params": [
-      {
-        "name": "target",
-        "type": "string",
-        "required": true,
-        "flag": "-host",
-        "format": "flag",
-        "description": "目标主机/IP/CIDR"
-      },
-      {
-        "name": "ports",
-        "type": "string",
-        "flag": "-p",
-        "format": "flag",
-        "description": "端口或范围"
-      },
-      {
-        "name": "top_ports",
-        "type": "int",
-        "flag": "-top-ports",
-        "format": "flag",
-        "description": "常见端口数量"
-      },
-      {
-        "name": "additional_args",
-        "type": "string",
-        "format": "raw",
-        "description": "追加参数"
-      }
-    ],
-    "output": {
-      "format": "text"
-    },
-    "availability": {
-      "version_args": [
-        "-version"
-      ],
-      "install_hint": "go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest"
-    }
-  },
-  {
-    "name": "dnsx",
-    "display_name": "dnsx DNS 解析枚举",
-    "category": "network",
-    "short_description": "批量 DNS 解析/记录枚举",
-    "description": "dnsx 对域名做 A/AAAA/CNAME 等记录解析，适合子域与资产发现。",
-    "binary": "dnsx",
-    "base_args": [
-      "-silent"
-    ],
-    "risk_level": "low",
-    "default_decision": "allow",
-    "max_timeout_sec": 120,
-    "allowed_channels": [
-      "docker"
-    ],
-    "network": true,
-    "scope": {
-      "target_param": "target",
-      "target_kind": "domain"
-    },
-    "params": [
-      {
-        "name": "target",
-        "type": "string",
-        "required": true,
-        "flag": "-d",
-        "format": "flag",
-        "description": "目标域名"
-      },
-      {
-        "name": "a",
-        "type": "bool",
-        "flag": "-a",
-        "format": "flag",
-        "description": "查询 A 记录"
-      },
-      {
-        "name": "resp",
-        "type": "bool",
-        "flag": "-resp",
-        "format": "flag",
-        "description": "输出响应记录"
-      },
-      {
-        "name": "additional_args",
-        "type": "string",
-        "format": "raw",
-        "description": "追加参数"
-      }
-    ],
-    "output": {
-      "format": "text"
-    },
-    "availability": {
-      "version_args": [
-        "-version"
-      ],
-      "install_hint": "go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest"
-    }
-  },
-  {
-    "name": "subfinder",
-    "display_name": "subfinder 子域枚举",
-    "category": "recon",
-    "short_description": "被动子域发现",
-    "description": "subfinder 通过公开数据源做被动子域枚举。",
-    "binary": "subfinder",
-    "base_args": [
-      "-silent"
-    ],
-    "risk_level": "low",
-    "default_decision": "allow",
-    "max_timeout_sec": 180,
-    "execution_mode": "background",
-    "allowed_channels": [
-      "docker"
-    ],
-    "network": true,
-    "scope": {
-      "target_param": "target",
-      "target_kind": "domain"
-    },
-    "params": [
-      {
-        "name": "target",
-        "type": "string",
-        "required": true,
-        "flag": "-d",
-        "format": "flag",
-        "description": "目标域名"
-      },
-      {
-        "name": "all_sources",
-        "type": "bool",
-        "flag": "-all",
-        "format": "flag",
-        "description": "使用所有数据源"
-      },
-      {
-        "name": "json",
-        "type": "bool",
-        "flag": "-json",
-        "format": "flag",
-        "description": "JSON 行输出"
-      },
-      {
-        "name": "additional_args",
-        "type": "string",
-        "format": "raw",
-        "description": "追加参数"
-      }
-    ],
-    "output": {
-      "format": "text"
-    },
-    "availability": {
-      "version_args": [
-        "-version"
-      ],
-      "install_hint": "go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"
-    }
-  },
-  {
-    "name": "amass",
-    "display_name": "amass 资产枚举",
-    "category": "recon",
-    "short_description": "OWASP 资产攻击面枚举",
-    "description": "amass enum 做被动/主动资产枚举，默认 passive 模式减少目标侧影响。",
-    "binary": "amass",
-    "base_args": [
-      "enum",
-      "-passive"
-    ],
-    "risk_level": "low",
-    "default_decision": "allow",
-    "max_timeout_sec": 300,
-    "execution_mode": "background",
-    "allowed_channels": [
-      "docker"
-    ],
-    "network": true,
-    "scope": {
-      "target_param": "target",
-      "target_kind": "domain"
-    },
-    "params": [
-      {
-        "name": "target",
-        "type": "string",
-        "required": true,
-        "flag": "-d",
-        "format": "flag",
-        "description": "目标域名"
-      },
-      {
-        "name": "active",
-        "type": "bool",
-        "flag": "-active",
-        "format": "flag",
-        "description": "主动模式（会直接联络目标）"
-      },
-      {
-        "name": "additional_args",
-        "type": "string",
-        "format": "raw",
-        "description": "追加参数"
-      }
-    ],
-    "output": {
-      "format": "text"
-    },
-    "availability": {
-      "version_args": [
-        "-version"
-      ],
-      "install_hint": "apt install amass 或 go install github.com/owasp-amass/amass/v4/...@master"
-    }
-  },
-  {
-    "name": "dnsenum",
-    "display_name": "dnsenum DNS 枚举",
-    "category": "recon",
-    "short_description": "DNS 记录与子域枚举",
-    "description": "dnsenum 枚举 DNS 记录、区域传送与子域。",
-    "binary": "dnsenum",
-    "risk_level": "low",
-    "default_decision": "allow",
-    "max_timeout_sec": 180,
-    "allowed_channels": [
-      "docker"
-    ],
-    "network": true,
-    "scope": {
-      "target_param": "target",
-      "target_kind": "domain"
-    },
-    "params": [
-      {
-        "name": "target",
-        "type": "string",
-        "required": true,
-        "format": "positional",
-        "position": 10,
-        "description": "目标域名"
-      },
-      {
-        "name": "threads",
-        "type": "int",
-        "flag": "--threads",
-        "format": "flag",
-        "description": "并发线程数"
-      },
-      {
-        "name": "additional_args",
-        "type": "string",
-        "format": "raw",
-        "description": "追加参数"
-      }
-    ],
-    "output": {
-      "format": "text"
-    },
-    "availability": {
-      "version_args": [
-        "--help"
-      ],
-      "install_hint": "apt install dnsenum"
-    }
-  },
-  {
-    "name": "fierce",
-    "display_name": "fierce DNS 侦察",
-    "category": "recon",
-    "short_description": "DNS 侦察与子域枚举",
-    "description": "fierce 对授权域名做 DNS 侦察与子域枚举。",
-    "binary": "fierce",
-    "risk_level": "low",
-    "default_decision": "allow",
-    "max_timeout_sec": 180,
-    "allowed_channels": [
-      "docker"
-    ],
-    "network": true,
-    "scope": {
-      "target_param": "target",
-      "target_kind": "domain"
-    },
-    "params": [
-      {
-        "name": "target",
-        "type": "string",
-        "required": true,
-        "flag": "--domain",
-        "format": "flag",
-        "description": "目标域名"
-      },
-      {
-        "name": "dns_server",
-        "type": "string",
-        "flag": "--dns-servers",
-        "format": "flag",
-        "description": "指定 DNS 服务器"
-      },
-      {
-        "name": "additional_args",
-        "type": "string",
-        "format": "raw",
-        "description": "追加参数"
-      }
-    ],
-    "output": {
-      "format": "text"
-    },
-    "availability": {
-      "version_args": [
-        "--help"
-      ],
-      "install_hint": "apt install fierce"
-    }
-  },
-  {
-    "name": "nbtscan",
-    "display_name": "nbtscan NetBIOS 扫描",
-    "category": "network",
-    "short_description": "NetBIOS 名称扫描",
-    "description": "nbtscan 扫描 NetBIOS 名称服务，适合内网资产发现。",
-    "binary": "nbtscan",
-    "risk_level": "low",
-    "default_decision": "allow",
-    "max_timeout_sec": 120,
-    "allowed_channels": [
-      "docker"
-    ],
-    "network": true,
-    "scope": {
-      "target_param": "target",
-      "target_kind": "host"
-    },
-    "params": [
-      {
-        "name": "target",
-        "type": "string",
-        "required": true,
-        "format": "positional",
-        "position": 10,
-        "description": "目标 IP/CIDR"
-      },
-      {
-        "name": "additional_args",
-        "type": "string",
-        "format": "raw",
-        "description": "追加参数"
-      }
-    ],
-    "output": {
-      "format": "text"
-    },
-    "availability": {
-      "version_args": [
-        "-h"
-      ],
-      "install_hint": "apt install nbtscan"
-    }
-  },
-  {
-    "name": "arp_scan",
-    "display_name": "arp-scan 局域网发现",
-    "category": "network",
-    "short_description": "ARP 二层主机发现",
-    "description": "arp-scan 对本地网段做 ARP 主机发现，需要 NET_RAW 与同二层网络。",
-    "binary": "arp-scan",
-    "risk_level": "medium",
-    "default_decision": "ask",
-    "max_timeout_sec": 120,
-    "allowed_channels": [
-      "docker"
-    ],
-    "privileged": true,
-    "network": true,
-    "scope": {
-      "target_param": "target",
-      "target_kind": "cidr"
-    },
-    "params": [
-      {
-        "name": "target",
-        "type": "string",
-        "required": true,
-        "format": "positional",
-        "position": 10,
-        "description": "目标 CIDR/接口"
-      },
-      {
-        "name": "localnet",
-        "type": "bool",
-        "flag": "--localnet",
-        "format": "flag",
-        "description": "扫描本地网段"
-      },
-      {
-        "name": "additional_args",
-        "type": "string",
-        "format": "raw",
-        "description": "追加参数"
-      }
-    ],
-    "output": {
-      "format": "text"
-    },
-    "availability": {
-      "version_args": [
-        "--version"
-      ],
-      "install_hint": "apt install arp-scan"
-    }
-  },
-  {
-    "name": "enum4linux_ng",
-    "display_name": "enum4linux-ng SMB 枚举",
-    "category": "ad",
-    "short_description": "SMB/NetBIOS 枚举",
-    "description": "enum4linux-ng 枚举 SMB 共享、用户、组与策略。",
-    "binary": "enum4linux-ng",
-    "base_args": [
-      "-A"
-    ],
-    "risk_level": "medium",
-    "default_decision": "ask",
-    "max_timeout_sec": 240,
-    "allowed_channels": [
-      "docker"
-    ],
-    "network": true,
-    "scope": {
-      "target_param": "target",
-      "target_kind": "host"
-    },
-    "params": [
-      {
-        "name": "target",
-        "type": "string",
-        "required": true,
-        "format": "positional",
-        "position": 10,
-        "description": "目标 IP/主机"
-      },
-      {
-        "name": "additional_args",
-        "type": "string",
-        "format": "raw",
-        "description": "追加参数"
-      }
-    ],
-    "output": {
-      "format": "text"
-    },
-    "availability": {
-      "version_args": [
-        "--help"
-      ],
-      "install_hint": "pip install enum4linux-ng"
     }
   },
   {
@@ -774,53 +1327,49 @@
     }
   },
   {
-    "name": "rpcclient",
-    "display_name": "rpcclient SMB RPC 查询",
-    "category": "ad",
-    "short_description": "通过 SMB MSRPC 查询域内信息",
-    "description": "rpcclient 以空会话或给定凭据执行 MSRPC 查询。",
-    "binary": "rpcclient",
-    "positional_mode": "before_flags",
-    "risk_level": "medium",
-    "default_decision": "ask",
-    "max_timeout_sec": 120,
+    "name": "subfinder",
+    "display_name": "subfinder 子域枚举",
+    "category": "recon",
+    "short_description": "被动子域发现",
+    "description": "subfinder 通过公开数据源做被动子域枚举。",
+    "binary": "subfinder",
+    "base_args": [
+      "-silent"
+    ],
+    "risk_level": "low",
+    "default_decision": "allow",
+    "max_timeout_sec": 180,
+    "execution_mode": "background",
     "allowed_channels": [
       "docker"
     ],
     "network": true,
     "scope": {
       "target_param": "target",
-      "target_kind": "host"
+      "target_kind": "domain"
     },
     "params": [
       {
         "name": "target",
         "type": "string",
         "required": true,
-        "format": "positional",
-        "position": 0,
-        "description": "目标主机"
-      },
-      {
-        "name": "user",
-        "type": "string",
-        "flag": "-U",
+        "flag": "-d",
         "format": "flag",
-        "description": "用户名"
+        "description": "目标域名"
       },
       {
-        "name": "command",
-        "type": "string",
-        "flag": "-c",
-        "format": "flag",
-        "description": "rpcclient 命令，如 enumdomusers"
-      },
-      {
-        "name": "no_pass",
+        "name": "all_sources",
         "type": "bool",
-        "flag": "-N",
+        "flag": "-all",
         "format": "flag",
-        "description": "空密码会话"
+        "description": "使用所有数据源"
+      },
+      {
+        "name": "json",
+        "type": "bool",
+        "flag": "-json",
+        "format": "flag",
+        "description": "JSON 行输出"
       },
       {
         "name": "additional_args",
@@ -834,9 +1383,277 @@
     },
     "availability": {
       "version_args": [
+        "-version"
+      ],
+      "install_hint": "go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"
+    }
+  },
+  {
+    "name": "theharvester",
+    "display_name": "theHarvester 邮箱/子域收集",
+    "category": "recon",
+    "short_description": "theHarvester 邮箱/子域收集",
+    "description": "从公开来源收集域名相关邮箱、子域、主机；被动 OSINT。",
+    "binary": "theHarvester",
+    "risk_level": "medium",
+    "default_decision": "ask",
+    "is_idempotent": true,
+    "max_timeout_sec": 300,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "background",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "privileged": false,
+    "scope": {
+      "target_param": "domain",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "domain",
+        "type": "string",
+        "required": true,
+        "format": "flag",
+        "description": "目标域名",
+        "flag": "-d"
+      },
+      {
+        "name": "sources",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "数据源，如 all/bing/duckduckgo",
+        "flag": "-b"
+      },
+      {
+        "name": "limit",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "结果上限",
+        "flag": "-l"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
         "--version"
       ],
-      "install_hint": "apt install smbclient"
+      "install_hint": "pip install theHarvester"
+    }
+  },
+  {
+    "name": "traceroute",
+    "display_name": "traceroute 路由追踪",
+    "category": "network",
+    "short_description": "traceroute 路由追踪",
+    "description": "追踪到授权目标的网络路径。",
+    "binary": "traceroute",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 120,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 524288,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "host"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "目标主机",
+        "position": 10
+      },
+      {
+        "name": "max_hops",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "最大跳数",
+        "flag": "-m"
+      },
+      {
+        "name": "numeric",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "只显示 IP",
+        "flag": "-n"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install traceroute"
+    }
+  },
+  {
+    "name": "wget",
+    "display_name": "wget 下载器",
+    "category": "web",
+    "short_description": "wget 下载器",
+    "description": "从授权 URL 下载文件到工作区（受 Size/Scope 约束）。",
+    "binary": "wget",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 180,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 524288,
+    "require_explanation": true,
+    "require_cleanup_on_write": true,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "http",
+    "privileged": false,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "url"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "目标 URL",
+        "position": 10
+      },
+      {
+        "name": "output",
+        "type": "string",
+        "required": false,
+        "format": "flag",
+        "description": "输出文件（工作区路径）",
+        "flag": "-O"
+      },
+      {
+        "name": "quiet",
+        "type": "bool",
+        "required": false,
+        "format": "flag",
+        "description": "静默",
+        "flag": "-q"
+      },
+      {
+        "name": "timeout",
+        "type": "int",
+        "required": false,
+        "format": "flag",
+        "description": "超时秒",
+        "flag": "-T"
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install wget"
+    }
+  },
+  {
+    "name": "whois",
+    "display_name": "whois 域名注册信息",
+    "category": "recon",
+    "short_description": "whois 域名注册信息",
+    "description": "查询域名注册人/NS/时间等公开信息；被动侦察。",
+    "binary": "whois",
+    "risk_level": "low",
+    "default_decision": "allow",
+    "is_idempotent": true,
+    "max_timeout_sec": 60,
+    "rate_limit_rpm": 30,
+    "max_output_bytes": 262144,
+    "require_explanation": true,
+    "require_cleanup_on_write": false,
+    "execution_mode": "sync",
+    "allowed_channels": [
+      "docker"
+    ],
+    "network": true,
+    "proxy": "none",
+    "privileged": false,
+    "scope": {
+      "target_param": "target",
+      "target_kind": "domain"
+    },
+    "params": [
+      {
+        "name": "target",
+        "type": "string",
+        "required": true,
+        "format": "positional",
+        "description": "域名",
+        "position": 10
+      },
+      {
+        "name": "additional_args",
+        "type": "string",
+        "required": false,
+        "format": "raw",
+        "description": "追加参数"
+      }
+    ],
+    "output": {
+      "format": "text"
+    },
+    "availability": {
+      "version_args": [
+        "--version"
+      ],
+      "install_hint": "apt install whois"
     }
   }
 ]

@@ -124,7 +124,7 @@ xterfusion/
 
 ### 10.1 模块
 
-- `xterfusion/toolpacks/`：适配器 schema（`schema.py`）、无 shell argv 构建（`build.py`）、输出解析（`parse.py`）、目录加载/DB 同步/可用性探测（`registry.py`）、`adapters/*.json`（78 个适配器）、`wordlists/common.txt`。
+- `xterfusion/toolpacks/`：适配器 schema（`schema.py`）、无 shell argv 构建（`build.py`）、输出解析（`parse.py`）、目录加载/DB 同步/可用性探测（`registry.py`）、`adapters/*.json`（143 个适配器，11 类）、`wordlists/common.txt`。
 - `xterfusion/execution/pentest_channel.py`：硬化一次性容器执行通道 + 代理/CA/NET_RAW/限额/`/work` 沙箱；`execution/adapters.py` 负责目标重写、workspace 路径收敛、批量 Scope 校验、argv 渲染、结果 JSON 化。
 - `xterfusion/mcp/`：`protocol.py`（JSON-RPC 2.0、stdio、streamable HTTP/SSE 响应、初始化/分页/调用）、`manager.py`（服务器/工具注册、发现、ToolSpec 同步、调用、掩码）、`channel.py`（Scope 复核 + Broker 路径）。
 - `xterfusion/web/server.py`：`/api/tool-adapters*`、`/api/mcp/*` 路由；`xterfusion/control/auth.py` 增加 `mcp:manage` / `adapter:manage` 等权限。
