@@ -11,11 +11,21 @@ import shutil
 import subprocess
 import time
 from typing import Any, Callable
+import uuid
 
 from xterfusion.control.budget import BudgetManager
+from xterfusion.execution.artifact_tools import NEW_TOOL_NAMES
 from xterfusion.execution.broker import ToolBroker
+from xterfusion.execution.tools_spec import render_tool_catalog
 from xterfusion.graphs import AssetGraph, ExplorationGraph
 from xterfusion.harnesses.base import (
+    STOP_ACTION_LIMIT,
+    STOP_BUDGET_EXHAUSTED,
+    STOP_COMPLETE,
+    STOP_EMPTY_PLAN,
+    STOP_HARD_ERROR,
+    STOP_TIMEOUT,
+    STOP_TRANSIENT_EXHAUSTED,
     AgentHarness,
     HarnessAvailability,
     HarnessConfig,
@@ -24,6 +34,7 @@ from xterfusion.harnesses.base import (
     build_harness_bridge_prompt,
     extract_json_payload,
 )
+from xterfusion.harnesses.model_binding import HarnessModelBinding
 from xterfusion.models import (
     ActionProposal,
     ActionStatus,
@@ -38,6 +49,7 @@ from xterfusion.models import (
 )
 from xterfusion.runtime.context import ContextGovernor
 from xterfusion.runtime.llm import AnthropicProvider
+from xterfusion.runtime.llm_runtime import LLMRuntimeManager
 from xterfusion.storage.db import StateStore
 
 
@@ -74,6 +86,22 @@ def default_command_runner(
 
 
 FLAG_REGEX = re.compile(r"FLAG\{[A-Za-z0-9_\-:.]+\}")
+
+# Transient subprocess/LLM transport failures that are safe to retry in the same session.
+_RETRYABLE_STDERR = re.compile(
+    r"(SSL:|SSLEOFError|SSLError|UNEXPECTED_EOF|RemoteDisconnected|Remote end closed|"
+    r"Connection reset|Connection aborted|IncompleteRead|timed out|TimeoutError|"
+    r"ECONNRESET|EPIPE|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout)",
+    re.IGNORECASE,
+)
+
+
+def is_retryable_process_failure(run_res: "SubprocessRunResult") -> bool:
+    """Classify a nonzero-exit subprocess run as a transient network/transport failure."""
+    if run_res.returncode == 0:
+        return False
+    text = f"{run_res.stderr}\n{run_res.stdout}"
+    return bool(_RETRYABLE_STDERR.search(text))
 
 # ---------------------------------------------------------------------------
 # Harness-side secret reuse: realistic labs (and real engagements) leak keys in
@@ -187,6 +215,7 @@ class SubprocessBridgeHarness(AgentHarness):
     """Base adapter bridging an external CLI agent harness strictly through XterFusion ToolBroker."""
 
     default_binary: str = ""
+    supports_session: bool = True
 
     def __init__(
         self,
@@ -210,12 +239,183 @@ class SubprocessBridgeHarness(AgentHarness):
         self.sandbox_root.mkdir(parents=True, exist_ok=True)
         self.config = config or HarnessConfig(name=self.name)
         self.command_runner = command_runner or default_command_runner
+        # task_id -> action fingerprint -> executed count.  This spans workers
+        # and intents so repeated root seeds and repeated plans are suppressed.
+        self._seen_actions: dict[str, dict[str, int]] = {}
+        # Optional sleeper injection for deterministic retry/backoff tests.
+        self.sleeper: Callable[[float], None] = time.sleep
 
     def _resolve_binary(self) -> str:
         if self.config.binary_path:
             return self.config.binary_path
         found = shutil.which(self.default_binary)
         return found or ""
+
+    def _active_model_binding(self) -> HarnessModelBinding | None:
+        configured = self.config.model_binding
+        if isinstance(configured, HarnessModelBinding):
+            return configured
+        try:
+            return LLMRuntimeManager(self.store).harness_binding()
+        except Exception:
+            return None
+
+    def _session_mode(self, ctx: HarnessContext) -> str:
+        override = str(getattr(ctx, "session_mode_override", "") or "").strip().lower()
+        if override in ("stateless", "intent", "task"):
+            return override
+        return str(getattr(self.config, "session_mode", "intent") or "stateless").lower()
+
+    def _session_enabled(self, ctx: HarnessContext) -> bool:
+        return bool(self.supports_session and self._session_mode(ctx) in ("intent", "task"))
+
+    def session_id(self, ctx: HarnessContext) -> str:
+        mode = self._session_mode(ctx)
+        seed = f"{ctx.task_id}:{ctx.intent_id}" if mode == "intent" else str(ctx.task_id)
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", seed).strip("_")
+        return f"xf-{safe}"[:120]
+
+    def session_dir(self) -> Path:
+        path = self.sandbox_root / ".sessions"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def cleanup_session(self, ctx: HarnessContext) -> None:
+        """Remove intent-scoped session artifacts after the intent completes."""
+        return None
+
+    # --------------------------------------------------------------- budgeting
+    def _ensure_task_budget(self, ctx: HarnessContext) -> Any:
+        """Create/refresh the shared task budget row; legacy config caps tighten it only."""
+        return self.budget_manager.ensure_task(
+            ctx.task_id,
+            max_actions_override=getattr(self.config, "max_actions_per_task", None),
+            max_wall_override=getattr(self.config, "max_time_per_task_sec", None),
+        )
+
+    def _audit_harness_budget_exhausted(
+        self, ctx: HarnessContext, snapshot: Any, dimension: str, turn_index: int = 0
+    ) -> None:
+        try:
+            self.store.record_audit(
+                task_id=ctx.task_id,
+                actor=f"harness:{self.name}",
+                event_type="harness_budget_exhausted",
+                payload={
+                    "intent_id": ctx.intent_id,
+                    "worker_id": ctx.worker_id,
+                    "turn": turn_index,
+                    "dimension": dimension,
+                    "remaining_budget": snapshot.to_dict() if snapshot is not None else {},
+                },
+            )
+            # Backward-compatible legacy event (existing tests/reports consume it).
+            if dimension == "actions":
+                self.store.record_audit(
+                    task_id=ctx.task_id,
+                    actor=f"harness:{self.name}",
+                    event_type="harness_action_limit",
+                    payload={
+                        "intent_id": ctx.intent_id,
+                        "turn": turn_index,
+                        "executed_actions": int(
+                            (snapshot.to_dict().get("actions_used") if snapshot is not None else 0) or 0
+                        ),
+                        "max_actions_per_intent": int(
+                            (snapshot.to_dict().get("actions_limit") if snapshot is not None else 0) or 0
+                        ),
+                        "reason": "budget_exhausted_actions",
+                    },
+                )
+        except Exception:
+            pass
+
+    def _effective_command_timeout(
+        self, ctx: HarnessContext, remaining_wall_sec: float, timeout_attempt: int = 0
+    ) -> float:
+        """Adaptive subprocess timeout: legacy 60s lower bound, 180s cap, clamped by wall."""
+        base = float(getattr(self.config, "timeout_sec", 60.0) or 60.0)
+        cap = float(getattr(self.config, "max_command_timeout_sec", 180.0) or 180.0)
+        per_action = float(getattr(self.config, "command_timeout_per_action_sec", 12.0) or 0.0)
+        planned = max(
+            1,
+            min(
+                int(getattr(self.config, "max_actions_per_turn", 8) or 8),
+                int(getattr(self.config, "max_actions_per_intent", 20) or 20),
+            ),
+        )
+        target = min(cap, max(base, base + per_action * planned))
+        target = min(cap, target * (1.5 ** max(0, int(timeout_attempt))))
+        wall = float(remaining_wall_sec) if remaining_wall_sec is not None else 1e9
+        return max(5.0, min(wall, target))
+
+    def _retry_delay(self, attempt: int) -> float:
+        base = float(getattr(self.config, "transient_retry_base_delay_sec", 1.0) or 1.0)
+        cap = float(getattr(self.config, "transient_retry_max_delay_sec", 8.0) or 8.0)
+        return max(0.0, min(cap, base * (2 ** max(0, attempt))))
+
+    def _retry_turn(
+        self,
+        ctx: HarnessContext,
+        attempt: int,
+        error_class: str,
+        timeout_sec: float = 0.0,
+    ) -> bool:
+        """Account one transient retry; returns False when retry fuel/attempts are spent."""
+        max_attempts = max(1, int(getattr(self.config, "transient_retry_attempts", 2) or 2))
+        if attempt + 1 >= max_attempts:
+            return False
+        allowed = self.budget_manager.record_retry(
+            ctx.task_id,
+            kind="subprocess",
+            error_class=error_class,
+            actor=f"harness:{self.name}",
+        )
+        if not allowed:
+            return False
+        delay = self._retry_delay(attempt)
+        try:
+            self.store.record_audit(
+                task_id=ctx.task_id,
+                actor=f"harness:{self.name}",
+                event_type="harness_transient_retry",
+                payload={
+                    "intent_id": ctx.intent_id,
+                    "attempt": attempt + 1,
+                    "delay_sec": round(delay, 3),
+                    "error_class": error_class,
+                    "timeout_sec": round(float(timeout_sec), 3),
+                },
+            )
+        except Exception:
+            pass
+        if delay > 0:
+            self.sleeper(delay)
+        return True
+
+    @staticmethod
+    def _action_fingerprint(act: dict[str, Any]) -> str:
+        params = act.get("params") if isinstance(act.get("params"), dict) else {}
+        try:
+            param_text = json.dumps(params, sort_keys=True, ensure_ascii=False)
+        except (TypeError, ValueError):
+            param_text = str(params)
+        return "|".join(
+            [
+                str(act.get("tool_name", "")),
+                str(act.get("target", "")),
+                str(act.get("port", "")),
+                param_text,
+            ]
+        )
+
+    def resolve_provider_and_model(self) -> tuple[str, str, str]:
+        """Generic provider/model labels for telemetry; PiHarness refines this."""
+        return (
+            str(self.config.provider or ""),
+            str(self.config.model or ""),
+            str(self.config.model or ""),
+        )
 
     def build_command(self, binary: str, prompt: str, ctx: HarnessContext) -> list[str]:
         raise NotImplementedError
@@ -292,6 +492,12 @@ class SubprocessBridgeHarness(AgentHarness):
                 ctx.params["available_auth_profiles"] = [dict(r) for r in ap_rows]
         except Exception:
             pass
+
+        # Prompt tool catalog (single source of truth; persisted spec enable/disable respected)
+        try:
+            tool_catalog = render_tool_catalog(self.broker.tool_registry.list_specs())
+        except Exception:
+            tool_catalog = None
 
         # Pre-seed initial root HTTP probe in live mode so Turn 0 already sees actual target HTML/forms/links
         if is_live_runner and ctx.action_kind in ("web_recon", "tsecbench_probe", "ctf_web_solve"):
@@ -400,6 +606,54 @@ class SubprocessBridgeHarness(AgentHarness):
             all_completed_steps.extend(ws_res.completed_steps)
             total_tool_errors += ws_res.tool_errors
 
+        # CTF harness bootstrap: demonstrate the Kali shell tool (public name
+        # ``bash``) with one concrete, low-impact action before the model's
+        # first planned turn.  The output becomes part of observed history, so
+        # the model sees that bash is available and what the handout looks like.
+        if is_live_runner and ctx.action_kind.startswith("ctf_"):
+            task_files = ctx.params.get("files") if isinstance(ctx.params.get("files"), list) else []
+            if task_files:
+                seed_argv = ["find", f"attachments/{ctx.task_id}", "-maxdepth", "3", "-type", "f"]
+                seed_target = "workspace://local"
+            else:
+                seed_argv = ["echo", "no handout files; use target service"]
+                seed_target = "workspace://local"
+            if ctx.action_kind == "ctf_web_solve" and ctx.params.get("target") and ctx.params.get("port"):
+                target = str(ctx.params["target"])
+                port = int(ctx.params["port"])
+                seed_argv = ["nmap", "-sV", "-Pn", "-p", str(port), target]
+                seed_target = target
+            bash_plan = {
+                "actions": [
+                    {
+                        "tool_name": "bash",
+                        "target": seed_target,
+                        "port": ctx.params.get("port") if seed_target != "workspace://local" else None,
+                        "params": {"argv": seed_argv},
+                        "rationale": "Harness bootstrap: confirm Kali shell tool and enumerate challenge artifacts/target surface",
+                        "estimated_impact": "low",
+                        "is_idempotent": True,
+                    }
+                ]
+            }
+            try:
+                bash_res = self._materialize_bridge_plan(
+                    ctx=ctx,
+                    plan=bash_plan,
+                    transcript_hash="",
+                    harness_duration_ms=1,
+                    observed_history=observed_history,
+                    turn_index=-2,
+                    record_llm_budget=False,
+                    supplement_baseline=False,
+                )
+                all_fact_ids.extend(bash_res.fact_ids)
+                all_finding_ids.extend(bash_res.finding_ids)
+                all_completed_steps.extend(bash_res.completed_steps)
+                total_tool_errors += bash_res.tool_errors
+            except Exception:
+                pass
+
         is_ctf_intent = ctx.action_kind.startswith("ctf_") or ctx.scope_policy.allow_local_workspace
         if not is_live_runner:
             max_turns = 1
@@ -408,36 +662,203 @@ class SubprocessBridgeHarness(AgentHarness):
         else:
             max_turns = max(1, min(int(self.config.max_turns or 4), 5))
 
-        for turn_idx in range(max_turns):
-            prompt = build_harness_bridge_prompt(ctx, history=observed_history, turn_index=turn_idx)
-            argv = self.build_command(binary, prompt, ctx)
-            env = self.build_env(ctx)
+        snapshot = self._ensure_task_budget(ctx)
+        ctx.remaining_budget = snapshot.to_dict()
+        intent_sec = float(getattr(ctx, "max_time_sec", 0) or 0) or 1e9
+        config_sec = float(getattr(self.config, "max_time_sec", 0) or 0) or 1e9
+        deadline = t0 + max(1.0, min(snapshot.remaining_wall_sec or 1.0, intent_sec, config_sec))
+        max_actions = max(
+            0,
+            min(
+                int(getattr(ctx, "max_actions_per_intent", 0) or 0) or 10**9,
+                int(getattr(self.config, "max_actions_per_intent", 0) or 0) or 10**9,
+                snapshot.remaining_actions,
+            ),
+        )
+        total_actions = 0
+        stop_reason = ""
+        budget_dimension = ""
+        budget_denied_dimension = ""
+        if __import__("os").environ.get("XF_DEBUG_BRIDGE"):
+            print(f"XF_DEBUG_BRIDGE max_turns={max_turns} is_live={is_live_runner} is_ctf={is_ctf_intent} "
+                  f"exhausted={snapshot.exhausted} actions_used={snapshot.actions_used} "
+                  f"remaining_actions={snapshot.remaining_actions} wall={snapshot.remaining_wall_sec} "
+                  f"max_actions={max_actions} kind={ctx.action_kind}", file=__import__("sys").stderr)
+        if snapshot.exhausted:
+            budget_dimension = snapshot.exhausted_dimension or "actions"
+        elif max_actions <= 0:
+            budget_dimension = "actions"
+        if budget_dimension:
+            self._audit_harness_budget_exhausted(ctx, snapshot, budget_dimension)
+            stop_reason = STOP_BUDGET_EXHAUSTED
+            max_turns = 0
 
-            try:
-                run_res = self.command_runner(argv, self.sandbox_root, env, self.config.timeout_sec)
-            except subprocess.TimeoutExpired as exc:
+        session_enabled = self._session_enabled(ctx)
+        history_cursor = 0
+        empty_plan_retried = False
+        fallback_used = False
+
+        def _try_model_fallback(reason: str) -> bool:
+            nonlocal fallback_used
+            if fallback_used or self.name != "pi" or not self.config.fallback_model:
+                return False
+            if self.config.fallback_model == self.resolve_provider_and_model()[2]:
+                return False
+            fallback_used = True
+            ctx.model_override = self.config.fallback_model
+            self.store.record_audit(
+                task_id=ctx.task_id,
+                actor=f"harness:{self.name}",
+                event_type="harness_model_fallback",
+                payload={
+                    "intent_id": ctx.intent_id,
+                    "turn": turn_idx,
+                    "reason": reason,
+                    "fallback_model": self.config.fallback_model,
+                },
+            )
+            return True
+
+        for turn_idx in range(max_turns):
+            snapshot = self.budget_manager.snapshot(ctx.task_id)
+            ctx.remaining_budget = snapshot.to_dict()
+            if snapshot.exhausted:
+                budget_dimension = snapshot.exhausted_dimension or "actions"
+                self._audit_harness_budget_exhausted(ctx, snapshot, budget_dimension, turn_idx)
+                stop_reason = STOP_BUDGET_EXHAUSTED
+                break
+            if time.monotonic() >= deadline:
                 self.store.record_audit(
                     task_id=ctx.task_id,
                     actor=f"harness:{self.name}",
-                    event_type="harness_timeout",
-                    payload={"intent_id": ctx.intent_id, "turn": turn_idx, "error": str(exc)},
+                    event_type="harness_time_limit",
+                    payload={
+                        "intent_id": ctx.intent_id,
+                        "turn": turn_idx,
+                        "elapsed_sec": round(time.monotonic() - t0, 3),
+                        "max_time_sec": round(snapshot.remaining_wall_sec, 3),
+                    },
                 )
+                stop_reason = STOP_ACTION_LIMIT
+                break
+            prompt_history = (
+                observed_history[history_cursor:]
+                if session_enabled and turn_idx > 0
+                else observed_history
+            )
+            ctx.session_turn = turn_idx
+            prompt = build_harness_bridge_prompt(
+                ctx,
+                history=prompt_history,
+                turn_index=turn_idx,
+                tool_catalog=tool_catalog,
+            )
+            argv = self.build_command(binary, prompt, ctx)
+            env = self.build_env(ctx)
+
+            run_res = None
+            timed_out = False
+            last_timeout_error = ""
+            retry_attempt = 0
+            transient_exhausted = False
+            while True:
+                snapshot = self.budget_manager.snapshot(ctx.task_id)
+                ctx.remaining_budget = snapshot.to_dict()
+                if snapshot.exhausted:
+                    break
+                command_timeout = self._effective_command_timeout(
+                    ctx, snapshot.remaining_wall_sec, retry_attempt
+                )
+                try:
+                    run_res = self.command_runner(argv, self.sandbox_root, env, command_timeout)
+                    timed_out = False
+                except subprocess.TimeoutExpired as exc:
+                    timed_out = True
+                    run_res = None
+                    last_timeout_error = str(exc)
+                    self.store.record_audit(
+                        task_id=ctx.task_id,
+                        actor=f"harness:{self.name}",
+                        event_type="harness_timeout",
+                        payload={
+                            "intent_id": ctx.intent_id,
+                            "turn": turn_idx,
+                            "attempt": retry_attempt,
+                            "timeout_sec": round(command_timeout, 3),
+                            "error": last_timeout_error[:300],
+                        },
+                    )
+                    remaining_wall = self.budget_manager.snapshot(ctx.task_id).remaining_wall_sec
+                    if (
+                        remaining_wall > 10.0
+                        and self._retry_turn(ctx, retry_attempt, "timeout", command_timeout)
+                    ):
+                        retry_attempt += 1
+                        continue
+                    break
+                if (
+                    run_res.returncode != 0
+                    and not run_res.stdout.strip()
+                    and is_retryable_process_failure(run_res)
+                ):
+                    if self._retry_turn(ctx, retry_attempt, "process_failure", command_timeout):
+                        retry_attempt += 1
+                        continue
+                    transient_exhausted = True
+                break
+
+            if run_res is None:
+                snapshot = self.budget_manager.snapshot(ctx.task_id)
+                if snapshot.exhausted or snapshot.remaining_wall_sec <= 5.0:
+                    budget_dimension = snapshot.exhausted_dimension or "wall_time"
+                    self._audit_harness_budget_exhausted(ctx, snapshot, budget_dimension, turn_idx)
+                    stop_reason = STOP_BUDGET_EXHAUSTED
+                elif timed_out:
+                    stop_reason = STOP_TIMEOUT
+                elif transient_exhausted:
+                    stop_reason = STOP_TRANSIENT_EXHAUSTED
+                else:
+                    stop_reason = STOP_HARD_ERROR
                 if all_fact_ids:
                     break
                 return HarnessResult(
                     harness_name=self.name,
                     intent_id=ctx.intent_id,
                     worker_id=ctx.worker_id,
-                    error=f"Harness '{self.name}' timed out after {self.config.timeout_sec}s.",
+                    error=(
+                        f"Harness '{self.name}' timed out after adaptive retries: "
+                        f"{last_timeout_error[:300]}"
+                        if timed_out
+                        else f"Harness '{self.name}' failed after transient retries."
+                    ),
                     duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
+                    stop_reason=stop_reason,
+                    retry_count=retry_attempt,
+                    budget=snapshot.to_dict(),
                 )
 
+            safe_args: list[str] = []
+            skip_secret = False
+            secret_flags = {"--api-key", "--token", "--password", "--secret", "--auth-token"}
+            for arg in argv[1:-1]:
+                if skip_secret:
+                    safe_args.append("<redacted>")
+                    skip_secret = False
+                    continue
+                if arg in secret_flags:
+                    safe_args.append(arg)
+                    skip_secret = True
+                    continue
+                if any(arg.startswith(flag + "=") for flag in secret_flags):
+                    safe_args.append(arg.split("=", 1)[0] + "=<redacted>")
+                    continue
+                safe_args.append(arg)
             last_transcript_hash = self.broker.evidence_store.put_json(
                 task_id=ctx.task_id,
                 obj={
                     "harness": self.name,
                     "turn": turn_idx,
-                    "argv": [argv[0], *argv[1:-1], "<prompt_redacted_length=" + str(len(prompt)) + ">"],
+                    "argv": [argv[0], *safe_args, "<prompt_redacted_length=" + str(len(prompt)) + ">"],
                     "returncode": run_res.returncode,
                     "stdout": run_res.stdout,
                     "stderr": run_res.stderr,
@@ -446,6 +867,8 @@ class SubprocessBridgeHarness(AgentHarness):
             )
 
             if run_res.returncode != 0 and not run_res.stdout.strip():
+                if _try_model_fallback("nonzero_exit"):
+                    continue
                 if all_fact_ids:
                     break
                 return HarnessResult(
@@ -455,10 +878,17 @@ class SubprocessBridgeHarness(AgentHarness):
                     raw_transcript_hash=last_transcript_hash,
                     error=f"Harness '{self.name}' exited with code {run_res.returncode}: {run_res.stderr[:300]}",
                     duration_ms=run_res.duration_ms,
+                    stop_reason=(
+                        STOP_TRANSIENT_EXHAUSTED if transient_exhausted else STOP_HARD_ERROR
+                    ),
+                    retry_count=retry_attempt,
+                    budget=self.budget_manager.snapshot(ctx.task_id).to_dict(),
                 )
 
             parsed = extract_json_payload(run_res.stdout)
             if parsed is None:
+                if _try_model_fallback("non_json"):
+                    continue
                 if all_fact_ids:
                     break
                 return HarnessResult(
@@ -468,8 +898,68 @@ class SubprocessBridgeHarness(AgentHarness):
                     raw_transcript_hash=last_transcript_hash,
                     error=f"Harness '{self.name}' returned non-JSON output.",
                     duration_ms=run_res.duration_ms,
+                    stop_reason=STOP_HARD_ERROR,
+                    retry_count=retry_attempt,
+                    budget=self.budget_manager.snapshot(ctx.task_id).to_dict(),
                 )
 
+            actions = parsed.get("actions")
+            if isinstance(actions, list):
+                remaining_actions = max_actions - total_actions
+                per_turn_cap = max(1, int(getattr(self.config, "max_actions_per_turn", 4) or 4))
+                allowed = min(per_turn_cap, remaining_actions)
+                if allowed <= 0:
+                    self.store.record_audit(
+                        task_id=ctx.task_id,
+                        actor=f"harness:{self.name}",
+                        event_type="harness_action_limit",
+                        payload={
+                            "intent_id": ctx.intent_id,
+                            "turn": turn_idx,
+                            "executed_actions": total_actions,
+                            "max_actions_per_intent": max_actions,
+                        },
+                    )
+                    stop_reason = STOP_ACTION_LIMIT
+                    break
+                if len(actions) > allowed:
+                    planned_count = len(actions)
+                    parsed = dict(parsed)
+                    parsed["actions"] = actions[:allowed]
+                    actions = parsed["actions"]
+                    self.store.record_audit(
+                        task_id=ctx.task_id,
+                        actor=f"harness:{self.name}",
+                        event_type="harness_action_capped",
+                        payload={
+                            "intent_id": ctx.intent_id,
+                            "turn": turn_idx,
+                            "planned": planned_count,
+                            "allowed": allowed,
+                        },
+                    )
+                total_actions += len(actions)
+
+            if not parsed.get("actions") and not parsed.get("candidate_findings"):
+                if _try_model_fallback("empty_plan"):
+                    continue
+                if not empty_plan_retried and time.monotonic() < deadline:
+                    empty_plan_retried = True
+                    observed_history.append(
+                        {
+                            "note": (
+                                "Your previous response contained no actions. "
+                                "Return 1-4 concrete JSON actions now; do not repeat a probe that "
+                                "already appeared in observed history."
+                            )
+                        }
+                    )
+                    history_cursor = max(0, len(observed_history) - 1)
+                    continue
+                stop_reason = STOP_EMPTY_PLAN
+                break
+
+            history_before_materialize = len(observed_history)
             step_res = self._materialize_bridge_plan(
                 ctx=ctx,
                 plan=parsed,
@@ -490,13 +980,105 @@ class SubprocessBridgeHarness(AgentHarness):
             total_tokens_out += step_res.tokens_out
             total_cost_usd = round(total_cost_usd + step_res.cost_usd, 6)
             total_tool_errors += step_res.tool_errors
+            budget_denied_dimension = str(parsed.get("_budget_denied_dimension") or "")
+            if budget_denied_dimension:
+                budget_dimension = budget_denied_dimension
+                snapshot = self.budget_manager.snapshot(ctx.task_id)
+                ctx.remaining_budget = snapshot.to_dict()
+                self._audit_harness_budget_exhausted(ctx, snapshot, budget_dimension, turn_idx)
+                stop_reason = STOP_BUDGET_EXHAUSTED
+                break
+            # Keep the next prompt delta anchored before this turn's results;
+            # setting this to the new length would make every subsequent delta empty.
+            history_cursor = history_before_materialize
+            provider_name, _, wire_model = self.resolve_provider_and_model()
+            turn_payload = {
+                "intent_id": ctx.intent_id,
+                "worker_id": ctx.worker_id,
+                "turn": turn_idx,
+                "harness": self.name,
+                "provider": provider_name,
+                "model": wire_model,
+                "session_id": self.session_id(ctx) if session_enabled else "",
+                "tokens_in": step_res.tokens_in,
+                "tokens_out": step_res.tokens_out,
+                "cost_usd": step_res.cost_usd,
+                "actions_planned": len(parsed.get("actions") or []),
+                "completed_steps": len(step_res.completed_steps),
+                "duplicates_skipped": 1 if parsed.get("_all_duplicates") else 0,
+                "task_actions_used": snapshot.actions_used,
+                "remaining_budget": snapshot.to_dict(),
+                "stop_reason": stop_reason,
+                "retry_attempts": retry_attempt,
+                "history_len": len(observed_history),
+                "prompt_history_len": len(prompt_history),
+            }
+            self.store.record_harness_turn(
+                task_id=ctx.task_id,
+                intent_id=ctx.intent_id,
+                worker_id=ctx.worker_id,
+                harness=self.name,
+                turn_index=turn_idx,
+                provider=provider_name,
+                model=wire_model,
+                session_id=turn_payload["session_id"],
+                tokens_in=step_res.tokens_in,
+                tokens_out=step_res.tokens_out,
+                cost_usd=step_res.cost_usd,
+                actions_planned=turn_payload["actions_planned"],
+                actions_completed=turn_payload["completed_steps"],
+                duplicates_skipped=turn_payload["duplicates_skipped"],
+                empty_plan=not bool(parsed.get("actions")),
+                task_actions_used=turn_payload["task_actions_used"],
+                stop_reason=stop_reason,
+                retry_attempts=retry_attempt,
+                budget_remaining_json=json.dumps(snapshot.to_dict(), ensure_ascii=False),
+            )
+            self.store.record_audit(
+                task_id=ctx.task_id,
+                actor=f"harness:{self.name}",
+                event_type="harness_turn",
+                payload=turn_payload,
+            )
+            if parsed.get("_all_duplicates"):
+                if not empty_plan_retried and time.monotonic() < deadline:
+                    empty_plan_retried = True
+                    observed_history.append(
+                        {
+                            "note": (
+                                "All proposed actions were duplicate fingerprints already executed. "
+                                "Choose a genuinely new hypothesis or a different parameter; do not repeat them."
+                            )
+                        }
+                    )
+                    history_cursor = len(observed_history) - 1
+                    continue
+                stop_reason = STOP_ACTION_LIMIT
+                break
 
-            # Early delivery discipline (§2.1): stop immediately when flag/finding captured, Stage Gate suspended, or done=True
-            if (
-                any(h.get("flag_captured") for h in observed_history)
-                or parsed.get("done") is True
-                or parsed.get("_stage_gate_suspended") is True
-            ):
+            # Early delivery discipline (§2.1): stop immediately when flag/finding captured, Stage Gate suspended, or done=True.
+            # CTF work is different from ordinary recon: a model often says
+            # done after the first probe.  Until a flag is actually captured,
+            # reject done and inject a concrete continuation instruction.
+            flag_captured = any(h.get("flag_captured") for h in observed_history)
+            if flag_captured or parsed.get("_stage_gate_suspended") is True:
+                break
+            if parsed.get("done") is True:
+                if is_ctf_intent and not flag_captured and turn_idx < max_turns - 1:
+                    observed_history.append(
+                        {
+                            "note": (
+                                "You marked the CTF task done but no flag was captured. "
+                                "Do not finish. Continue with a concrete exploit/analysis action: "
+                                "use bash in the Kali CTF sandbox (nmap/sqlmap/ffuf/gobuster/nikto/"
+                                "hydra/gdb/r2/binwalk/tshark/pwntools/z3), or inspect the target/handout "
+                                "and execute the next step. Only return done=true after a candidate flag "
+                                "has been extracted and verified."
+                            )
+                        }
+                    )
+                    history_cursor = len(observed_history) - 1
+                    continue
                 break
             if not parsed.get("actions"):
                 break
@@ -513,34 +1095,48 @@ class SubprocessBridgeHarness(AgentHarness):
                 default_port = ctx.params.get("port") or (
                     ctx.scope_policy.allowed_ports[0] if ctx.scope_policy.allowed_ports else None
                 )
-                supp_plan = {
-                    "actions": [
-                        {
-                            "tool_name": "http_probe",
-                            "target": default_target,
-                            "port": default_port,
-                            "params": {"method": "GET", "path": bp},
-                            "rationale": f"Scoped baseline recon probe on {bp}",
-                            "estimated_impact": "low",
-                            "is_idempotent": True,
-                        }
-                        for bp in remaining[:6]
-                    ]
-                }
-                supp_res = self._materialize_bridge_plan(
-                    ctx=ctx,
-                    plan=supp_plan,
-                    transcript_hash=last_transcript_hash,
-                    harness_duration_ms=1,
-                    observed_history=observed_history,
-                    turn_index=99,
-                    record_llm_budget=False,
-                    supplement_baseline=False,
+                snapshot = self.budget_manager.snapshot(ctx.task_id)
+                remaining_budget = max(
+                    0, min(max_actions - total_actions, snapshot.remaining_actions)
                 )
-                all_fact_ids.extend(supp_res.fact_ids)
-                all_finding_ids.extend(supp_res.finding_ids)
-                all_completed_steps.extend(supp_res.completed_steps)
+                supp_paths = remaining[: min(6, remaining_budget)]
+                if supp_paths:
+                    supp_plan = {
+                        "actions": [
+                            {
+                                "tool_name": "http_probe",
+                                "target": default_target,
+                                "port": default_port,
+                                "params": {"method": "GET", "path": bp},
+                                "rationale": f"Scoped baseline recon probe on {bp}",
+                                "estimated_impact": "low",
+                                "is_idempotent": True,
+                            }
+                            for bp in supp_paths
+                        ]
+                    }
+                else:
+                    supp_plan = {"actions": []}
+                if not supp_plan.get("actions"):
+                    supp_res = None
+                else:
+                    supp_res = self._materialize_bridge_plan(
+                        ctx=ctx,
+                        plan=supp_plan,
+                        transcript_hash=last_transcript_hash,
+                        harness_duration_ms=1,
+                        observed_history=observed_history,
+                        turn_index=99,
+                        record_llm_budget=False,
+                        supplement_baseline=False,
+                    )
+                if supp_res is not None:
+                    all_fact_ids.extend(supp_res.fact_ids)
+                    all_finding_ids.extend(supp_res.finding_ids)
+                    all_completed_steps.extend(supp_res.completed_steps)
 
+        if session_enabled and self._session_mode(ctx) == "intent":
+            self.cleanup_session(ctx)
         handoff = self.context.build_handoff_summary(
             intent_id=ctx.intent_id,
             worker_id=ctx.worker_id,
@@ -548,6 +1144,18 @@ class SubprocessBridgeHarness(AgentHarness):
             open_leads=all_open_leads,
             fact_ids=all_fact_ids,
         )
+        if not stop_reason:
+            if any(h.get("flag_captured") for h in observed_history):
+                stop_reason = STOP_COMPLETE
+            elif all_fact_ids or all_finding_ids or all_completed_steps:
+                stop_reason = STOP_COMPLETE
+            else:
+                stop_reason = STOP_EMPTY_PLAN
+        final_snapshot = self.budget_manager.snapshot(ctx.task_id)
+        if final_snapshot.exhausted and stop_reason != STOP_BUDGET_EXHAUSTED:
+            stop_reason = STOP_BUDGET_EXHAUSTED
+        if budget_denied_dimension:
+            stop_reason = STOP_BUDGET_EXHAUSTED
         return HarnessResult(
             harness_name=self.name,
             intent_id=ctx.intent_id,
@@ -563,6 +1171,9 @@ class SubprocessBridgeHarness(AgentHarness):
             duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
             raw_transcript_hash=last_transcript_hash,
             tool_errors=total_tool_errors,
+            stop_reason=stop_reason,
+            retry_count=retry_attempt if "retry_attempt" in locals() else 0,
+            budget=final_snapshot.to_dict(),
         )
 
     def _materialize_bridge_plan(
@@ -601,15 +1212,18 @@ class SubprocessBridgeHarness(AgentHarness):
             meta = plan.get("_harness_meta", {}) if isinstance(plan.get("_harness_meta"), dict) else {}
             usage = meta.get("usage", {}) if isinstance(meta.get("usage"), dict) else {}
             tokens_in = int(
-                usage.get("input", usage.get("input_tokens", usage.get("prompt_tokens", 250)))
+                usage.get("input", usage.get("input_tokens", usage.get("prompt_tokens", 0)))
             )
             tokens_out = int(
-                usage.get("output", usage.get("output_tokens", usage.get("completion_tokens", 120)))
+                usage.get("output", usage.get("output_tokens", usage.get("completion_tokens", 0)))
             )
             raw_cost = meta.get("cost_usd")
             if raw_cost is None and isinstance(usage.get("cost"), dict):
                 raw_cost = usage["cost"].get("total")
-            cost_usd = float(raw_cost if raw_cost is not None else 0.002)
+            # Do not invent a dollar cost when an external harness emits only
+            # its final answer (e.g. dsh text mode).  Unknown is honest.
+            cost_usd = float(raw_cost) if raw_cost is not None else 0.0
+            cost_source = "exact" if raw_cost is not None else "unknown"
 
             self.budget_manager.record_usage(
                 task_id=ctx.task_id,
@@ -621,6 +1235,8 @@ class SubprocessBridgeHarness(AgentHarness):
                 cost_usd=cost_usd,
                 duration_ms=harness_duration_ms,
                 metadata={"harness": self.name, "transcript_hash": transcript_hash, "turn": turn_index},
+                cost_source=cost_source,
+                count_llm_call=True,
             )
             rationales = [
                 {
@@ -702,7 +1318,7 @@ class SubprocessBridgeHarness(AgentHarness):
                         "is_idempotent": True,
                     },
                     {
-                        "tool_name": "sandbox_cmd",
+                        "tool_name": "bash",
                         "target": dmz_host,
                         "port": dmz_port,
                         "params": {"argv": ["python3", rel_scr]},
@@ -905,6 +1521,34 @@ class SubprocessBridgeHarness(AgentHarness):
                     }
                 )
 
+        seen = self._seen_actions.setdefault(ctx.task_id, {})
+        deduped_actions: list[dict[str, Any]] = []
+        skipped_duplicates = 0
+        for act in raw_actions:
+            if not isinstance(act, dict) or not act.get("target"):
+                continue
+            fingerprint = self._action_fingerprint(act)
+            count = int(seen.get(fingerprint, 0))
+            if count >= 2:
+                skipped_duplicates += 1
+                continue
+            seen[fingerprint] = count + 1
+            deduped_actions.append(act)
+        if skipped_duplicates:
+            plan["_all_duplicates"] = not deduped_actions
+            self.store.record_audit(
+                task_id=ctx.task_id,
+                actor=f"harness:{self.name}",
+                event_type="harness_duplicate_action_skipped",
+                payload={
+                    "intent_id": ctx.intent_id,
+                    "turn": turn_index,
+                    "skipped": skipped_duplicates,
+                    "executed": len(deduped_actions),
+                },
+            )
+        raw_actions = deduped_actions
+
         for idx, act in enumerate(raw_actions):
             if not isinstance(act, dict) or not act.get("target"):
                 continue
@@ -938,6 +1582,9 @@ class SubprocessBridgeHarness(AgentHarness):
                 )
             )
             completed_steps.append(f"[{self.name}] {tool_name} {method_tag} {path_tag} -> {res.status.value}")
+            if res.status == ActionStatus.DENIED and str(res.reason).startswith("budget_exhausted_"):
+                plan["_budget_denied_dimension"] = str(res.reason)[len("budget_exhausted_"):]
+                break
             parsed_stdout: dict[str, Any] = {}
             try:
                 parsed_stdout = json.loads(res.stdout) if res.stdout else {}
@@ -1179,18 +1826,49 @@ class SubprocessBridgeHarness(AgentHarness):
                                         fact_tags.append("core_vault_token_captured")
                                 except Exception:
                                     pass
-                    history.append(
-                        {
-                            "turn": turn_index,
-                            "tool_name": tool_name,
-                            "target": target,
-                            "port": port_int,
-                            "flag_captured": non_http_flag,
-                            "evidence_hash": res.evidence_hash,
-                            "vaulted_auth_profile_id": vaulted_ap_id,
-                            "body_preview": res.stdout[:2500],
+                    history_entry: dict[str, Any] = {
+                        "turn": turn_index,
+                        "tool_name": tool_name,
+                        "target": target,
+                        "port": port_int,
+                        "flag_captured": non_http_flag,
+                        "evidence_hash": res.evidence_hash,
+                        "vaulted_auth_profile_id": vaulted_ap_id,
+                    }
+                    if tool_name in NEW_TOOL_NAMES:
+                        # Compact structured summary so the next turn sees the artifact
+                        # metadata (sha/path/tables/flags) instead of a truncated JSON blob.
+                        history_entry["artifact"] = {
+                            "sha256": parsed_stdout.get("sha256")
+                            or parsed_stdout.get("archive_sha256")
+                            or parsed_stdout.get("database_sha256")
+                            or parsed_stdout.get("payload_sha256")
+                            or "",
+                            "evidence_hash": parsed_stdout.get("evidence_hash", ""),
+                            "saved_rel_path": parsed_stdout.get("saved_rel_path", ""),
+                            "content_type": parsed_stdout.get("content_type", ""),
+                            "size_bytes": parsed_stdout.get("size_bytes"),
+                            "tables": [
+                                t.get("name")
+                                for t in (parsed_stdout.get("tables") or [])
+                                if isinstance(t, dict)
+                            ][:20],
+                            "matches": [
+                                {k: m.get(k) for k in ("hash", "algorithm", "candidate")}
+                                for m in (parsed_stdout.get("matches") or [])
+                                if isinstance(m, dict)
+                            ][:10],
+                            "uploads": parsed_stdout.get("upload"),
+                            "flags_matched": parsed_stdout.get("flags_matched") or [],
                         }
-                    )
+                        history_entry["body_preview"] = (
+                            str(parsed_stdout.get("text") or "")[:1500]
+                            or str(parsed_stdout.get("body_preview") or "")[:1500]
+                            or json.dumps(history_entry["artifact"], ensure_ascii=False)[:1500]
+                        )
+                    else:
+                        history_entry["body_preview"] = res.stdout[:2500]
+                    history.append(history_entry)
 
                 fact = self.exploration_graph.add_node(
                     task_id=ctx.task_id,
@@ -1552,12 +2230,30 @@ class PiHarness(SubprocessBridgeHarness):
                 return str(candidate)
         return ""
 
+    def _model_binding(self) -> HarnessModelBinding | None:
+        """Use the active XterFusion profile as the single model/key source."""
+        return self._active_model_binding()
+
     def _resolve_zenmux_key(self) -> str:
+        binding = self._model_binding()
+        if binding is not None and binding.api_key:
+            return binding.api_key
         if self.config.env_overrides.get("ZENMUX_API_KEY"):
             return self.config.env_overrides["ZENMUX_API_KEY"].strip()
         if os.environ.get("ZENMUX_API_KEY"):
             return os.environ["ZENMUX_API_KEY"].strip()
         repo_root = Path(__file__).resolve().parents[2]
+        # Explicit Pi credential file provided by the operator.  It takes
+        # precedence over the legacy XterFusion .config key, but is never
+        # copied into models.json or argv.
+        for secret_path in (
+            repo_root / ".pi_zenmux_key",
+            Path.cwd() / ".pi_zenmux_key",
+        ):
+            if secret_path.is_file():
+                raw = secret_path.read_text(encoding="utf-8", errors="ignore").strip()
+                if raw:
+                    return raw.splitlines()[0].strip()
         for cfg_path in (repo_root / ".config", Path.cwd() / ".config"):
             if cfg_path.is_file():
                 raw = cfg_path.read_text(encoding="utf-8", errors="ignore").strip()
@@ -1566,7 +2262,29 @@ class PiHarness(SubprocessBridgeHarness):
         return ""
 
     def resolve_provider_and_model(self) -> tuple[str, str, str]:
-        """Return (provider, requested_model_label, wire_model_id)."""
+        """Return (provider, requested_model_label, wire_model_id).
+
+        The active ``llm_profiles`` binding wins over legacy config values.  The
+        fallback preserves explicit test/CLI provider overrides when no binding
+        exists.
+        """
+        binding = self._model_binding()
+        if binding is not None and binding.model_id:
+            if binding.provider_format == "anthropic":
+                provider = self.config.provider or "anthropic"
+            else:
+                # Pi's custom OpenAI-compatible provider is written to models.json
+                # as "xterfusion" (or "zenmux").  A legacy config.provider="openai"
+                # must not override it: Pi would look for model ids in its built-in
+                # openai catalog and emit an empty assistant/error turn.
+                provider = (
+                    "zenmux" if "zenmux" in binding.base_url.lower() else "xterfusion"
+                )
+            requested_model = binding.model_id
+            wire_model = binding.model_id
+            if provider == "zenmux":
+                wire_model = self.ZENMUX_MODEL_ALIASES.get(requested_model, requested_model)
+            return provider, requested_model, wire_model
         key = self._resolve_zenmux_key()
         provider = self.config.provider or ("zenmux" if key else "")
         requested_model = self.config.model or ("deepseek-v4.1-flash-1017" if provider == "zenmux" else "")
@@ -1577,23 +2295,226 @@ class PiHarness(SubprocessBridgeHarness):
 
     def build_command(self, binary: str, prompt: str, ctx: HarnessContext) -> list[str]:
         provider, _, wire_model = self.resolve_provider_and_model()
-        key = self._resolve_zenmux_key()
-        cmd = [binary, "--mode", "json", "--no-session", "--no-tools", "--thinking", "low"]
+        if getattr(ctx, "model_override", ""):
+            wire_model = ctx.model_override
+        cmd = [binary, "--mode", "json", "--no-tools", "--thinking", "low"]
+        if self._session_enabled(ctx):
+            cmd.extend(
+                [
+                    "--session-id",
+                    self.session_id(ctx),
+                    "--session-dir",
+                    str(self.session_dir()),
+                ]
+            )
+        else:
+            cmd.append("--no-session")
         if provider:
             cmd.extend(["--provider", provider])
         if wire_model:
             cmd.extend(["--model", wire_model])
-        if key and not self.config.binary_path:
-            cmd.extend(["--api-key", key])
+        # The ZenMux provider extension reads ZENMUX_API_KEY from the
+        # environment (build_env); passing --api-key here was not honored by
+        # pi 1.8 and also leaked the key into the argv/evidence transcript.
         cmd.extend(self.config.extra_args)
         cmd.extend(["-p", prompt])
         return cmd
+
+    def _bootstrap_pi_home(self, pi_home: Path) -> None:
+        """Create a writable Pi home that reuses the user's read-only install/provider config.
+
+        The outer agent sandbox often mounts $HOME read-only, while Pi always
+        creates ``~/.pi/agent/trust.json.lock`` (and session/cache files).
+        Keep the small mutable config files writable, and symlink the large
+        read-only install/npm trees so the ZenMux provider extension still loads.
+        """
+        source_root = Path.home() / ".pi"
+        target_root = pi_home / ".pi"
+        source_agent = source_root / "agent"
+        target_agent = target_root / "agent"
+        target_agent.mkdir(parents=True, exist_ok=True)
+        try:
+            if not source_agent.is_dir() or source_agent.resolve() == target_agent.resolve():
+                return
+        except OSError:
+            return
+
+        for name in (
+            "settings.json",
+            "models.json",
+            "models-store.json",
+            "auth.json",
+            "zenmux-models.json",
+        ):
+            src = source_agent / name
+            dst = target_agent / name
+            if src.is_file() and not dst.exists():
+                try:
+                    shutil.copy2(src, dst)
+                except OSError:
+                    pass
+
+        for name in ("install", "bin", "npm", "pi-subagents"):
+            src = source_agent / name
+            dst = target_agent / name
+            if src.exists() and not dst.exists():
+                try:
+                    dst.symlink_to(src, target_is_directory=src.is_dir())
+                except OSError:
+                    pass
+
+        (target_agent / "sessions").mkdir(parents=True, exist_ok=True)
+        binding = self._model_binding()
+        if binding is not None and binding.has_credentials:
+            self._apply_pi_provider(target_agent, binding, self.config.fallback_model)
+        elif self._resolve_zenmux_key():
+            self._apply_zenmux_api_provider(target_agent)
+
+    @staticmethod
+    def _apply_zenmux_api_provider(agent_dir: Path) -> None:
+        """Backward-compatible ZenMux default adapter for tests/legacy callers."""
+        legacy = HarnessModelBinding(
+            profile_id="legacy-pi-zenmux",
+            provider_format="openai",
+            model_id="deepseek/deepseek-v4.1-flash",
+            base_url="https://zenmux.ai/api/v1",
+            context_window=200_000,
+            max_output_tokens=None,
+        )
+        PiHarness._apply_pi_provider(agent_dir, legacy)
+
+    @staticmethod
+    def _apply_pi_provider(agent_dir: Path, binding: HarnessModelBinding, fallback_model: str = "") -> None:
+        """Translate the unified binding into pi's models.json/settings.json."""
+        agent_dir.mkdir(parents=True, exist_ok=True)
+        models_path = agent_dir / "models.json"
+        try:
+            models = json.loads(models_path.read_text(encoding="utf-8")) if models_path.is_file() else {}
+        except (OSError, ValueError):
+            models = {}
+        if not isinstance(models, dict):
+            models = {}
+        providers = models.get("providers")
+        if not isinstance(providers, dict):
+            providers = {}
+        provider_name = "zenmux" if "zenmux" in binding.base_url.lower() else "xterfusion"
+        api_type = "openai-completions" if binding.provider_format != "anthropic" else "anthropic"
+        context_window = max(128_000, int(binding.context_window or 0))
+        # No XterFusion-level output cap.  pi's model config needs an upper
+        # bound; use the model capability if supplied, otherwise the context
+        # window as the provider-level ceiling (never the old 8192 constant).
+        max_tokens = binding.max_output_tokens or context_window
+        providers[provider_name] = {
+            "baseUrl": binding.base_url,
+            "api": api_type,
+            "apiKey": "${XTERFUSION_HARNESS_API_KEY}",
+            "compat": {
+                "supportsStore": False,
+                "supportsDeveloperRole": False,
+                "supportsReasoningEffort": False,
+                "maxTokensField": "max_tokens",
+            },
+            "models": [
+                {
+                    "id": binding.model_id,
+                    "name": f"{binding.model_id} (XterFusion binding)",
+                    "reasoning": True,
+                    "input": ["text"],
+                    "contextWindow": context_window,
+                    "maxTokens": max_tokens,
+                    "cost": {
+                        "input": binding.cost_input_per_million,
+                        "output": binding.cost_output_per_million,
+                        "cacheRead": binding.cost_cache_read_per_million,
+                        "cacheWrite": binding.cost_cache_write_per_million,
+                    },
+                }
+            ]
+            + (
+                [
+                    {
+                        "id": fallback_model,
+                        "name": f"{fallback_model} (XterFusion fallback)",
+                        "reasoning": True,
+                        "input": ["text"],
+                        "contextWindow": context_window,
+                        "maxTokens": max_tokens,
+                        "cost": {
+                            "input": binding.cost_input_per_million,
+                            "output": binding.cost_output_per_million,
+                            "cacheRead": binding.cost_cache_read_per_million,
+                            "cacheWrite": binding.cost_cache_write_per_million,
+                        },
+                    }
+                ]
+                if fallback_model and fallback_model != binding.model_id
+                else []
+            ),
+        }
+        models["providers"] = providers
+        models_path.write_text(json.dumps(models, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8")
+
+        settings_path = agent_dir / "settings.json"
+        try:
+            settings = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.is_file() else {}
+        except (OSError, ValueError):
+            settings = {}
+        if not isinstance(settings, dict):
+            settings = {}
+        packages = settings.get("packages")
+        if isinstance(packages, list):
+            filtered = []
+            for pkg in packages:
+                pkg_text = json.dumps(pkg, ensure_ascii=False) if isinstance(pkg, (dict, list)) else str(pkg)
+                if "zenmux" in pkg_text.lower():
+                    continue
+                filtered.append(pkg)
+            settings["packages"] = filtered
+        settings["defaultProvider"] = provider_name
+        settings["defaultModel"] = binding.model_id
+        settings.setdefault(
+            "defaultThinkingLevel",
+            binding.thinking_effort or binding.thinking_mode or "low",
+        )
+        settings_path.write_text(json.dumps(settings, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8")
+
+        auth_path = agent_dir / "auth.json"
+        try:
+            auth = json.loads(auth_path.read_text(encoding="utf-8")) if auth_path.is_file() else {}
+        except (OSError, ValueError):
+            auth = {}
+        if not isinstance(auth, dict):
+            auth = {}
+        auth.pop(provider_name, None)
+        auth.pop("zenmux", None)
+        auth_path.write_text(json.dumps(auth, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8")
+
+    def cleanup_session(self, ctx: HarnessContext) -> None:
+        try:
+            sid = self.session_id(ctx)
+            for path in self.session_dir().glob(f"*{sid}*.jsonl"):
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def build_env(self, ctx: HarnessContext) -> dict[str, str]:
         env = super().build_env(ctx)
         key = self._resolve_zenmux_key()
         if key:
+            env["XTERFUSION_HARNESS_API_KEY"] = key
             env["ZENMUX_API_KEY"] = key
+        # The outer agent sandbox often mounts $HOME read-only.  Pi writes
+        # ~/.pi/agent/trust.json.lock (and caches) even in --no-session mode, so
+        # point HOME/XDG at a task-local writable directory instead of failing
+        # with EROFS before the actual model call.
+        pi_home = self.sandbox_root / ".pi_home"
+        for sub in (".pi/agent", ".config", ".cache", ".local/share"):
+            (pi_home / sub).mkdir(parents=True, exist_ok=True)
+        self._bootstrap_pi_home(pi_home)
+        env["HOME"] = str(pi_home)
+        env["XDG_CONFIG_HOME"] = str(pi_home / ".config")
+        env["XDG_CACHE_HOME"] = str(pi_home / ".cache")
+        env["XDG_DATA_HOME"] = str(pi_home / ".local/share")
         return env
 
     def probe_availability(self) -> HarnessAvailability:
@@ -1613,26 +2534,202 @@ class PiHarness(SubprocessBridgeHarness):
 
 
 class DSHHarness(SubprocessBridgeHarness):
-    """DeepSeek Harness (`dsh --profile <profile> [--patch <path>] <prompt>`) with isolated DSH_HOME."""
+    """DeepSeek Harness via the official Python SDK (JSON-RPC runtime).
+
+    The SDK owns a ``dsh --profile sdk`` runtime.  Each bridge turn invokes the
+    helper ``scripts/dsh_sdk_bridge.py`` with the same session id; the helper
+    creates the first session and resumes it on later turns.  The dsh home,
+    HOME/XDG directories and API key live only in the task sandbox / child env.
+    """
 
     name = "dsh"
     default_binary = "dsh"
+    supports_session = True
+
+    def _sdk_python(self) -> str:
+        if self.config.sdk_python:
+            return self.config.sdk_python
+        env_value = str(os.environ.get("DSH_SDK_PYTHON", "")).strip()
+        if env_value:
+            return env_value
+        repo_root = Path(__file__).resolve().parents[2]
+        for candidate in (
+            repo_root / ".venv-dsh" / "bin" / "python",
+            Path.cwd() / ".venv-dsh" / "bin" / "python",
+        ):
+            if candidate.is_file():
+                return str(candidate)
+        return ""
+
+    def _resolve_binary(self) -> str:
+        # The command is a Python helper, not the dsh launcher.
+        return self._sdk_python()
+
+    def resolve_provider_and_model(self) -> tuple[str, str, str]:
+        binding = self._active_model_binding()
+        if binding is not None and binding.model_id:
+            provider = "zenmux" if "zenmux" in binding.base_url.lower() else (
+                "anthropic" if binding.is_anthropic else "openai"
+            )
+            return provider, binding.model_id, binding.model_id
+        return super().resolve_provider_and_model()
+
+    def _bootstrap_sdk_profile(self, dsh_home: Path, binding: HarnessModelBinding) -> None:
+        """Seed the shipped sdk profile with the active provider.
+
+        The SDK launches ``dsh --profile sdk``; that app is JSON-RPC, not the
+        headless text app.  We reuse the same dsh-base layer and llm-pi-ai
+        provider patch, changing only the second bundle.
+        """
+        profile_dir = dsh_home / "profiles" / "sdk"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        package = {
+            "name": "dsh-profile-sdk",
+            "private": True,
+            "dependencies": {},
+            "dsh": {
+                "profile": {
+                    "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-sdk-app"]
+                }
+            },
+        }
+        (profile_dir / "package.json").write_text(
+            json.dumps(package, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8"
+        )
+        (profile_dir / "cordis.yml").write_text("[]\n", encoding="utf-8")
+        (profile_dir / "pnpm-workspace.yaml").write_text(
+            "packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n",
+            encoding="utf-8",
+        )
+        is_zenmux = "zenmux" in binding.base_url.lower()
+        provider_name = "zenmux" if is_zenmux else (
+            "anthropic" if binding.is_anthropic else "openai"
+        )
+        api_type = "anthropic-messages" if (is_zenmux or binding.is_anthropic) else "openai-completions"
+        sdk_base = "https://zenmux.ai/api/anthropic" if is_zenmux else binding.base_url
+        key_env = (
+            "ZENMUX_API_KEY" if is_zenmux
+            else ("ANTHROPIC_API_KEY" if binding.is_anthropic else "OPENAI_API_KEY")
+        )
+        max_tokens = binding.max_output_tokens or max(128_000, binding.context_window)
+        patch = f"""- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: {provider_name}
+    model: {binding.model_id}
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      {provider_name}:
+        displayName: {provider_name}
+        apiKeyEnv: {key_env}
+        api: {api_type}
+        baseURL: {sdk_base}
+        models:
+          - id: {binding.model_id}
+            name: "{binding.model_id}"
+            contextWindow: {max(128_000, binding.context_window)}
+            maxTokens: {max_tokens}
+            input:
+              - text
+            reasoningEfforts:
+              off: null
+              low: Low
+              high: High
+              max: Max
+        retryPolicy:
+          mode: always
+"""
+        (profile_dir / "cordis.patch.yml").write_text(patch, encoding="utf-8")
 
     def build_command(self, binary: str, prompt: str, ctx: HarnessContext) -> list[str]:
-        profile = self.config.profile or "headless"
-        cmd = [binary, "--profile", profile]
-        for patch in self.config.patch_paths:
-            cmd.extend(["--patch", patch])
-        cmd.extend(self.config.extra_args)
-        cmd.append(prompt)
+        binding = self._active_model_binding()
+        provider, _, wire_model = self.resolve_provider_and_model()
+        script = Path(__file__).resolve().parents[2] / "scripts" / "dsh_sdk_bridge.py"
+        cmd = [
+            binary,
+            str(script),
+            "--dsh-home",
+            str(self.sandbox_root / ".dsh_home"),
+            "--cwd",
+            str(self.sandbox_root),
+            "--provider",
+            provider or "zenmux",
+            "--model",
+            wire_model or (binding.model_id if binding else ""),
+        ]
+        if self._session_enabled(ctx):
+            cmd.extend(["--session-id", self.session_id(ctx)])
+        if binding is not None and binding.max_output_tokens:
+            cmd.extend(["--max-tokens", str(binding.max_output_tokens)])
+        cmd.extend(["--prompt", prompt])
         return cmd
 
     def build_env(self, ctx: HarnessContext) -> dict[str, str]:
         env = super().build_env(ctx)
         dsh_home = self.sandbox_root / ".dsh_home"
+        sdk_home = self.sandbox_root / ".dsh_sdk_home"
         (dsh_home / "profiles").mkdir(parents=True, exist_ok=True)
-        env.setdefault("DSH_HOME", str(dsh_home))
+        for sub in (".cache", ".config", ".local/share"):
+            (sdk_home / sub).mkdir(parents=True, exist_ok=True)
+        env["DSH_HOME"] = str(dsh_home)
+        # The SDK runtime installs package metadata under HOME/.cache; the
+        # host HOME is read-only in the evaluation sandbox.
+        env["HOME"] = str(sdk_home)
+        env["XDG_CACHE_HOME"] = str(sdk_home / ".cache")
+        env["XDG_CONFIG_HOME"] = str(sdk_home / ".config")
+        env["XDG_DATA_HOME"] = str(sdk_home / ".local/share")
+        env["DSH_SDK_HOME"] = str(sdk_home)
+        binding = self._active_model_binding()
+        if binding is not None and binding.has_credentials:
+            self._bootstrap_sdk_profile(dsh_home, binding)
+            env["XTERFUSION_HARNESS_MODEL"] = binding.model_id
+            env["XTERFUSION_HARNESS_BASE_URL"] = binding.base_url
+            if "zenmux" in binding.base_url.lower():
+                env["ZENMUX_API_KEY"] = binding.api_key
+            elif binding.is_openai:
+                env["OPENAI_BASE_URL"] = binding.base_url
+                env["OPENAI_API_KEY"] = binding.api_key
+            elif binding.is_anthropic:
+                env["ANTHROPIC_BASE_URL"] = binding.base_url
+                env["ANTHROPIC_API_KEY"] = binding.api_key
         return env
+
+    def probe_availability(self) -> HarnessAvailability:
+        python = self._sdk_python()
+        if not python:
+            return HarnessAvailability(
+                name=self.name,
+                available=False,
+                mode="python_sdk",
+                details="deepseek-harness-sdk interpreter not found (set DSH_SDK_PYTHON).",
+            )
+        try:
+            proc = subprocess.run(
+                [python, "-c", "import deepseek_harness; print('sdk-ok')"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            ok = proc.returncode == 0 and "sdk-ok" in (proc.stdout or "")
+            return HarnessAvailability(
+                name=self.name,
+                available=ok,
+                mode="python_sdk",
+                binary_path=python,
+                version="deepseek-harness-sdk",
+                details="DSH Python SDK ready." if ok else (proc.stderr or "SDK import failed.")[:300],
+            )
+        except Exception as exc:
+            return HarnessAvailability(
+                name=self.name,
+                available=False,
+                mode="python_sdk",
+                binary_path=python,
+                details=f"SDK probe failed: {type(exc).__name__}: {exc}",
+            )
 
 
 class ClaudeHarness(SubprocessBridgeHarness):
@@ -1652,12 +2749,33 @@ class ClaudeHarness(SubprocessBridgeHarness):
 
     def build_command(self, binary: str, prompt: str, ctx: HarnessContext) -> list[str]:
         cmd = [binary, "-p", prompt, "--output-format", "json"]
-        if self.config.model:
-            cmd.extend(["--model", self.config.model])
+        if self._session_enabled(ctx):
+            session_uuid = uuid.uuid5(
+                uuid.NAMESPACE_URL, f"xterfusion:{self.session_id(ctx)}"
+            ).hex
+            if ctx.session_turn <= 0:
+                cmd.extend(["--session-id", session_uuid])
+            else:
+                cmd.extend(["--resume", session_uuid])
+        binding = self._active_model_binding()
+        model_id = self.config.model or (
+            binding.model_id if binding is not None and binding.is_anthropic else ""
+        )
+        if model_id:
+            cmd.extend(["--model", model_id])
         if self.config.max_turns:
             cmd.extend(["--max-turns", str(self.config.max_turns)])
         cmd.extend(self.config.extra_args)
         return cmd
+
+    def build_env(self, ctx: HarnessContext) -> dict[str, str]:
+        env = super().build_env(ctx)
+        binding = self._active_model_binding()
+        if binding is not None and binding.is_anthropic and binding.has_credentials:
+            env["ANTHROPIC_BASE_URL"] = binding.base_url
+            env["ANTHROPIC_API_KEY"] = binding.api_key
+            env["XTERFUSION_HARNESS_MODEL"] = binding.model_id
+        return env
 
     def probe_availability(self) -> HarnessAvailability:
         cli_probe = super().probe_availability()

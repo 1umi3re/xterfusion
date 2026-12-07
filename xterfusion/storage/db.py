@@ -223,6 +223,29 @@ CREATE TABLE IF NOT EXISTS worker_traces (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS harness_turns (
+    turn_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    intent_id TEXT NOT NULL,
+    worker_id TEXT NOT NULL,
+    harness TEXT NOT NULL,
+    turn_index INTEGER NOT NULL DEFAULT 0,
+    provider TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    session_id TEXT NOT NULL DEFAULT '',
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0.0,
+    actions_planned INTEGER NOT NULL DEFAULT 0,
+    actions_completed INTEGER NOT NULL DEFAULT 0,
+    duplicates_skipped INTEGER NOT NULL DEFAULT 0,
+    empty_plan INTEGER NOT NULL DEFAULT 0,
+    task_actions_used INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_harness_turns_task ON harness_turns(task_id, created_at);
+
 CREATE TABLE IF NOT EXISTS budget_ledger (
     entry_id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL,
@@ -238,6 +261,32 @@ CREATE TABLE IF NOT EXISTS budget_ledger (
     metadata_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS task_budgets (
+    task_id TEXT PRIMARY KEY,
+    max_actions INTEGER NOT NULL DEFAULT 100,
+    max_wall_time_sec REAL NOT NULL DEFAULT 600.0,
+    max_tokens_total INTEGER NOT NULL DEFAULT 2000000,
+    max_cost_usd REAL NOT NULL DEFAULT 5.0,
+    max_llm_calls INTEGER NOT NULL DEFAULT 80,
+    max_transient_retries INTEGER NOT NULL DEFAULT 20,
+    actions_used INTEGER NOT NULL DEFAULT 0,
+    tokens_in_used INTEGER NOT NULL DEFAULT 0,
+    tokens_out_used INTEGER NOT NULL DEFAULT 0,
+    cost_used_usd REAL NOT NULL DEFAULT 0.0,
+    llm_calls_used INTEGER NOT NULL DEFAULT 0,
+    transient_retries_used INTEGER NOT NULL DEFAULT 0,
+    unknown_cost_events INTEGER NOT NULL DEFAULT 0,
+    started_epoch REAL NOT NULL DEFAULT 0.0,
+    started_at TEXT NOT NULL DEFAULT '',
+    exhausted_at TEXT NOT NULL DEFAULT '',
+    exhausted_dimension TEXT NOT NULL DEFAULT '',
+    exhaust_reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_budgets_exhausted ON task_budgets(exhausted_at);
 
 CREATE TABLE IF NOT EXISTS human_hints (
     hint_id TEXT PRIMARY KEY,
@@ -605,6 +654,75 @@ CREATE TABLE IF NOT EXISTS ctf_flag_submissions (
     created_at TEXT NOT NULL,
     UNIQUE(task_id, remote_challenge_id, flag_sha256)
 );
+
+CREATE TABLE IF NOT EXISTS tsecbench_configs (
+    config_id TEXT PRIMARY KEY,
+    base_url TEXT NOT NULL DEFAULT '',
+    benchmark_token TEXT NOT NULL DEFAULT '',
+    vpn_health_url TEXT NOT NULL DEFAULT 'http://10.0.100.58',
+    enabled INTEGER NOT NULL DEFAULT 0,
+    flag_regex TEXT NOT NULL DEFAULT '',
+    default_harness TEXT NOT NULL DEFAULT 'native',
+    max_rounds INTEGER NOT NULL DEFAULT 4,
+    max_runtime_sec INTEGER NOT NULL DEFAULT 1800,
+    request_timeout_sec REAL NOT NULL DEFAULT 20.0,
+    max_retries INTEGER NOT NULL DEFAULT 4,
+    max_active_containers INTEGER NOT NULL DEFAULT 3,
+    submit_policy TEXT NOT NULL DEFAULT 'verified',
+    hint_policy TEXT NOT NULL DEFAULT 'none',
+    max_submissions_per_challenge INTEGER NOT NULL DEFAULT 6,
+    cooldown_sec REAL NOT NULL DEFAULT 2.0,
+    auto_close INTEGER NOT NULL DEFAULT 1,
+    reconcile_orphans INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tsecbench_challenges (
+    challenge_key TEXT PRIMARY KEY,
+    platform_scope TEXT NOT NULL,
+    unique_code TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    difficulty TEXT NOT NULL DEFAULT '',
+    level INTEGER NOT NULL DEFAULT 0,
+    total_score INTEGER NOT NULL DEFAULT 0,
+    flag_count INTEGER NOT NULL DEFAULT 0,
+    correct_flag_count INTEGER NOT NULL DEFAULT 0,
+    is_completed INTEGER NOT NULL DEFAULT 0,
+    container_status TEXT NOT NULL DEFAULT 'stopped',
+    container_addr_json TEXT NOT NULL DEFAULT '[]',
+    last_synced_at TEXT NOT NULL DEFAULT '',
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    hint_used INTEGER NOT NULL DEFAULT 0,
+    awarded_score INTEGER NOT NULL DEFAULT 0,
+    last_task_id TEXT NOT NULL DEFAULT '',
+    last_run_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'idle',
+    error TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    UNIQUE(platform_scope, unique_code)
+);
+
+CREATE TABLE IF NOT EXISTS tsecbench_runs (
+    run_id TEXT PRIMARY KEY,
+    platform_scope TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'running',
+    options_json TEXT NOT NULL DEFAULT '{}',
+    challenge_codes_json TEXT NOT NULL DEFAULT '[]',
+    totals_json TEXT NOT NULL DEFAULT '{}',
+    report_json TEXT NOT NULL DEFAULT '{}',
+    error TEXT NOT NULL DEFAULT '',
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_ctf_flag_submissions_challenge_hash
+ON ctf_flag_submissions(remote_challenge_id, flag_sha256);
+
+CREATE INDEX IF NOT EXISTS idx_tsecbench_challenges_run
+ON tsecbench_challenges(last_run_id);
+
+CREATE INDEX IF NOT EXISTS idx_tsecbench_runs_started
+ON tsecbench_runs(started_at DESC);
 """
 
 
@@ -660,6 +778,10 @@ class StateStore:
             ("chat_messages", "cost_usd", "REAL NOT NULL DEFAULT 0"),
             ("chat_messages", "duration_ms", "INTEGER NOT NULL DEFAULT 0"),
             ("chat_messages", "error", "TEXT NOT NULL DEFAULT ''"),
+            ("harness_turns", "stop_reason", "TEXT NOT NULL DEFAULT ''"),
+            ("harness_turns", "retry_attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("harness_turns", "fallback_from", "TEXT NOT NULL DEFAULT ''"),
+            ("harness_turns", "budget_remaining_json", "TEXT NOT NULL DEFAULT '{}'"),
         ]
         for table, col, col_def in migrations:
             cols = {
@@ -897,6 +1019,54 @@ class StateStore:
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
             return [dict(r) for r in rows]
+
+    def record_harness_turn(
+        self,
+        *,
+        task_id: str,
+        intent_id: str,
+        worker_id: str,
+        harness: str,
+        turn_index: int,
+        provider: str = "",
+        model: str = "",
+        session_id: str = "",
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        cost_usd: float = 0.0,
+        actions_planned: int = 0,
+        actions_completed: int = 0,
+        duplicates_skipped: int = 0,
+        empty_plan: bool = False,
+        task_actions_used: int = 0,
+        stop_reason: str = "",
+        retry_attempts: int = 0,
+        fallback_from: str = "",
+        budget_remaining_json: str = "{}",
+    ) -> str:
+        turn_id = new_id("hturn")
+        now = utc_now_iso()
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO harness_turns
+                (turn_id, task_id, intent_id, worker_id, harness, turn_index,
+                 provider, model, session_id, tokens_in, tokens_out, cost_usd,
+                 actions_planned, actions_completed, duplicates_skipped,
+                 empty_plan, task_actions_used, stop_reason, retry_attempts,
+                 fallback_from, budget_remaining_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    turn_id, task_id, intent_id, worker_id, harness, int(turn_index),
+                    provider, model, session_id, int(tokens_in), int(tokens_out), float(cost_usd),
+                    int(actions_planned), int(actions_completed), int(duplicates_skipped),
+                    1 if empty_plan else 0, int(task_actions_used), str(stop_reason or ""),
+                    int(retry_attempts), str(fallback_from or ""),
+                    str(budget_remaining_json or "{}"), now,
+                ),
+            )
+            return turn_id
 
     def record_audit(
         self,

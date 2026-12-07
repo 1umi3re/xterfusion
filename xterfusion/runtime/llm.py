@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+import contextvars
 from dataclasses import dataclass, field
 import json
 import os
@@ -15,6 +16,233 @@ import urllib.parse
 import urllib.request
 
 from xterfusion.models import ModelTier
+
+
+# --------------------------------------------------------------------------- errors
+class LLMError(RuntimeError):
+    """Base class for LLM transport errors (kept a RuntimeError for compatibility)."""
+
+
+class LLMTransientError(LLMError):
+    """Retryable network/transport failure (SSL EOF, reset, timeout, 429/5xx)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after_sec: float | None = None,
+        status_code: int | None = None,
+        error_class: str = "transient",
+    ) -> None:
+        super().__init__(message)
+        self.retry_after_sec = retry_after_sec
+        self.status_code = status_code
+        self.error_class = error_class
+
+
+class LLMTerminalError(LLMError):
+    """Non-retryable failure (auth/4xx, malformed body, unconfigured profile)."""
+
+
+@dataclass(frozen=True)
+class LLMRetryPolicy:
+    """Bounded same-session retry policy for transient LLM transport failures."""
+
+    max_attempts: int = 3
+    base_delay_sec: float = 1.0
+    max_delay_sec: float = 8.0
+    jitter_ratio: float = 0.0
+
+    def delay_for(
+        self, attempt: int, retry_after_sec: float | None = None
+    ) -> float:
+        if retry_after_sec is not None and float(retry_after_sec) > 0:
+            return min(float(retry_after_sec), float(self.max_delay_sec))
+        delay = float(self.base_delay_sec) * (2 ** max(0, int(attempt)))
+        return max(0.0, min(float(self.max_delay_sec), delay))
+
+
+def default_llm_retry_policy() -> LLMRetryPolicy:
+    def _int_env(name: str, default: int) -> int:
+        try:
+            return max(1, int(os.environ.get(name, str(default))))
+        except (TypeError, ValueError):
+            return default
+
+    def _float_env(name: str, default: float) -> float:
+        try:
+            return max(0.0, float(os.environ.get(name, str(default))))
+        except (TypeError, ValueError):
+            return default
+
+    return LLMRetryPolicy(
+        max_attempts=_int_env("XF_LLM_MAX_ATTEMPTS", 4),
+        base_delay_sec=_float_env("XF_LLM_RETRY_BASE_DELAY_SEC", 2.0),
+        max_delay_sec=_float_env("XF_LLM_RETRY_MAX_DELAY_SEC", 25.0),
+    )
+
+
+_RETRYABLE_HTTP_STATUS = {408, 425, 429, 500, 502, 503, 504}
+_TERMINAL_HTTP_STATUS = {400, 401, 404, 405, 409, 410, 413, 415, 422}
+_AUTH_TERMINAL_MARKERS = (
+    "invalid_api_key",
+    "incorrect api key",
+    "invalid api key",
+    "authentication_error",
+    "unauthorized",
+    "invalid token",
+    "expired token",
+    "account_deactivated",
+    "insufficient_quota",
+)
+
+
+def _retry_after_seconds(exc: "urllib.error.HTTPError") -> float | None:
+    try:
+        raw = exc.headers.get("Retry-After") if exc.headers else None
+        return float(raw) if raw else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def classify_transport_error(exc: BaseException, *, url: str = "", timeout_sec: float = 0.0) -> LLMError:
+    """Map a stdlib transport exception to a retryable/terminal LLM error."""
+    netloc = urllib.parse.urlsplit(url).netloc if url else ""
+    prefix = f"LLM connection failed to {netloc}" if netloc else "LLM connection failed"
+    if isinstance(exc, urllib.error.HTTPError):
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:600]
+        except Exception:
+            pass
+        message = f"LLM HTTP {exc.code} from {netloc}: {detail or exc.reason}"
+        if exc.code in _RETRYABLE_HTTP_STATUS:
+            return LLMTransientError(
+                message,
+                retry_after_sec=_retry_after_seconds(exc),
+                status_code=exc.code,
+                error_class=f"http_{exc.code}",
+            )
+        if exc.code == 403:
+            lowered_detail = (detail or "").lower()
+            if not any(m in lowered_detail for m in _AUTH_TERMINAL_MARKERS):
+                return LLMTransientError(
+                    message,
+                    retry_after_sec=_retry_after_seconds(exc),
+                    status_code=403,
+                    error_class="http_403_transient",
+                )
+        return LLMTerminalError(message)
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        text = str(reason)
+        lowered = text.lower()
+        transient_markers = (
+            "ssl",
+            "eof",
+            "remote end closed",
+            "connection reset",
+            "connection aborted",
+            "connection refused",
+            "timed out",
+            "timeout",
+            "name or service not known",
+            "temporary failure",
+        )
+        if isinstance(reason, (TimeoutError, ConnectionResetError, ConnectionRefusedError)) or any(
+            marker in lowered for marker in transient_markers
+        ):
+            return LLMTransientError(f"{prefix}: {reason}", error_class="urllib_transient")
+        return LLMTerminalError(f"{prefix}: {reason}")
+    if isinstance(exc, (TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+        return LLMTransientError(f"{prefix}: {type(exc).__name__}: {exc}", error_class="socket")
+    if isinstance(exc, LLMError):
+        return exc
+    return LLMTerminalError(f"{prefix}: {type(exc).__name__}: {exc}")
+
+
+def run_with_retry(
+    operation,
+    *,
+    policy: LLMRetryPolicy | None = None,
+    sleeper=None,
+    budget_context: Any = None,
+    actor: str = "",
+) -> Any:
+    """Run ``operation`` with bounded backoff on LLMTransientError."""
+    policy = policy or default_llm_retry_policy()
+    sleeper = sleeper or time.sleep
+    last: LLMTransientError | None = None
+    for attempt in range(max(1, int(policy.max_attempts))):
+        try:
+            return operation()
+        except LLMTransientError as exc:
+            last = exc
+            if attempt >= policy.max_attempts - 1:
+                raise
+            delay = policy.delay_for(attempt, exc.retry_after_sec)
+            if budget_context is not None:
+                try:
+                    allowed, _reason = budget_context.llm_retry_allowed(delay_sec=delay)
+                except Exception:
+                    allowed = True
+                if not allowed:
+                    raise
+                try:
+                    budget_context.record_retry(
+                        kind="llm", error_class=exc.error_class, actor=actor
+                    )
+                except Exception:
+                    pass
+            if delay > 0:
+                sleeper(delay)
+    if last is not None:
+        raise last
+    raise LLMTerminalError("LLM retry loop exhausted without a result.")
+
+
+_LLM_RETRY_CONTEXT: contextvars.ContextVar[Any] = contextvars.ContextVar(
+    "llm_retry_context", default=None
+)
+
+
+def fetch_json_with_retry(
+    req: "urllib.request.Request",
+    *,
+    timeout_sec: float,
+    policy: "LLMRetryPolicy | None" = None,
+    sleeper=None,
+    opener=None,
+    actor: str = "",
+) -> dict[str, Any]:
+    """Open + decode a JSON HTTP response with classification and bounded retry."""
+    budget_context = _LLM_RETRY_CONTEXT.get()
+
+    def _attempt() -> dict[str, Any]:
+        try:
+            if opener is not None:
+                with opener.open(req, timeout=timeout_sec) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+            else:
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+        except Exception as exc:  # noqa: BLE001 - re-raised as classified LLMError
+            raise classify_transport_error(exc, url=req.full_url, timeout_sec=timeout_sec) from exc
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise LLMTerminalError(f"LLM returned non-JSON body: {raw[:300]}") from exc
+        if not isinstance(parsed, dict):
+            raise LLMTerminalError(f"LLM returned unexpected body: {raw[:300]}")
+        return parsed
+
+    return run_with_retry(
+        _attempt,
+        policy=policy,
+        sleeper=sleeper,
+        budget_context=budget_context,
+        actor=actor,
+    )
 
 
 PROVIDER_FORMAT_OPENAI = "openai"
@@ -108,6 +336,8 @@ class LLMProvider:
         system_prompt: str,
         user_payload: dict[str, Any],
         tier: ModelTier = ModelTier.STANDARD,
+        *,
+        budget_context: Any = None,
     ) -> LLMResponse:
         raise NotImplementedError
 
@@ -117,6 +347,8 @@ class LLMProvider:
         system_prompt: str,
         messages: list[dict[str, str]],
         tier: ModelTier = ModelTier.STANDARD,
+        *,
+        budget_context: Any = None,
     ) -> LLMResponse:
         """Natural-language conversation turn (used by the Web Console chat tab)."""
         raise NotImplementedError
@@ -137,9 +369,13 @@ class OpenAICompatibleProvider(LLMProvider):
         api_key: str | None = None,
         tier_models: dict[ModelTier, str] | None = None,
         timeout_sec: float = 30.0,
+        retry_policy: LLMRetryPolicy | None = None,
+        sleeper=None,
     ) -> None:
         self.api_base = (api_base or os.environ.get("XTERFUSION_API_BASE", "")).rstrip("/")
         self.api_key = api_key or os.environ.get("XTERFUSION_API_KEY", "")
+        self.retry_policy = retry_policy or default_llm_retry_policy()
+        self.sleeper = sleeper or time.sleep
         self.tier_models = tier_models or {
             ModelTier.FAST: os.environ.get("XTERFUSION_MODEL_FAST", "gpt-4o-mini"),
             ModelTier.STANDARD: os.environ.get("XTERFUSION_MODEL_STANDARD", "gpt-4o"),
@@ -156,9 +392,12 @@ class OpenAICompatibleProvider(LLMProvider):
         system_prompt: str,
         user_payload: dict[str, Any],
         tier: ModelTier = ModelTier.STANDARD,
+        *,
+        budget_context: Any = None,
     ) -> LLMResponse:
+        _LLM_RETRY_CONTEXT.set(budget_context)
         if not self.is_configured():
-            raise RuntimeError(
+            raise LLMTerminalError(
                 "OpenAICompatibleProvider requires XTERFUSION_API_BASE and XTERFUSION_API_KEY."
             )
         model = self.tier_models[tier]
@@ -181,8 +420,13 @@ class OpenAICompatibleProvider(LLMProvider):
             method="POST",
         )
         t0 = time.monotonic()
-        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = fetch_json_with_retry(
+            req,
+            timeout_sec=self.timeout_sec,
+            policy=getattr(self, "retry_policy", None),
+            sleeper=getattr(self, "sleeper", None),
+            actor=f"env:{self.__class__.__name__}",
+        )
         elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
         content = data["choices"][0]["message"]["content"]
         usage = data.get("usage", {})
@@ -211,9 +455,12 @@ class OpenAICompatibleProvider(LLMProvider):
         system_prompt: str,
         messages: list[dict[str, str]],
         tier: ModelTier = ModelTier.STANDARD,
+        *,
+        budget_context: Any = None,
     ) -> LLMResponse:
+        _LLM_RETRY_CONTEXT.set(budget_context)
         if not self.is_configured():
-            raise RuntimeError(
+            raise LLMTerminalError(
                 "OpenAICompatibleProvider requires XTERFUSION_API_BASE and XTERFUSION_API_KEY."
             )
         model = self.tier_models[tier]
@@ -236,8 +483,13 @@ class OpenAICompatibleProvider(LLMProvider):
             method="POST",
         )
         t0 = time.monotonic()
-        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = fetch_json_with_retry(
+            req,
+            timeout_sec=self.timeout_sec,
+            policy=getattr(self, "retry_policy", None),
+            sleeper=getattr(self, "sleeper", None),
+            actor=f"env:{self.__class__.__name__}",
+        )
         elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
         message = (data.get("choices") or [{}])[0].get("message") or {}
         content = str(message.get("content") or "")
@@ -295,9 +547,12 @@ class AnthropicProvider(LLMProvider):
         system_prompt: str,
         user_payload: dict[str, Any],
         tier: ModelTier = ModelTier.STANDARD,
+        *,
+        budget_context: Any = None,
     ) -> LLMResponse:
+        _LLM_RETRY_CONTEXT.set(budget_context)
         if not self.is_configured():
-            raise RuntimeError("AnthropicProvider requires ANTHROPIC_API_KEY.")
+            raise LLMTerminalError("AnthropicProvider requires ANTHROPIC_API_KEY.")
         model = self.tier_models[tier]
         body = {
             "model": model,
@@ -319,8 +574,13 @@ class AnthropicProvider(LLMProvider):
             method="POST",
         )
         t0 = time.monotonic()
-        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = fetch_json_with_retry(
+            req,
+            timeout_sec=self.timeout_sec,
+            policy=getattr(self, "retry_policy", None),
+            sleeper=getattr(self, "sleeper", None),
+            actor=f"env:{self.__class__.__name__}",
+        )
         elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
         blocks = data.get("content", [])
         text_parts = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
@@ -351,9 +611,12 @@ class AnthropicProvider(LLMProvider):
         system_prompt: str,
         messages: list[dict[str, str]],
         tier: ModelTier = ModelTier.STANDARD,
+        *,
+        budget_context: Any = None,
     ) -> LLMResponse:
+        _LLM_RETRY_CONTEXT.set(budget_context)
         if not self.is_configured():
-            raise RuntimeError("AnthropicProvider requires ANTHROPIC_API_KEY.")
+            raise LLMTerminalError("AnthropicProvider requires ANTHROPIC_API_KEY.")
         model = self.tier_models[tier]
         body = {
             "model": model,
@@ -379,8 +642,13 @@ class AnthropicProvider(LLMProvider):
             method="POST",
         )
         t0 = time.monotonic()
-        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = fetch_json_with_retry(
+            req,
+            timeout_sec=self.timeout_sec,
+            policy=getattr(self, "retry_policy", None),
+            sleeper=getattr(self, "sleeper", None),
+            actor=f"env:{self.__class__.__name__}",
+        )
         elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
         text_parts = [
             str(b.get("text") or "")
@@ -426,6 +694,8 @@ class DeterministicRuleProvider(LLMProvider):
         system_prompt: str,
         user_payload: dict[str, Any],
         tier: ModelTier = ModelTier.STANDARD,
+        *,
+        budget_context: Any = None,
     ) -> LLMResponse:
         if role == "goal_agent":
             out = self._goal_response(user_payload)
@@ -661,6 +931,8 @@ class DeterministicRuleProvider(LLMProvider):
         system_prompt: str,
         messages: list[dict[str, str]],
         tier: ModelTier = ModelTier.STANDARD,
+        *,
+        budget_context: Any = None,
     ) -> LLMResponse:
         last_user = ""
         for message in reversed(messages):
@@ -713,7 +985,11 @@ class ProfileLLMProvider(LLMProvider):
         *,
         key_source: str = "profile",
         timeout_sec: float = 90.0,
+        retry_policy: LLMRetryPolicy | None = None,
+        sleeper=None,
     ) -> None:
+        self.retry_policy = retry_policy or default_llm_retry_policy()
+        self.sleeper = sleeper or time.sleep
         self.profile = dict(profile or {})
         self.profile_id = str(self.profile.get("profile_id") or "")
         self.profile_name = str(self.profile.get("name") or self.profile_id or "LLM Profile")
@@ -740,10 +1016,25 @@ class ProfileLLMProvider(LLMProvider):
         self._last_call_mono = 0.0
         self._rpm_window: deque[float] = deque()
         self._opener = self._build_opener()
+        self.fallback_provider: LLMProvider | None = None
 
     # ------------------------------------------------------------------ setup
+    def _effective_thinking_effort(self, tier: ModelTier) -> str:
+        """Escalate reasoning effort for STANDARD/STRONG tiers while preserving configured floor."""
+        order = {"minimal": 0, "low": 1, "medium": 2, "high": 3}
+        base = self.thinking_effort if self.thinking_effort in order else "medium"
+        if tier == ModelTier.STRONG:
+            return "high"
+        if tier == ModelTier.STANDARD and order.get(base, 1) < order["medium"]:
+            return "medium"
+        return base
+
     def _build_opener(self) -> urllib.request.OpenerDirector | None:
         if not self.proxy_url:
+            # Always bypass ambient HTTP_PROXY/HTTPS_PROXY for loopback endpoints.
+            host = (urllib.parse.urlsplit(self.api_base).hostname or "").lower()
+            if host in ("127.0.0.1", "localhost", "::1"):
+                return urllib.request.build_opener(urllib.request.ProxyHandler({}))
             return None
         if self.proxy_url.lower().startswith("socks"):
             # stdlib urllib has no SOCKS support; surface it in describe() instead of
@@ -814,36 +1105,14 @@ class ProfileLLMProvider(LLMProvider):
     ) -> dict[str, Any]:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-        try:
-            opener = self._opener
-            if opener is not None:
-                with opener.open(req, timeout=self.timeout_sec) as resp:
-                    raw = resp.read().decode("utf-8", errors="replace")
-            else:
-                with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-                    raw = resp.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            detail = ""
-            try:
-                detail = exc.read().decode("utf-8", errors="replace")[:600]
-            except Exception:
-                pass
-            raise RuntimeError(
-                f"LLM HTTP {exc.code} from {urllib.parse.urlsplit(url).netloc}: {detail or exc.reason}"
-            ) from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(
-                f"LLM connection failed to {urllib.parse.urlsplit(url).netloc}: {exc.reason}"
-            ) from exc
-        except TimeoutError as exc:
-            raise RuntimeError(f"LLM request timed out after {self.timeout_sec:.0f}s.") from exc
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"LLM returned non-JSON body: {raw[:300]}") from exc
-        if not isinstance(parsed, dict):
-            raise RuntimeError(f"LLM returned unexpected body: {raw[:300]}")
-        return parsed
+        return fetch_json_with_retry(
+            req,
+            timeout_sec=self.timeout_sec,
+            policy=self.retry_policy,
+            sleeper=self.sleeper,
+            opener=self._opener,
+            actor=f"profile:{self.profile_id or self.profile_name}",
+        )
 
     @staticmethod
     def _default_headers() -> dict[str, str]:
@@ -873,18 +1142,28 @@ class ProfileLLMProvider(LLMProvider):
         system_prompt: str,
         user_payload: dict[str, Any],
         tier: ModelTier = ModelTier.STANDARD,
+        *,
+        budget_context: Any = None,
     ) -> LLMResponse:
+        _LLM_RETRY_CONTEXT.set(budget_context)
         if not self.is_configured():
-            raise RuntimeError(
+            raise LLMTerminalError(
                 f"LLM profile '{self.profile_name}' is not runnable "
                 "(missing API key, model id, or base URL)."
             )
         self._throttle()
-        if self.provider_format == PROVIDER_FORMAT_ANTHROPIC:
-            return self._complete_anthropic(role, system_prompt, user_payload, tier)
-        if self.provider_format == PROVIDER_FORMAT_OPENAI_RESPONSES:
-            return self._complete_openai_responses(role, system_prompt, user_payload, tier)
-        return self._complete_openai_chat(role, system_prompt, user_payload, tier)
+        try:
+            if self.provider_format == PROVIDER_FORMAT_ANTHROPIC:
+                return self._complete_anthropic(role, system_prompt, user_payload, tier)
+            if self.provider_format == PROVIDER_FORMAT_OPENAI_RESPONSES:
+                return self._complete_openai_responses(role, system_prompt, user_payload, tier)
+            return self._complete_openai_chat(role, system_prompt, user_payload, tier)
+        except LLMError:
+            if self.fallback_provider is not None:
+                return self.fallback_provider.complete_json(
+                    role, system_prompt, user_payload, tier=tier, budget_context=budget_context
+                )
+            raise
 
     def _complete_openai_chat(
         self,
@@ -912,7 +1191,7 @@ class ProfileLLMProvider(LLMProvider):
             body["max_tokens"] = int(max_tokens)
         if self.thinking_mode == "enabled":
             # Accepted by ZenMux / OpenAI o-series style endpoints; stripped on 400.
-            body["reasoning_effort"] = self.thinking_effort
+            body["reasoning_effort"] = self._effective_thinking_effort(tier)
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.api_key}",
@@ -962,7 +1241,7 @@ class ProfileLLMProvider(LLMProvider):
             "text": {"format": {"type": "json_object"}},
         }
         if self.thinking_mode == "enabled":
-            body["reasoning"] = {"effort": self.thinking_effort}
+            body["reasoning"] = {"effort": self._effective_thinking_effort(tier)}
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.api_key}",
@@ -1147,19 +1426,29 @@ class ProfileLLMProvider(LLMProvider):
         system_prompt: str,
         messages: list[dict[str, str]],
         tier: ModelTier = ModelTier.STANDARD,
+        *,
+        budget_context: Any = None,
     ) -> LLMResponse:
         """Real natural-language completion for the Web Console chat tab."""
+        _LLM_RETRY_CONTEXT.set(budget_context)
         if not self.is_configured():
-            raise RuntimeError(
+            raise LLMTerminalError(
                 f"LLM profile '{self.profile_name}' is not runnable "
                 "(missing API key, model id, or base URL)."
             )
         self._throttle()
-        if self.provider_format == PROVIDER_FORMAT_ANTHROPIC:
-            return self._complete_anthropic_text(system_prompt, messages, tier)
-        if self.provider_format == PROVIDER_FORMAT_OPENAI_RESPONSES:
-            return self._complete_openai_responses_text(system_prompt, messages, tier)
-        return self._complete_openai_chat_text(system_prompt, messages, tier)
+        try:
+            if self.provider_format == PROVIDER_FORMAT_ANTHROPIC:
+                return self._complete_anthropic_text(system_prompt, messages, tier)
+            if self.provider_format == PROVIDER_FORMAT_OPENAI_RESPONSES:
+                return self._complete_openai_responses_text(system_prompt, messages, tier)
+            return self._complete_openai_chat_text(system_prompt, messages, tier)
+        except LLMError:
+            if self.fallback_provider is not None:
+                return self.fallback_provider.complete_text(
+                    role, system_prompt, messages, tier=tier, budget_context=budget_context
+                )
+            raise
 
     def _complete_openai_chat_text(
         self,
@@ -1181,7 +1470,7 @@ class ProfileLLMProvider(LLMProvider):
             ],
         }
         if self.thinking_mode == "enabled":
-            body["reasoning_effort"] = self.thinking_effort
+            body["reasoning_effort"] = self._effective_thinking_effort(tier)
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.api_key}",
@@ -1231,7 +1520,7 @@ class ProfileLLMProvider(LLMProvider):
             ],
         }
         if self.thinking_mode == "enabled":
-            body["reasoning"] = {"effort": self.thinking_effort}
+            body["reasoning"] = {"effort": self._effective_thinking_effort(tier)}
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.api_key}",

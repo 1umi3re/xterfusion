@@ -45,6 +45,7 @@ class ControlPlane:
         raw_goal: str,
         scope: ScopePolicy,
         task_id: str | None = None,
+        budget_limits: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         tid = task_id or new_id("task")
         now = utc_now_iso()
@@ -65,6 +66,32 @@ class ControlPlane:
                     now,
                 ),
             )
+        if budget_limits:
+            try:
+                from xterfusion.control.budget import BudgetLimits
+
+                defaults = self.budget_manager.limits()
+                resolved = BudgetLimits(
+                    max_actions=int(budget_limits.get("max_actions", defaults.max_actions)),
+                    max_wall_time_sec=float(
+                        budget_limits.get("max_wall_time_sec", defaults.max_wall_time_sec)
+                    ),
+                    max_tokens_total=int(
+                        budget_limits.get("max_tokens_total", defaults.max_tokens_total)
+                    ),
+                    max_cost_usd=float(budget_limits.get("max_cost_usd", defaults.max_cost_usd)),
+                    max_llm_calls=int(
+                        budget_limits.get("max_llm_calls", defaults.max_llm_calls)
+                    ),
+                    max_transient_retries=int(
+                        budget_limits.get(
+                            "max_transient_retries", defaults.max_transient_retries
+                        )
+                    ),
+                )
+                self.budget_manager.ensure_task(tid, limits=resolved)
+            except Exception:
+                pass
         self.store.record_audit(
             task_id=tid,
             actor="control_plane",
@@ -262,6 +289,7 @@ class ControlPlane:
                 "evidence",
                 "worker_traces",
                 "budget_ledger",
+                "task_budgets",
                 "human_hints",
                 "collab_jobs",
                 "reconciliation_records",

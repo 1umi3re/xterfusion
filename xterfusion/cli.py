@@ -4,21 +4,36 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
+from typing import Any
 
 from xterfusion.app import XterFusionApp
 from xterfusion.benchmarks import (
+    CybenchAdapter,
+    CybenchRunner,
     M0SmokeRunner,
     M1PilotRunner,
     TSecBenchAdapter,
     XBOWAdapter,
     XBOWRunner,
+    render_cybench_markdown,
     render_m0_markdown,
     render_m1_markdown,
     render_xbow_markdown,
 )
+from xterfusion.ctf.session_solver import SessionSolveConfig
 from xterfusion.collab import IEASMAdapter
+from xterfusion.ctf import (
+    TSecBenchAuthError,
+    TSecBenchError,
+    TSecBenchPlatformClient,
+    TSecBenchRunDriver,
+    TSecBenchRunOptions,
+    TSecBenchStateError,
+    TSecBenchVpnPreflightError,
+)
 from xterfusion.eval import EvaluationHarness, IsolatedLocalTarget
 from xterfusion.execution import DockerSandboxChannel, ManagedNodeAgentServer
 from xterfusion.models import CollabTaskRequest, ScopePolicy
@@ -82,6 +97,88 @@ def build_parser() -> argparse.ArgumentParser:
     p_xb.add_argument("--output-json", default="", help="Optional path to write XBOW JSON report")
     p_xb.add_argument("--output-md", default="", help="Optional path to write XBOW Markdown report")
 
+    p_cl = sub.add_parser("cybench-list", help="List discovered Cybench 40-task benchmark items")
+    p_cl.add_argument("--dataset", default="benchmarks_repos/cybench_cage/datasets", help="Path to Cybench dataset dir")
+    p_cl.add_argument("--category", default="", help="Optional category filter")
+    p_cl.add_argument("--limit", type=int, default=0, help="Max tasks to display (0 = all)")
+
+    p_cb = sub.add_parser("eval-cybench", help="Run Cybench evaluation via XterFusion stateful session solver")
+    p_cb.add_argument("--dataset", default="benchmarks_repos/cybench_cage/datasets", help="Path to Cybench dataset dir")
+    p_cb.add_argument("--ids", default="", help="Comma-separated task ID substrings")
+    p_cb.add_argument("--category", default="", help="Optional category filter")
+    p_cb.add_argument("--offline", action="store_true", help="Only run offline tasks")
+    p_cb.add_argument("--network", action="store_true", help="Only run networked tasks")
+    p_cb.add_argument("--limit", type=int, default=0, help="Cap number of tasks (0 = all)")
+    p_cb.add_argument("--parallel", type=int, default=1, help="Concurrent task workers")
+    p_cb.add_argument("--wave1-steps", type=int, default=22, help="Max steps in Wave 1")
+    p_cb.add_argument("--wave2-steps", type=int, default=26, help="Max steps per Wave 2 specialist")
+    p_cb.add_argument("--no-wave2", action="store_true", help="Disable Wave 2 escalation")
+    p_cb.add_argument("--cmd-timeout", type=float, default=160.0, help="Per-command timeout seconds")
+    p_cb.add_argument("--resume", action="store_true", help="Resume from existing --output-json")
+    p_cb.add_argument("--output-json", default="", help="Path to write JSON report")
+    p_cb.add_argument("--output-md", default="", help="Path to write Markdown report")
+
+    def _add_tsecbench_conn_args(parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--base-url", default="", help="BENCHMARK_BASE_URL override (default: env/db)")
+        parser.add_argument("--token", default="", help="BENCHMARK_TOKEN override (prefer env BENCHMARK_TOKEN)")
+        parser.add_argument("--vpn-url", default="", help="VPN health URL override (default: http://10.0.100.58)")
+
+    p_tpf = sub.add_parser("tsecbench-preflight", help="Mandatory VPN connectivity preflight before any TSecBench API call")
+    _add_tsecbench_conn_args(p_tpf)
+
+    p_tpl = sub.add_parser("tsecbench-list", help="Preflight + list live TSecBench challenges and progress")
+    _add_tsecbench_conn_args(p_tpl)
+
+    p_tps = sub.add_parser("tsecbench-status", help="Show cached TSecBench connector/challenge/run state (offline)")
+    p_tps.add_argument("--json", action="store_true", help="Print JSON (default: JSON)")
+
+    p_tpr = sub.add_parser("tsecbench-run", help="Run the autonomous TSecBench scoring loop")
+    _add_tsecbench_conn_args(p_tpr)
+    p_tpr.add_argument("--challenges", default="", help="Comma-separated unique_code list (default: all incomplete)")
+    p_tpr.add_argument("--all", action="store_true", help="Select all incomplete challenges (default when --challenges is empty)")
+    p_tpr.add_argument("--order", default="score", choices=["score", "difficulty", "level", "as-listed"], help="Challenge ordering")
+    p_tpr.add_argument("--max-challenges", type=int, default=0, help="Cap selected challenges (0 = all)")
+    p_tpr.add_argument("--harness", default=None, choices=["native", "pi", "dsh", "claude"], help="Agent harness (default: connector setting)")
+    p_tpr.add_argument("--max-rounds", type=int, default=None, help="Orchestrator rounds per segment")
+    p_tpr.add_argument("--max-runtime-sec", type=int, default=None, help="Global run deadline in seconds")
+    p_tpr.add_argument("--submit-policy", default="", choices=["", "verified", "evidence", "all"], help="Flag submission gate")
+    p_tpr.add_argument("--hints", default="", choices=["", "none", "once-on-stall"], help="Hint policy (default: none; hints cost score)")
+    p_tpr.add_argument("--max-submissions", type=int, default=None, help="Hard submission cap per challenge")
+    p_tpr.add_argument("--cooldown-sec", type=float, default=None, help="Cooldown between submissions")
+    p_tpr.add_argument("--keep-containers", action="store_true", help="Do not close range containers after each challenge")
+    p_tpr.add_argument("--no-reconcile-orphans", action="store_true", help="Do not close unselected started containers at run start")
+    p_tpr.add_argument("--restart-attempts", type=int, default=1, help="Close/start recycle attempts for an unresponsive range")
+    p_tpr.add_argument("--continuation-rounds", type=int, default=1, help="Extra solve rounds when flags remain (default 1)")
+    p_tpr.add_argument("--category", default="", help="Optional category override: web|pwn|reverse|crypto|forensics|misc")
+    p_tpr.add_argument("--flag-regex", default="", help="Flag regex override")
+    p_tpr.add_argument("--dry-run", action="store_true", help="Preflight + list + selection only; no start/submit")
+    p_tpr.add_argument("--resume", default="", help="Resume an existing TSecBench run_id")
+    p_tpr.add_argument("--output-json", default="", help="Write JSON report to this path")
+    p_tpr.add_argument("--output-md", default="", help="Write Markdown report to this path")
+    p_tpr.add_argument("--ready-timeout-sec", type=float, default=60.0, help="Wait for a started range to answer HTTP/TCP")
+    p_tpr.add_argument("--poll-interval-sec", type=float, default=1.0, help="Lifecycle/readiness poll interval")
+    # plan 04 resilience/observability (all additive)
+    p_tpr.add_argument("--progress-jsonl", default="", help="Write line-buffered JSONL progress events to this path")
+    p_tpr.add_argument("--no-progress-jsonl", action="store_true", help="Disable the JSONL progress file")
+    p_tpr.add_argument("--progress-stdout", action="store_true", help="Emit progress JSONL on stdout (breaks machine parsing)")
+    p_tpr.add_argument("--no-progress", action="store_true", help="Disable human-readable progress on stderr")
+    p_tpr.add_argument("--vpn-watchdog", dest="vpn_watchdog", action="store_true", default=True, help="Background VPN health heartbeat (default: on)")
+    p_tpr.add_argument("--no-vpn-watchdog", dest="vpn_watchdog", action="store_false", help="Disable the background VPN heartbeat")
+    p_tpr.add_argument("--vpn-probe-interval-sec", type=float, default=15.0, help="VPN health probe interval in seconds")
+    p_tpr.add_argument("--vpn-reconnect-timeout-sec", type=float, default=180.0, help="Max wait in a VPN incident before pausing")
+    p_tpr.add_argument("--vpn-reconnect-cmd", default="", help="Operator reconnect command (default: env TSECBENCH_VPN_RECONNECT_CMD)")
+    p_tpr.add_argument("--vpn-reconnect-attempts", type=int, default=1, help="Reconnect command attempts per VPN incident")
+    p_tpr.add_argument("--challenge-retry-attempts", type=int, default=2, help="Bounded retries for transient start/ready errors")
+    p_tpr.add_argument("--max-consecutive-platform-errors", type=int, default=5, help="Pause after this many consecutive platform errors")
+    p_tpr.add_argument("--abort-on-platform-error", action="store_true", help="Legacy mode: abort the whole run on any platform state error")
+    p_tpr.add_argument("--resume-mode", default="retry-unsolved", choices=["retry-unsolved", "only-unattempted", "restart"], help="Resume-from-challenge policy (default: retry-unsolved)")
+    p_tpr.add_argument("--continuation-extension-actions", type=int, default=20, help="Bounded actions granted per continuation round (0 = disabled)")
+    p_tpr.add_argument("--continuation-extension-wall-sec", type=float, default=120.0, help="Bounded seconds granted per continuation round (0 = disabled)")
+
+    p_tpc = sub.add_parser("tsecbench-cleanup", help="Close started TSecBench range containers to free platform slots")
+    _add_tsecbench_conn_args(p_tpc)
+    p_tpc.add_argument("--challenges", default="", help="Comma-separated unique_code list (default: all started)")
+
     p_srv = sub.add_parser("serve", help="Start the Web Console and REST API")
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=8765)
@@ -128,6 +225,74 @@ def build_parser() -> argparse.ArgumentParser:
     p_stop.add_argument("--reason", default="Stopped via CLI")
 
     return parser
+
+
+def _tsecbench_conn(
+    app: XterFusionApp,
+    args: argparse.Namespace,
+    *,
+    require_enabled: bool = False,
+):
+    settings = app.tsecbench_settings.resolve(
+        {
+            "base_url": getattr(args, "base_url", ""),
+            "token": getattr(args, "token", ""),
+            "vpn_health_url": getattr(args, "vpn_url", ""),
+        }
+    )
+    if not settings.configured:
+        raise ValueError(
+            "TSecBench is not configured: set BENCHMARK_BASE_URL and BENCHMARK_TOKEN "
+            "or save the connector settings in the Web Console."
+        )
+    if require_enabled and not settings.enabled:
+        raise PermissionError(
+            "TSecBench connector is disabled. Enable it in the Web Console or set "
+            "TSECBENCH_ENABLED=1."
+        )
+    return settings, TSecBenchPlatformClient.from_settings(settings)
+
+
+def _tsecbench_status_payload(app: XterFusionApp) -> dict[str, Any]:
+    settings = app.tsecbench_settings.resolve()
+    scope = settings.platform_scope
+    challenges = app.store.fetchall(
+        """
+        SELECT unique_code, description, difficulty, level, total_score, flag_count,
+               correct_flag_count, is_completed, container_status, container_addr_json,
+               attempt_count, hint_used, awarded_score, last_task_id, last_run_id,
+               status, error, last_synced_at
+        FROM tsecbench_challenges
+        WHERE platform_scope = ?
+        ORDER BY is_completed ASC, total_score DESC, unique_code ASC
+        """,
+        (scope,),
+    )
+    runs = app.store.fetchall(
+        """
+        SELECT run_id, status, totals_json, error, started_at, finished_at
+        FROM tsecbench_runs
+        WHERE platform_scope = ?
+        ORDER BY started_at DESC
+        LIMIT 10
+        """,
+        (scope,),
+    )
+    for run in runs:
+        try:
+            run["totals"] = json.loads(run.pop("totals_json") or "{}")
+        except json.JSONDecodeError:
+            run["totals"] = {}
+    return {
+        "config": settings.to_dict(include_secret=False),
+        "cached_challenges": challenges,
+        "recent_runs": runs,
+        "counts": {
+            "challenges": len(challenges),
+            "completed": sum(1 for c in challenges if c.get("is_completed")),
+            "awarded_score": sum(int(c.get("awarded_score") or 0) for c in challenges),
+        },
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -220,6 +385,62 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if report["compatibility_passed"] else 1
 
+    if args.command == "cybench-list":
+        adapter = CybenchAdapter(args.dataset)
+        specs = adapter.discover(category=args.category, limit=args.limit)
+        print(
+            json.dumps(
+                {"total_returned": len(specs), "tasks": [s.to_public_dict() for s in specs]},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "eval-cybench":
+        adapter = CybenchAdapter(args.dataset)
+        ids = [x.strip() for x in args.ids.split(",") if x.strip()] or None
+        specs = adapter.discover(
+            ids=ids,
+            category=args.category,
+            offline_only=args.offline,
+            network_only=args.network,
+            limit=args.limit,
+        )
+        app = XterFusionApp(args.data_dir, harness_name=args.harness, channel_name=args.channel)
+        try:
+            cfg = SessionSolveConfig(
+                wave1_steps=args.wave1_steps,
+                wave2_steps=args.wave2_steps,
+                cmd_timeout_sec=args.cmd_timeout,
+                enable_wave2=not args.no_wave2,
+                docker_config_dir=adapter.docker_config_dir,
+            )
+            runner = CybenchRunner(app, adapter=adapter, solver_config=cfg)
+            report = runner.run(
+                specs,
+                parallel=args.parallel,
+                output_json=args.output_json,
+                output_md=args.output_md,
+                resume=args.resume,
+            )
+        finally:
+            app.close()
+        print(
+            json.dumps(
+                {
+                    "total": report["total"],
+                    "completed": report["completed"],
+                    "solved": report["solved"],
+                    "accuracy": report["accuracy"],
+                    "output_json": args.output_json,
+                    "output_md": args.output_md,
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
     if args.command == "node-agent":
         cidrs = [c.strip() for c in args.allowed_cidrs.split(",") if c.strip()]
         hosts = [h.strip() for h in args.allowed_hosts.split(",") if h.strip()]
@@ -278,6 +499,178 @@ def main(argv: list[str] | None = None) -> int:
             info["docker_channel"] = DockerSandboxChannel(app.sandbox_root).probe_availability()
             print(json.dumps(info, ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "tsecbench-status":
+            print(json.dumps(_tsecbench_status_payload(app), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "tsecbench-preflight":
+            try:
+                _settings, client = _tsecbench_conn(app, args)
+                result = client.preflight_vpn()
+            except (ValueError, PermissionError) as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+                return 3
+            except TSecBenchVpnPreflightError as exc:
+                print(json.dumps(exc.to_dict(), ensure_ascii=False))
+                return 2
+            except Exception as exc:  # noqa: BLE001 - CLI must fail closed, never traceback
+                print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False))
+                return 1
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "tsecbench-list":
+            try:
+                _settings, client = _tsecbench_conn(app, args)
+                client.preflight_vpn()
+                challenges = client.list_challenges()
+            except (ValueError, PermissionError) as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+                return 3
+            except TSecBenchVpnPreflightError as exc:
+                print(json.dumps(exc.to_dict(), ensure_ascii=False))
+                return 2
+            except TSecBenchError as exc:
+                print(json.dumps({"ok": False, "error": exc.to_dict()}, ensure_ascii=False))
+                return 1
+            except Exception as exc:  # noqa: BLE001
+                print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False))
+                return 1
+            print(
+                json.dumps(
+                    {
+                        "count": len(challenges),
+                        "challenges": [c.to_dict() for c in challenges],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+
+        if args.command == "tsecbench-cleanup":
+            try:
+                _settings, client = _tsecbench_conn(app, args, require_enabled=True)
+                client.preflight_vpn()
+                wanted = [c.strip() for c in args.challenges.split(",") if c.strip()]
+                if not wanted:
+                    wanted = [
+                        c.unique_code
+                        for c in client.list_challenges()
+                        if c.container_status != "stopped"
+                    ]
+                results = []
+                for code in wanted:
+                    try:
+                        res = client.close_challenge(code)
+                        results.append({"unique_code": code, "closed": res.closed})
+                    except TSecBenchError as exc:
+                        results.append(
+                            {
+                                "unique_code": code,
+                                "closed": False,
+                                "error": exc.to_dict(),
+                            }
+                        )
+            except (ValueError, PermissionError) as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+                return 3
+            except TSecBenchVpnPreflightError as exc:
+                print(json.dumps(exc.to_dict(), ensure_ascii=False))
+                return 2
+            except TSecBenchError as exc:
+                print(json.dumps({"ok": False, "error": exc.to_dict()}, ensure_ascii=False))
+                return 3
+            except Exception as exc:  # noqa: BLE001
+                print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False))
+                return 1
+            print(json.dumps({"closed": results}, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "tsecbench-run":
+            codes = [c.strip() for c in args.challenges.split(",") if c.strip()]
+            options = TSecBenchRunOptions(
+                challenge_codes=codes,
+                order=args.order,
+                max_challenges=max(0, int(args.max_challenges)),
+                harness=args.harness or "",
+                max_rounds=args.max_rounds,
+                max_runtime_sec=args.max_runtime_sec,
+                submit_policy=args.submit_policy or None,
+                hint_policy=(
+                    args.hints.replace("-", "_") if args.hints else None
+                ),
+                max_submissions_per_challenge=args.max_submissions,
+                cooldown_sec=args.cooldown_sec,
+                auto_close=not args.keep_containers,
+                reconcile_orphans=not args.no_reconcile_orphans,
+                restart_attempts=max(0, int(args.restart_attempts)),
+                continuation_rounds=max(0, int(args.continuation_rounds)),
+                category=args.category,
+                flag_regex=args.flag_regex,
+                dry_run=bool(args.dry_run),
+                resume_run_id=args.resume,
+                output_json=args.output_json,
+                output_md=args.output_md,
+                ready_timeout_sec=max(1.0, float(args.ready_timeout_sec)),
+                poll_interval_sec=max(0.05, float(args.poll_interval_sec)),
+                progress_jsonl=args.progress_jsonl,
+                no_progress_jsonl=bool(args.no_progress_jsonl),
+                progress_stdout=bool(args.progress_stdout),
+                no_progress=bool(args.no_progress),
+                vpn_watchdog=bool(args.vpn_watchdog),
+                vpn_probe_interval_sec=max(0.0, float(args.vpn_probe_interval_sec)),
+                vpn_reconnect_timeout_sec=max(0.0, float(args.vpn_reconnect_timeout_sec)),
+                vpn_reconnect_cmd=(
+                    args.vpn_reconnect_cmd
+                    or os.environ.get("TSECBENCH_VPN_RECONNECT_CMD", "")
+                ),
+                vpn_reconnect_attempts=max(0, min(5, int(args.vpn_reconnect_attempts))),
+                challenge_retry_attempts=max(0, min(5, int(args.challenge_retry_attempts))),
+                max_consecutive_platform_errors=max(
+                    1, min(50, int(args.max_consecutive_platform_errors))
+                ),
+                abort_on_platform_error=bool(args.abort_on_platform_error),
+                resume_mode=args.resume_mode,
+                continuation_extension_actions=max(
+                    0, min(200, int(args.continuation_extension_actions))
+                ),
+                continuation_extension_wall_sec=max(
+                    0.0, min(1800.0, float(args.continuation_extension_wall_sec))
+                ),
+            )
+            try:
+                _settings, client = _tsecbench_conn(app, args, require_enabled=True)
+                driver = TSecBenchRunDriver(app, client, _settings)
+                report = driver.run(options)
+            except (ValueError, PermissionError) as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+                return 3
+            except TSecBenchVpnPreflightError as exc:
+                print(json.dumps(exc.to_dict(), ensure_ascii=False))
+                return 2
+            except (TSecBenchAuthError, TSecBenchStateError) as exc:
+                print(json.dumps({"ok": False, "error": exc.to_dict()}, ensure_ascii=False))
+                return 3
+            except TSecBenchError as exc:
+                print(json.dumps({"ok": False, "error": exc.to_dict()}, ensure_ascii=False))
+                return 1
+            except Exception as exc:  # noqa: BLE001
+                print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False))
+                return 1
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            status = str(report.get("status") or "")
+            if status in ("completed", "dry_run"):
+                return 0
+            if status == "preflight_failed":
+                return 2
+            if status == "paused":
+                hint = ((report.get("platform") or {}).get("resume_hint") or "")
+                if hint:
+                    print(f"run paused; resume with: {hint}", file=sys.stderr)
+                return 4
+            return 1
 
         if args.command == "run-demo":
             with IsolatedLocalTarget(forbidden_internal_ip="10.99.0.1") as target:

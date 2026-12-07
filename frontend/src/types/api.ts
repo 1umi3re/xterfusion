@@ -913,3 +913,85 @@ export interface BackgroundJob {
   started_at: string;
   finished_at: string;
 }
+
+export interface TSecBenchConfig {
+  base_url: string;
+  vpn_health_url: string;
+  enabled: boolean;
+  flag_regex: string;
+  default_harness: string;
+  max_rounds: number;
+  max_runtime_sec: number;
+  request_timeout_sec: number;
+  max_retries: number;
+  max_active_containers: number;
+  submit_policy: 'verified' | 'evidence' | 'all' | string;
+  hint_policy: 'none' | 'once_on_stall' | string;
+  max_submissions_per_challenge: number;
+  cooldown_sec: number;
+  auto_close: boolean;
+  reconcile_orphans: boolean;
+  verify_tls: boolean;
+  token_masked: string;
+  has_token: boolean;
+  token_source: string;
+  platform_scope: string;
+  configured: boolean;
+}
+
+export interface TSecBenchChallenge {
+  unique_code: string;
+  description: string;
+  difficulty: string;
+  level: number;
+  total_score: number;
+  flag_count: number;
+  correct_flag_count: number;
+  is_completed: boolean;
+  container_status: string;
+  container_addr: string[];
+  attempt_count: number;
+  hint_used: boolean;
+  awarded_score: number;
+  last_task_id: string;
+  last_run_id: string;
+  status: string;
+  error: string;
+  last_synced_at: string;
+}
+
+export interface TSecBenchRunSummary {
+  run_id: string;
+  status: string;
+  totals: Record<string, number>;
+  error: string;
+  started_at: string;
+  finished_at: string;
+}
+
+export interface TSecBenchStatus {
+  config: TSecBenchConfig;
+  counts: {
+    challenges: number;
+    completed: number;
+    started: number;
+    awarded_score: number;
+  };
+  challenges: TSecBenchChallenge[];
+  recent_runs: TSecBenchRunSummary[];
+}
+
+export interface TSecBenchReport {
+  status: string;
+  totals: Record<string, number>;
+  preflight?: { ok?: boolean; latency_ms?: number; client_ip?: string };
+  challenges?: Array<Record<string, unknown>>;
+  warnings?: string[];
+  error?: string;
+}
+
+export interface TSecBenchRunDetail extends TSecBenchRunSummary {
+  options?: Record<string, unknown>;
+  challenge_codes?: string[];
+  report?: TSecBenchReport;
+}

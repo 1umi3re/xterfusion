@@ -13,6 +13,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from xterfusion.harnesses.model_binding import HarnessModelBinding
 from xterfusion.models import utc_now_iso
 from xterfusion.runtime.llm import (
     AnthropicProvider,
@@ -78,6 +79,18 @@ class LLMRuntimeManager:
         )
         return rows[0] if rows else None
 
+    def harness_binding(self) -> HarnessModelBinding | None:
+        """Resolve the active profile into the unified harness binding.
+
+        External harnesses must use this instead of reading ``.pi_zenmux_key``
+        or hard-coding their own provider/model/limits.
+        """
+        row = self.active_profile()
+        if not row:
+            return None
+        key, key_source = self.resolve_secret(row)
+        return HarnessModelBinding.from_profile_row(row, key, key_source)
+
     # --------------------------------------------------------------- secrets
     @staticmethod
     def resolve_secret(row: dict[str, Any]) -> tuple[str, str]:
@@ -107,7 +120,7 @@ class LLMRuntimeManager:
 
     # -------------------------------------------------------------- provider
     def build_for_profile(
-        self, row: dict[str, Any], timeout_sec: float = 90.0
+        self, row: dict[str, Any], timeout_sec: float = 210.0
     ) -> tuple[ProfileLLMProvider, dict[str, Any]]:
         key, key_source = self.resolve_secret(row)
         provider = ProfileLLMProvider(row, key, key_source=key_source, timeout_sec=timeout_sec)
@@ -191,6 +204,22 @@ class LLMRuntimeManager:
                         + f" 已回退到 {fallback_binding['source']}。"
                     )
                     provider, binding = fallback_provider, fallback_binding
+                else:
+                    # Attach a secondary configured profile as automatic transport failover
+                    # (skip loopback mock profiles used by unit tests).
+                    active_id = str(active.get("profile_id") or "")
+                    active_url = str(active.get("base_url") or "")
+                    if "127.0.0.1" not in active_url and "localhost" not in active_url:
+                        for row in self.list_profiles():
+                            if str(row.get("profile_id") or "") == active_id:
+                                continue
+                            if int(row.get("last_test_ok") or 0) != 1:
+                                continue
+                            sec, _ = self.build_for_profile(row)
+                            if sec.is_configured():
+                                provider.fallback_provider = sec
+                                binding["fallback_profile_id"] = str(row.get("profile_id") or "")
+                                break
             else:
                 provider, binding = self._env_fallback()
             binding = dict(binding)

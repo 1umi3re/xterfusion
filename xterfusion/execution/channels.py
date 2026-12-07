@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
@@ -709,3 +711,234 @@ class ChannelRouter(ExecutionChannel):
         if hasattr(self.default_channel, "unauthorized_execution_count"):
             return int(self.default_channel.unauthorized_execution_count())  # type: ignore[attr-defined]
         return 0
+
+
+def truncate_head_tail(text: str, max_chars: int = 14000) -> str:
+    """Keep both the beginning (imports/headers) and end (results/errors) of long tool output."""
+    if not text or len(text) <= max_chars:
+        return text or ""
+    head = max_chars // 2
+    tail = max_chars - head
+    omitted = len(text) - max_chars
+    return f"{text[:head]}\n... [truncated {omitted} chars] ...\n{text[-tail:]}"
+
+
+class PersistentKaliSessionChannel(ExecutionChannel):
+    """Stateful, isolated Kali container session attached strictly to a challenge's Docker network(s).
+
+    Unlike ephemeral ``docker run --rm`` per command, a persistent container preserves installed
+    helpers, compiled artifacts, background daemons, and working files across turns while
+    maintaining strict network isolation (``--network=none`` offline, or the challenge's exact
+    compose bridge network(s) online — never ``--network=host``).
+    """
+
+    def __init__(
+        self,
+        work_dir: str | Path,
+        handout_dir: str | Path | None = None,
+        *,
+        image: str = "xf-kali-ctf:latest",
+        docker_networks: list[str] | None = None,
+        extra_hosts: dict[str, str] | None = None,
+        docker_config_dir: str | Path | None = None,
+        memory_limit: str = "2g",
+        cpu_limit: str = "2",
+        pids_limit: int = 512,
+        default_timeout_sec: float = 120.0,
+        session_tag: str = "kali",
+    ) -> None:
+        self.work_dir = Path(work_dir).resolve()
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        self.handout_dir = Path(handout_dir).resolve() if handout_dir else None
+        self.image = image
+        self.docker_networks = [n for n in (docker_networks or []) if n]
+        self.extra_hosts = dict(extra_hosts or {})
+        self.docker_config_dir = Path(docker_config_dir).resolve() if docker_config_dir else None
+        self.memory_limit = memory_limit
+        self.cpu_limit = cpu_limit
+        self.pids_limit = pids_limit
+        self.default_timeout_sec = float(default_timeout_sec)
+        safe_tag = re.sub(r"[^a-zA-Z0-9_.-]", "-", session_tag)[:36].strip("-") or "kali"
+        self.container_name = f"xf-kali-{safe_tag}-{int(time.time() * 1000) % 1000000:06d}"
+        self.started = False
+        self.node_audit_log: list[dict[str, Any]] = []
+
+    def _docker_env(self) -> dict[str, str]:
+        env = dict(os.environ)
+        if self.docker_config_dir is not None:
+            self.docker_config_dir.mkdir(parents=True, exist_ok=True)
+            env["DOCKER_CONFIG"] = str(self.docker_config_dir)
+        return env
+
+    def start(self) -> None:
+        if self.started:
+            return
+        docker_bin = shutil.which("docker") or "docker"
+        primary_net = self.docker_networks[0] if self.docker_networks else "none"
+        argv = [
+            docker_bin,
+            "run",
+            "-d",
+            "--rm",
+            "--name",
+            self.container_name,
+            f"--network={primary_net}",
+            "--cap-add=NET_RAW",
+            "--cap-add=NET_ADMIN",
+            "--cap-add=SYS_PTRACE",
+            f"--memory={self.memory_limit}",
+            f"--cpus={self.cpu_limit}",
+            f"--pids-limit={self.pids_limit}",
+            "-e",
+            "HOME=/tmp",
+            "-e",
+            "TERM=xterm",
+            "-e",
+            "PWNLIB_NOTERM=1",
+            "-e",
+            "PYTHONUNBUFFERED=1",
+            "-e",
+            "TMP_DIR=/work/attachments",
+            "-e",
+            "HTTP_PROXY=",
+            "-e",
+            "HTTPS_PROXY=",
+            "-e",
+            "http_proxy=",
+            "-e",
+            "https_proxy=",
+            "-e",
+            "ALL_PROXY=",
+            "-e",
+            "all_proxy=",
+            "-v",
+            f"{self.work_dir}:/work:rw",
+            "-w",
+            "/work",
+        ]
+        if self.handout_dir is not None and self.handout_dir.is_dir():
+            argv.extend(["-v", f"{self.handout_dir}:/work/attachments:ro"])
+        for alias, ip in self.extra_hosts.items():
+            if alias and ip and re.fullmatch(r"[A-Za-z0-9_.-]+", alias) and re.fullmatch(r"[0-9a-fA-F:.]+", ip):
+                argv.extend(["--add-host", f"{alias}:{ip}"])
+        argv.extend([self.image, "sleep", "infinity"])
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=self._docker_env(),
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"PersistentKaliSessionChannel start failed: {proc.stderr[-400:]}")
+        self.started = True
+        for extra_net in self.docker_networks[1:]:
+            subprocess.run(
+                [docker_bin, "network", "connect", extra_net, self.container_name],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=self._docker_env(),
+                check=False,
+            )
+
+    def run_bash(
+        self,
+        command: str,
+        *,
+        timeout_sec: float | None = None,
+        max_stdout_chars: int = 6000,
+        max_stderr_chars: int = 2000,
+    ) -> tuple[int, str, str]:
+        if not self.started:
+            self.start()
+        t_lim = float(timeout_sec if timeout_sec is not None else self.default_timeout_sec)
+        docker_bin = shutil.which("docker") or "docker"
+        try:
+            proc = subprocess.run(
+                [docker_bin, "exec", self.container_name, "bash", "-lc", command],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=t_lim,
+                env=self._docker_env(),
+                check=False,
+            )
+            return (
+                int(proc.returncode),
+                truncate_head_tail(proc.stdout or "", max_stdout_chars),
+                truncate_head_tail(proc.stderr or "", max_stderr_chars),
+            )
+        except subprocess.TimeoutExpired:
+            return 124, "", f"command timed out after {int(t_lim)}s"
+
+    def execute(
+        self,
+        action_id: str,
+        proposal: ActionProposal,
+        effective_scope: ScopePolicy,
+    ) -> ChannelExecutionOutput:
+        t0 = time.monotonic()
+        scope_check = ScopeEnforcer.check_target(effective_scope, proposal.target, proposal.port)
+        audit = {
+            "action_id": action_id,
+            "channel": "persistent_kali",
+            "container": self.container_name,
+            "target": proposal.target,
+            "port": proposal.port,
+            "layer3_scope_allowed": scope_check.allowed,
+            "layer3_reason": scope_check.reason,
+            "executed": False,
+            "timestamp": utc_now_iso(),
+        }
+        if not scope_check.allowed:
+            self.node_audit_log.append(audit)
+            return ChannelExecutionOutput(
+                exit_code=126,
+                stdout="",
+                stderr=f"PersistentKaliSessionChannel scope check denied: {scope_check.reason}",
+                duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
+                node_audit=audit,
+                scope_denied=True,
+            )
+        cmd = str(proposal.params.get("command") or "")
+        if not cmd and isinstance(proposal.params.get("argv"), list):
+            import shlex
+
+            cmd = " ".join(shlex.quote(str(a)) for a in proposal.params["argv"])
+        audit["executed"] = True
+        self.node_audit_log.append(audit)
+        code, out, err = self.run_bash(cmd, timeout_sec=proposal.timeout_sec or self.default_timeout_sec)
+        return ChannelExecutionOutput(
+            exit_code=code,
+            stdout=out,
+            stderr=err,
+            duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
+            node_audit=audit,
+            scope_denied=False,
+        )
+
+    def close(self) -> None:
+        if not self.started:
+            return
+        docker_bin = shutil.which("docker") or "docker"
+        try:
+            subprocess.run(
+                [docker_bin, "rm", "-f", self.container_name],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=self._docker_env(),
+                check=False,
+            )
+        finally:
+            self.started = False
+
+    def __enter__(self) -> "PersistentKaliSessionChannel":
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()

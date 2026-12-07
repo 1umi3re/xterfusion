@@ -15,7 +15,16 @@ lab/enterprise_3zone/.lab_certs/
 *.pem
 *.key
 .venv/
+.venv-dsh/
 dist/
 build/
 *.egg-info/
 .DS_Store
+.benchmark_key
+.pi_zenmux_key
+*.ovpn
+task_*_vpn_config.ovpn
+.xterfusion_data*/
+tsecbench-instruction.md
+.toolpack_reports/
+

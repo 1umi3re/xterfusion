@@ -22,6 +22,7 @@ import {
   ShieldBan,
   Sun,
   Swords,
+  Trophy,
   UserCheck,
   Wrench,
 } from 'lucide-react';
@@ -45,7 +46,8 @@ export type NavTab =
   | 'intercept'
   | 'approvals'
   | 'logs'
-  | 'benchmarks';
+  | 'benchmarks'
+  | 'tsecbench';
 
 interface LayoutProps {
   activeTab: NavTab;
@@ -91,6 +93,7 @@ const SYSTEM_NAV: Array<{ id: NavTab; label: string; icon: typeof Cpu }> = [
   { id: 'approvals', label: '审批记录', icon: ClipboardCheck },
   { id: 'logs', label: '日志', icon: FileText },
   { id: 'benchmarks', label: '测评与协同', icon: BarChart3 },
+  { id: 'tsecbench', label: 'TSecBench 平台', icon: Trophy },
 ];
 
 export function Layout({

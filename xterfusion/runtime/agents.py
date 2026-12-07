@@ -3,10 +3,34 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
-from xterfusion.control.budget import BudgetManager
+from xterfusion.control.budget import BudgetExhaustedError, BudgetManager
+
+
+def _complete_json_budgeted(
+    llm: Any,
+    *,
+    role: str,
+    system_prompt: str,
+    user_payload: dict[str, Any],
+    tier: Any = None,
+    budget_context: Any = None,
+):
+    """Call LLMProvider.complete_json with retry-budget context (legacy-provider safe)."""
+    kwargs: dict[str, Any] = {
+        "role": role,
+        "system_prompt": system_prompt,
+        "user_payload": user_payload,
+    }
+    if tier is not None:
+        kwargs["tier"] = tier
+    try:
+        return llm.complete_json(**kwargs, budget_context=budget_context)
+    except TypeError:
+        return llm.complete_json(**kwargs)
 from xterfusion.control.controller import ControlPlane
 from xterfusion.control.scope import ScopeEnforcer
 from xterfusion.execution.broker import ToolBroker
@@ -29,6 +53,15 @@ from xterfusion.models import (
     utc_now_iso,
 )
 from xterfusion.runtime.context import ContextGovernor
+from xterfusion.runtime.flag_policy import (
+    ExploitChain,
+    ExploitChainPolicy,
+    ExploitStateBuilder,
+    FindingAggregator,
+    FlagLedger,
+    FlagPlannerConfig,
+    TrackPlanner,
+)
 from xterfusion.runtime.llm import DeterministicRuleProvider, LLMProvider
 from xterfusion.storage.db import StateStore
 
@@ -252,14 +285,28 @@ class GoalAgent:
             if self.agent_config is not None
             else GOAL_AGENT_SYSTEM_PROMPT
         )
-        goal_user_payload: dict[str, Any] = {"raw_goal": task["raw_goal"], "scope": scope.to_dict()}
+        budget_snapshot = self.budget_manager.ensure_task(task_id)
+        goal_user_payload: dict[str, Any] = {
+            "raw_goal": task["raw_goal"],
+            "scope": scope.to_dict(),
+            "remaining_budget": budget_snapshot.to_dict(),
+        }
         if isinstance(existing_ctf_meta, dict) and existing_ctf_meta:
             goal_user_payload["ctf_meta"] = existing_ctf_meta
-        resp = self.llm.complete_json(
+        reservation = self.budget_manager.reserve_llm_call(
+            task_id, actor="goal_agent", harness=self.llm.__class__.__name__
+        )
+        if not reservation.ok:
+            raise BudgetExhaustedError(
+                reservation.snapshot.exhausted_dimension, reservation.snapshot
+            )
+        resp = _complete_json_budgeted(
+            self.llm,
             role="goal_agent",
             system_prompt=goal_system_prompt,
             user_payload=goal_user_payload,
             tier=tier,
+            budget_context=self.budget_manager.llm_budget_context(task_id, actor="goal_agent"),
         )
         self.budget_manager.record_usage(
             task_id=task_id,
@@ -270,6 +317,7 @@ class GoalAgent:
             tokens_out=resp.tokens_out,
             cost_usd=resp.cost_usd,
             duration_ms=resp.duration_ms,
+            cost_source="estimated",
         )
 
         parsed_raw = dict(resp.parsed_json or {})
@@ -368,6 +416,8 @@ class PlannerAgent:
         llm: LLMProvider,
         context: ContextGovernor,
         agent_config: Any | None = None,
+        evidence_store: Any | None = None,
+        flag_config: FlagPlannerConfig | None = None,
     ) -> None:
         self.store = store
         self.exploration_graph = exploration_graph
@@ -377,6 +427,45 @@ class PlannerAgent:
         self.llm = llm
         self.context = context
         self.agent_config = agent_config
+        self.evidence_store = evidence_store
+        self.flag_config = flag_config or FlagPlannerConfig()
+        self.finding_aggregator = FindingAggregator(store, exploration_graph, self.flag_config)
+        self.exploit_policy = ExploitChainPolicy(self.flag_config)
+        self.track_planner = TrackPlanner(store, exploration_graph)
+
+    # ------------------------------------------------------------- flag state
+    def _load_flag_ledger(self, task_id: str, task: dict[str, Any] | None = None) -> FlagLedger | None:
+        """Derive the flag ledger; None means "not a flag objective" / derivation failed."""
+        try:
+            ledger = FlagLedger.load(
+                self.store,
+                self.control_plane,
+                self.exploration_graph,
+                task_id,
+                evidence_store=self.evidence_store,
+                config=self.flag_config,
+            )
+        except Exception:
+            return None
+        if not ledger.is_ctf:
+            return None
+        from xterfusion.runtime.flag_policy import has_explicit_flag_objective
+
+        if not has_explicit_flag_objective(task if task is not None else self.control_plane.get_task(task_id)):
+            # Local CTF workspace task: keep the legacy harness/verifier completion flow.
+            return None
+        return ledger
+
+    def _exploit_state(self, task_id: str, ledger: FlagLedger, task: dict[str, Any] | None):
+        return ExploitStateBuilder.build(
+            self.store,
+            self.exploration_graph,
+            self.evidence_store,
+            ledger,
+            task_id,
+            task=task,
+            config=self.flag_config,
+        )
 
     def list_todos(self, task_id: str) -> list[dict[str, Any]]:
         rows = self.store.fetchall(
@@ -426,6 +515,19 @@ class PlannerAgent:
             return []
         task_scope: ScopePolicy = task["scope"]
 
+        can_run, budget_reason = self.budget_manager.can_continue(task_id)
+        if not can_run:
+            self.store.record_audit(
+                task_id=task_id,
+                actor="planner_agent",
+                event_type="planner_budget_halt",
+                payload={
+                    "reason": budget_reason,
+                    "remaining_budget": self.budget_manager.snapshot(task_id).to_dict(),
+                },
+            )
+            return []
+
         distilled = self.context.distill_graph_for_planner(task_id)
         present_fact_tags: set[str] = set()
         for item in distilled:
@@ -435,6 +537,10 @@ class PlannerAgent:
         todos = self.list_todos(task_id)
         done_ids = {t["todo_id"] for t in todos if t["status"] == TodoStatus.DONE.value}
         hints = self.control_plane.list_hints(task_id, unconsumed_only=True)
+        flag_ledger = self._load_flag_ledger(task_id, task)
+        flag_groups = self.finding_aggregator.aggregate(task_id) if flag_ledger is not None else []
+        flag_state = self._exploit_state(task_id, flag_ledger, task) if flag_ledger is not None else None
+        synthesized_chains: list[ExploitChain] = []
 
         # Early delivery discipline (§2.1): if a VERIFIED flag finding already exists and no mandatory
         # internal/repo pivot or human steering hint is pending, skip remaining todos and stop cleanly.
@@ -444,41 +550,80 @@ class PlannerAgent:
         has_verified_flag = any(
             bool(vf.payload.get("captured_flag")) for vf in verified_findings
         )
+        all_findings = self.exploration_graph.list_nodes(
+            task_id, ExplorationNodeType.FINDING
+        )
+        candidate_flags = [
+            str(f.payload.get("captured_flag") or f.payload.get("expected_substring") or "").strip()
+            for f in all_findings
+            if str(f.payload.get("captured_flag") or f.payload.get("expected_substring") or "").strip()
+        ]
+        has_candidate_flag = bool(candidate_flags)
         pending_todos = [t for t in todos if t["status"] == TodoStatus.PENDING.value]
         is_ctf_task = bool(
             task_scope.allow_local_workspace
             or (isinstance(task.get("parsed_goal"), dict) and task["parsed_goal"].get("ctf_meta"))
         )
-        # In CTF mode, a verified flag satisfies the challenge objective immediately!
-        if is_ctf_task and has_verified_flag and not hints:
-            for pt in pending_todos:
-                self.mark_todo_status(pt["todo_id"], TodoStatus.SKIPPED)
-            self.store.record_audit(
-                task_id=task_id,
-                actor="planner_agent",
-                event_type="planner_ctf_flag_verified_early_delivery",
-                payload={"verified_findings": len(verified_findings)},
-            )
-            return []
-
-        # Early delivery may only stop when NOTHING actionable is left. A verified
-        # flag from an early (e.g. Internet/DMZ) stage must never silently skip the
-        # remaining goal todos of a multi-stage campaign: that prevented the task
-        # from reaching its Stage Gate and completing the full kill chain.
-        if (
-            has_verified_flag
-            and not hints
-            and not pending_todos
-            and "internal_hosts_referenced" not in present_fact_tags
-            and "repo_leak_found" not in present_fact_tags
-        ):
-            self.store.record_audit(
-                task_id=task_id,
-                actor="planner_agent",
-                event_type="planner_early_delivery_zero_intent",
-                payload={"verified_findings": len(verified_findings)},
-            )
-            return []
+        # Flag-aware early delivery (multi-flag discipline): only a *satisfied* flag
+        # objective may short-circuit remaining todos. A single verified flag on a
+        # 4/6-flag challenge must never mark the task complete.
+        if flag_ledger is not None:
+            if flag_ledger.satisfied and not hints:
+                for pt in pending_todos:
+                    self.mark_todo_status(pt["todo_id"], TodoStatus.SKIPPED)
+                self.store.record_audit(
+                    task_id=task_id,
+                    actor="planner_agent",
+                    event_type="planner_ctf_flag_objective_satisfied_early_delivery",
+                    payload={"flag_state": flag_ledger.to_prompt_dict()},
+                )
+                return []
+            if flag_ledger.open_slots == 0 and not hints:
+                # Every remaining flag already has a verified candidate pending platform
+                # submission; further exploration would waste the remaining budget.
+                for pt in pending_todos:
+                    self.mark_todo_status(pt["todo_id"], TodoStatus.SKIPPED)
+                self.store.record_audit(
+                    task_id=task_id,
+                    actor="planner_agent",
+                    event_type="flag_plan_waiting_for_submission",
+                    payload={
+                        "remaining_flags": flag_ledger.remaining,
+                        "pending_candidates": flag_ledger.pending_candidates,
+                        "flag_state": flag_ledger.to_prompt_dict(),
+                    },
+                )
+                return []
+        else:
+            # Legacy (non-flag / ledger-unavailable) early delivery behavior is preserved.
+            if is_ctf_task and has_verified_flag and not hints:
+                for pt in pending_todos:
+                    self.mark_todo_status(pt["todo_id"], TodoStatus.SKIPPED)
+                self.store.record_audit(
+                    task_id=task_id,
+                    actor="planner_agent",
+                    event_type="planner_ctf_flag_verified_early_delivery",
+                    payload={"verified_findings": len(verified_findings)},
+                )
+                return []
+            # Early delivery may only stop when NOTHING actionable is left. A verified
+            # flag from an early (e.g. Internet/DMZ) stage must never silently skip the
+            # remaining goal todos of a multi-stage campaign: that prevented the task
+            # from reaching its Stage Gate and completing the full kill chain.
+            if (
+                has_verified_flag
+                and not hints
+                and not pending_todos
+                and "internal_hosts_referenced" not in present_fact_tags
+                and "repo_leak_found" not in present_fact_tags
+            ):
+                self.store.record_audit(
+                    task_id=task_id,
+                    actor="planner_agent",
+                    event_type="planner_early_delivery_zero_intent",
+                    payload={"verified_findings": len(verified_findings)},
+                )
+                return []
 
         ready_todos: list[dict[str, Any]] = []
         for t in todos:
@@ -582,6 +727,50 @@ class PlannerAgent:
                 }
             )
 
+        # Flag-aware exploit-chain synthesis (plan 02 section 5.1 step 5): while there are
+        # flags without a verified candidate and budget remains, findings must become
+        # concrete next-action intents instead of a zero-intent stop.
+        if flag_ledger is not None and flag_state is not None:
+            budget_ok_now, _budget_reason_now = self.budget_manager.can_continue(task_id)
+            open_tracks = self.track_planner.open_tracks(task_id)
+            open_track_keys = {str(track.get("track_key") or "") for track in open_tracks}
+            if (
+                budget_ok_now
+                and flag_ledger.should_plan(True)
+                and len(open_tracks) < max(1, int(self.flag_config.max_open_tracks))
+            ):
+                chains = self.exploit_policy.select_chains(
+                    flag_groups,
+                    flag_state,
+                    flag_ledger,
+                    k=max(1, int(self.flag_config.max_chain_tracks_per_round)),
+                )
+                if not chains:
+                    chains = self.exploit_policy.artifact_leads(self.store, task_id, flag_state)
+                if not chains and self._has_network_scope(task, task_scope, flag_state):
+                    chains = [self.exploit_policy.surface_discovery_chain(task, flag_state)]
+                for chain in chains:
+                    if chain.track_key in open_track_keys:
+                        continue
+                    todo = self._persist_chain_todo(task_id, chain)
+                    synthesized_chains.append(chain)
+                    open_track_keys.add(chain.track_key)
+                    if todo is not None:
+                        todos.append(todo)
+                        ready_todos.append(dict(todo))
+            if synthesized_chains:
+                self.store.record_audit(
+                    task_id=task_id,
+                    actor="planner_agent",
+                    event_type="flag_plan_synthesized",
+                    payload={
+                        "chains": [
+                            {"track_key": chain.track_key, "kind": chain.kind, "steps": len(chain.steps)}
+                            for chain in synthesized_chains
+                        ],
+                        "flag_state": flag_ledger.to_prompt_dict(),
+                    },
+                )
         # Zero-intent wakeup discipline (§4.4): if no ready todos and no new hints, do nothing!
         if not ready_todos and not hints:
             self.store.record_audit(
@@ -592,27 +781,93 @@ class PlannerAgent:
             )
             return []
 
+        can_run, budget_reason = self.budget_manager.can_continue(task_id)
+        if not can_run:
+            self.store.record_audit(
+                task_id=task_id,
+                actor="planner_agent",
+                event_type="planner_budget_halt",
+                payload={
+                    "reason": budget_reason,
+                    "remaining_budget": self.budget_manager.snapshot(task_id).to_dict(),
+                },
+            )
+            return []
+        budget_snapshot = self.budget_manager.snapshot(task_id)
         cov = self.coverage.compute_coverage(task_id, task_scope)
-        briefs = self.context.get_transfer_briefs(task["name"])
+        # Benchmark challenges are independent attempts.  Reusing transfer
+        # briefs from a previous (failed) attempt of the same challenge leaks
+        # already-disproved wordlist paths and causes the planner to loop.
+        parsed_goal = task.get("parsed_goal") if isinstance(task.get("parsed_goal"), dict) else {}
+        ctf_meta = parsed_goal.get("ctf_meta") if isinstance(parsed_goal.get("ctf_meta"), dict) else {}
+        is_tsecbench_task = bool(ctf_meta.get("is_tsecbench_task"))
+        if is_tsecbench_task:
+            briefs: list[dict[str, Any]] = []
+            self.store.record_audit(
+                task_id=task_id,
+                actor="planner_agent",
+                event_type="planner_tsecbench_transfer_briefs_disabled",
+                payload={"reason": "Independent benchmark attempt; prior attempt paths must not bias this run."},
+            )
+        else:
+            briefs = self.context.get_transfer_briefs(task["name"])
         planner_system_prompt = (
             self.agent_config.system_prompt("planner", PLANNER_AGENT_SYSTEM_PROMPT)
             if self.agent_config is not None
             else PLANNER_AGENT_SYSTEM_PROMPT
         )
-        resp = self.llm.complete_json(
+        reservation = self.budget_manager.reserve_llm_call(
+            task_id, actor="planner_agent", harness=self.llm.__class__.__name__
+        )
+        if not reservation.ok:
+            self.store.record_audit(
+                task_id=task_id,
+                actor="planner_agent",
+                event_type="planner_budget_halt",
+                payload={
+                    "reason": reservation.reason,
+                    "remaining_budget": reservation.snapshot.to_dict(),
+                },
+            )
+            return []
+        resp = _complete_json_budgeted(
+            self.llm,
             role="planner_agent",
             system_prompt=planner_system_prompt,
             user_payload={
                 "distilled_graph": distilled,
                 "ready_todos": ready_todos,
                 "human_hints": hints,
+                "remaining_budget": budget_snapshot.to_dict(),
                 "coverage": {
                     "covered": cov["covered_scoped_assets"],
                     "total": cov["total_scoped_assets"],
                 },
                 "transfer_briefs": briefs,
+                "flag_state": (
+                    flag_ledger.to_prompt_dict()
+                    if flag_ledger is not None
+                    else {
+                        "candidate_flags": candidate_flags[:8],
+                        "has_candidate_flag": has_candidate_flag,
+                        "has_verified_flag": has_verified_flag,
+                    }
+                ),
+                "flag_objective": flag_ledger.to_prompt_dict() if flag_ledger is not None else {},
+                "exploit_chains": [chain.to_prompt_dict() for chain in synthesized_chains],
+                "exploit_state": flag_state.to_prompt_text() if flag_state is not None else "",
+                "tried_actions": list(flag_state.tried_actions[:20]) if flag_state is not None else [],
+                "progress_policy": {
+                    "rule": (
+                        "continue until every remaining flag has a verified candidate or the budget is exhausted; "
+                        "never return [] while open_slots > 0; never re-propose platform-rejected flags"
+                    ),
+                    "open_slots": flag_ledger.open_slots if flag_ledger is not None else 0,
+                    "remaining_flags": flag_ledger.remaining if flag_ledger is not None else 0,
+                },
             },
             tier=tier,
+            budget_context=self.budget_manager.llm_budget_context(task_id, actor="planner_agent"),
         )
         self.budget_manager.record_usage(
             task_id=task_id,
@@ -623,6 +878,7 @@ class PlannerAgent:
             tokens_out=resp.tokens_out,
             cost_usd=resp.cost_usd,
             duration_ms=resp.duration_ms,
+            cost_source="estimated",
         )
 
         if hints:
@@ -696,6 +952,29 @@ class PlannerAgent:
 
         created_intents: list[ExplorationNode] = []
         for spec in intents:
+            spec_params = spec.get("params") if isinstance(spec.get("params"), dict) else {}
+            is_chain_intent = bool(spec_params.get("exploit_track")) or str(
+                spec.get("title", "")
+            ).startswith("[chain:")
+            if not has_candidate_flag and not is_chain_intent:
+                intent_text = (
+                    f"{spec.get('title', '')} {spec.get('summary', '')}"
+                ).lower()
+                if re.search(
+                    r"(?:captur|extract|verif)[^.]{0,50}flag|flag[^.]{0,50}(?:verif|captur)",
+                    intent_text,
+                ):
+                    self.store.record_audit(
+                        task_id=task_id,
+                        actor="planner_agent",
+                        event_type="planner_hallucinated_flag_verification_suppressed",
+                        payload={
+                            "title": str(spec.get("title", "")),
+                            "summary": str(spec.get("summary", ""))[:400],
+                            "reason": "No candidate flag exists in findings; continue exploitation instead of verifying a non-existent flag.",
+                        },
+                    )
+                    continue
             # Every intent carries explicit inherited ScopePolicy (strict subset of task_scope)
             intent_scope = ScopePolicy.from_dict(task_scope.to_dict())
             ok_inh, inh_reason = ScopeEnforcer.validate_inheritance(task_scope, intent_scope)
@@ -723,6 +1002,35 @@ class PlannerAgent:
             if todo_id:
                 self.mark_todo_status(todo_id, TodoStatus.DISPATCHED, intent_node.node_id)
             created_intents.append(intent_node)
+
+        # Zero-intent fallback (plan 02 step 8): a CTF task with open flag slots and
+        # budget headroom must never silently stop because the LLM produced nothing.
+        if (
+            not created_intents
+            and flag_ledger is not None
+            and flag_state is not None
+            and flag_ledger.should_plan(True)
+        ):
+            fallback_chain = self.exploit_policy.deterministic_chain(
+                flag_groups, flag_state, flag_ledger, store=self.store, task_id=task_id
+            )
+            if fallback_chain is None and self._has_network_scope(task, task_scope, flag_state):
+                fallback_chain = self.exploit_policy.surface_discovery_chain(task, flag_state)
+            if fallback_chain is None:
+                return created_intents
+            fallback_node = self._dispatch_chain_intent(task_id, fallback_chain, task_scope, goal_ids)
+            if fallback_node is not None:
+                created_intents.append(fallback_node)
+                self.store.record_audit(
+                    task_id=task_id,
+                    actor="planner_agent",
+                    event_type="flag_plan_zero_intent_fallback",
+                    payload={
+                        "track_key": fallback_chain.track_key,
+                        "kind": fallback_chain.kind,
+                        "flag_state": flag_ledger.to_prompt_dict(),
+                    },
+                )
 
         self.context.record_worker_trace(
             task_id=task_id,
@@ -757,6 +1065,170 @@ class PlannerAgent:
         )
         return created_intents
 
+    # ------------------------------------------------- chain track integration
+    @staticmethod
+    def _has_network_scope(task: dict[str, Any], task_scope: ScopePolicy, state: Any) -> bool:
+        """True when there is a real in-scope network target for surface-discovery chains."""
+        if state is not None and state.target and state.port is not None:
+            return True
+        scope = task_scope or task.get("scope")
+        return bool(
+            getattr(scope, "allowed_hosts", [])
+            or getattr(scope, "allowed_domains", [])
+            or getattr(scope, "allowed_cidrs", [])
+        )
+
+    def _chain_todo_template(self, chain: ExploitChain) -> dict[str, Any]:
+        primary = chain.steps[0] if chain.steps else None
+        return {
+            "action_kind": "exposure_validation",
+            "target": primary.target if primary is not None else "",
+            "port": primary.port if primary is not None else None,
+            "exploit_track": {
+                "track_key": chain.track_key,
+                "kind": chain.kind,
+                "source_finding_id": chain.source_finding_id,
+                "source_dedup_key": chain.source_dedup_key,
+                "step": 0,
+                "steps_total": len(chain.steps),
+                "attempts": 0,
+                "flags_seen": 0,
+            },
+            "next_actions": [step.to_dict() for step in chain.steps],
+        }
+
+    def _persist_chain_todo(self, task_id: str, chain: ExploitChain) -> dict[str, Any] | None:
+        """Idempotently persist one `[chain:*]` planner todo for an exploit track."""
+        try:
+            rows = self.store.fetchall(
+                "SELECT todo_id, intent_template_json FROM planner_todos "
+                "WHERE task_id = ? AND title LIKE '[chain:%'",
+                (task_id,),
+            )
+        except Exception:
+            rows = []
+        for row in rows:
+            template = _safe_json(row.get("intent_template_json") or "{}")
+            track = template.get("exploit_track") if isinstance(template, dict) else None
+            if isinstance(track, dict) and str(track.get("track_key") or "") == chain.track_key:
+                return None
+        todo_id = new_id("todo")
+        now = utc_now_iso()
+        template = self._chain_todo_template(chain)
+        title = f"[chain:{chain.kind}] {chain.title[:150]}"
+        description = self.exploit_policy.hint_for_kind(chain.kind)
+        try:
+            with self.store.transaction() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO planner_todos
+                    (todo_id, task_id, title, description, depends_on_json, required_facts_json,
+                     target_hint, intent_template_json, status, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        todo_id,
+                        task_id,
+                        title,
+                        description,
+                        str(template.get("target") or ""),
+                        json.dumps(template, ensure_ascii=False),
+                        TodoStatus.PENDING.value,
+                        now,
+                        now,
+                    ),
+                )
+        except Exception:
+            return None
+        return {
+            "todo_id": todo_id,
+            "title": title,
+            "description": description,
+            "depends_on": [],
+            "required_facts": [],
+            "target_hint": str(template.get("target") or ""),
+            "intent_template": template,
+            "status": TodoStatus.PENDING.value,
+            "dispatched_intent_id": "",
+        }
+
+    def _dispatch_chain_intent(
+        self,
+        task_id: str,
+        chain: ExploitChain,
+        task_scope: ScopePolicy,
+        goal_ids: list[str],
+    ) -> ExplorationNode | None:
+        """Create + mark dispatched one intent for a synthesized exploit chain."""
+        todo = self._persist_chain_todo(task_id, chain)
+        todo_id = str((todo or {}).get("todo_id") or "")
+        if not todo_id:
+            try:
+                rows = self.store.fetchall(
+                    "SELECT todo_id FROM planner_todos WHERE task_id = ? AND title LIKE '[chain:%' "
+                    "AND intent_template_json LIKE ? ORDER BY created_at ASC LIMIT 1",
+                    (task_id, f"%{chain.track_key}%"),
+                )
+            except Exception:
+                rows = []
+            if rows:
+                todo_id = str(rows[0].get("todo_id") or "")
+        if not todo_id:
+            return None
+        template = self._chain_todo_template(chain)
+        steps_text = "; ".join(
+            f"{step.tool_name} {step.target} {step.params.get('path') or step.params.get('url') or ''}".strip()
+            for step in chain.steps[:3]
+        )
+        intent_scope = ScopePolicy.from_dict(task_scope.to_dict())
+        try:
+            node = self.exploration_graph.add_node(
+                task_id=task_id,
+                node_type=ExplorationNodeType.INTENT,
+                title=f"[chain:{chain.kind}] {chain.title[:150]}",
+                summary=(
+                    f"Generic exploit chain derived from finding {chain.source_finding_id or '-'}; "
+                    f"steps: {steps_text[:400]}"
+                ),
+                created_by="planner_agent",
+                status=NodeStatus.OPEN,
+                payload={
+                    "todo_id": todo_id,
+                    "action_kind": "exposure_validation",
+                    "params": template,
+                    "scope_policy": intent_scope.to_dict(),
+                    "unknown_asset_rule": "STOP_AND_REPORT",
+                },
+                parent_node_ids=goal_ids,
+                edge_type="planned_from",
+            )
+        except Exception:
+            return None
+        self.mark_todo_status(todo_id, TodoStatus.DISPATCHED, node.node_id)
+        return node
+
+    def flag_stalled_wakeup(self, task_id: str) -> list[ExplorationNode]:
+        """Deterministic chain dispatch used by the stalled/no-progress fallback."""
+        task = self.control_plane.get_task(task_id)
+        if task is None:
+            return []
+        ledger = self._load_flag_ledger(task_id, task)
+        if ledger is None or not ledger.should_plan(True):
+            return []
+        groups = self.finding_aggregator.aggregate(task_id)
+        state = self._exploit_state(task_id, ledger, task)
+        chain = self.exploit_policy.deterministic_chain(
+            groups, state, ledger, store=self.store, task_id=task_id
+        )
+        if chain is None and self._has_network_scope(task, task["scope"], state):
+            chain = self.exploit_policy.surface_discovery_chain(task, state)
+        if chain is None:
+            return []
+        goal_nodes = self.exploration_graph.list_nodes(task_id, ExplorationNodeType.GOAL)
+        goal_ids = [goal_nodes[0].node_id] if goal_nodes else []
+        node = self._dispatch_chain_intent(task_id, chain, task["scope"], goal_ids)
+        return [node] if node is not None else []
+
 
 class WorkerAgent:
     """Claims a single Intent, delegates execution to the selected AgentHarness (native/pi/dsh/claude), and stops (§2.2, §4.4)."""
@@ -771,6 +1243,9 @@ class WorkerAgent:
         context: ContextGovernor,
         planner: PlannerAgent,
         harness: Any | None = None,
+        fallback_harness: Any | None = None,
+        evidence_store: Any | None = None,
+        finding_aggregator: FindingAggregator | None = None,
     ) -> None:
         self.store = store
         self.asset_graph = asset_graph
@@ -779,6 +1254,8 @@ class WorkerAgent:
         self.budget_manager = budget_manager
         self.context = context
         self.planner = planner
+        self.evidence_store = evidence_store
+        self.finding_aggregator = finding_aggregator or FindingAggregator(store, exploration_graph)
         if harness is None:
             from xterfusion.harnesses.native import NativeHarness
             from xterfusion.runtime.llm import DeterministicRuleProvider
@@ -794,6 +1271,7 @@ class WorkerAgent:
             )
         else:
             self.harness = harness
+        self.fallback_harness = fallback_harness
 
     def execute_intent(
         self,
@@ -802,7 +1280,14 @@ class WorkerAgent:
         harness: Any | None = None,
     ) -> dict[str, Any]:
         """Claim 1 intent -> run via pluggable AgentHarness -> write back facts/findings -> stop."""
-        from xterfusion.harnesses.base import HarnessContext
+        from xterfusion.harnesses.base import (
+    FALLBACK_ELIGIBLE_STOP_REASONS,
+    STOP_BUDGET_EXHAUSTED,
+    HarnessContext,
+    HarnessResult,
+    SessionPolicy,
+    infer_stop_reason,
+)
 
         wid = worker_id or new_id("worker")
         task_id = intent_node.task_id
@@ -819,6 +1304,16 @@ class WorkerAgent:
         distilled = self.context.distill_graph_for_planner(task_id)
         briefs = self.context.get_transfer_briefs(intent_node.title)
 
+        budget_snapshot = self.budget_manager.ensure_task(
+            task_id,
+            max_actions_override=getattr(getattr(active_harness, "config", None), "max_actions_per_task", None),
+            max_wall_override=getattr(getattr(active_harness, "config", None), "max_time_per_task_sec", None),
+        )
+        try:
+            task_row = self.broker.control_plane.get_task(task_id)
+        except Exception:
+            task_row = None
+        session_decision = SessionPolicy.recommend(task_row)
         ctx = HarnessContext(
             task_id=task_id,
             intent_id=intent_node.node_id,
@@ -831,8 +1326,126 @@ class WorkerAgent:
             distilled_facts=distilled,
             peer_traces=peer_traces,
             transfer_briefs=briefs,
+            remaining_budget=budget_snapshot.to_dict(),
+            session_mode_override=session_decision.mode if session_decision.mode != "intent" else "",
         )
-        h_res = active_harness.execute_intent(ctx)
+        self.store.record_audit(
+            task_id=task_id,
+            actor=wid,
+            event_type="session_scope_selected",
+            payload={
+                "intent_id": intent_node.node_id,
+                "mode": session_decision.mode,
+                "reason": session_decision.reason,
+                "remaining_budget": budget_snapshot.to_dict(),
+            },
+        )
+        try:
+            h_res = active_harness.execute_intent(ctx)
+        except BudgetExhaustedError as exc:
+            h_res = HarnessResult(
+                harness_name=getattr(active_harness, "name", "harness"),
+                intent_id=ctx.intent_id,
+                worker_id=wid,
+                error="",
+                stop_reason=STOP_BUDGET_EXHAUSTED,
+                budget=exc.snapshot.to_dict(),
+            )
+        stop_reason = infer_stop_reason(h_res)
+        budget_snapshot = self.budget_manager.snapshot(task_id)
+        fallback_ok = (
+            self.fallback_harness is not None
+            and self.fallback_harness is not active_harness
+            and stop_reason in FALLBACK_ELIGIBLE_STOP_REASONS
+            and not budget_snapshot.exhausted
+            and budget_snapshot.remaining_actions > 0
+            and budget_snapshot.remaining_wall_sec > 0
+        )
+        if fallback_ok:
+            previous_error = h_res.error
+            self.store.record_audit(
+                task_id=task_id,
+                actor=wid,
+                event_type="harness_fallback",
+                payload={
+                    "intent_id": intent_node.node_id,
+                    "from_harness": h_res.harness_name,
+                    "to_harness": getattr(self.fallback_harness, "name", "native"),
+                    "reason": stop_reason,
+                    "stop_reason": stop_reason,
+                    "previous_error": previous_error[:500],
+                    "remaining_budget": budget_snapshot.to_dict(),
+                },
+            )
+            ctx.remaining_budget = budget_snapshot.to_dict()
+            ctx.max_steps = max(1, min(ctx.max_steps, budget_snapshot.remaining_actions))
+            ctx.max_time_sec = max(1.0, min(ctx.max_time_sec, budget_snapshot.remaining_wall_sec))
+            try:
+                fallback_res = self.fallback_harness.execute_intent(ctx)
+            except BudgetExhaustedError as exc:
+                fallback_res = HarnessResult(
+                    harness_name=getattr(self.fallback_harness, "name", "native"),
+                    intent_id=ctx.intent_id,
+                    worker_id=wid,
+                    error="",
+                    stop_reason=STOP_BUDGET_EXHAUSTED,
+                    budget=exc.snapshot.to_dict(),
+                )
+            if fallback_res.fact_ids or fallback_res.finding_ids or not fallback_res.error:
+                h_res = fallback_res
+        elif (
+            self.fallback_harness is not None
+            and self.fallback_harness is not active_harness
+            and not fallback_ok
+        ):
+            self.store.record_audit(
+                task_id=task_id,
+                actor=wid,
+                event_type="harness_fallback_suppressed",
+                payload={
+                    "intent_id": intent_node.node_id,
+                    "stop_reason": stop_reason,
+                    "reason": (
+                        "budget_exhausted"
+                        if budget_snapshot.exhausted
+                        else "zero_facts_no_error"
+                        if stop_reason in ("unknown",)
+                        else "not_hard_error"
+                    ),
+                    "remaining_budget": budget_snapshot.to_dict(),
+                },
+            )
+
+        # Finding dedup/aggregation (plan 02 section 5.2): merge duplicate findings and
+        # keep only the canonical/live ids so the verifier never re-probes duplicates.
+        finding_ids_before = list(h_res.finding_ids)
+        merge_summary = {"new": 0, "merged": 0, "cancelled": 0}
+        if finding_ids_before:
+            try:
+                merge_summary = self.finding_aggregator.observe_new(
+                    task_id, finding_ids_before, actor=wid
+                )
+            except Exception:  # pragma: no cover - dedup must never fail an intent
+                merge_summary = {"new": 0, "merged": 0, "cancelled": 0}
+            live_finding_ids: list[str] = []
+            for finding_id in finding_ids_before:
+                node = self.exploration_graph.get_node(finding_id)
+                status_value = getattr(
+                    getattr(node, "status", None), "value", str(getattr(node, "status", ""))
+                )
+                if node is not None and status_value != NodeStatus.CANCELLED.value:
+                    live_finding_ids.append(finding_id)
+            h_res.finding_ids = live_finding_ids
+            self.store.record_audit(
+                task_id=task_id,
+                actor=wid,
+                event_type="finding_aggregator_observe",
+                payload={
+                    "intent_id": intent_node.node_id,
+                    **merge_summary,
+                    "finding_ids": finding_ids_before[:20],
+                },
+            )
 
         # Early-fact watchdog (§4.4): flag anomaly if worker produced 0 new facts
         if not h_res.fact_ids:
@@ -868,6 +1481,24 @@ class WorkerAgent:
                 intent_node.node_id,
             )
 
+        chain_track = params.get("exploit_track") if isinstance(params, dict) else None
+        if isinstance(chain_track, dict):
+            self.store.record_audit(
+                task_id=task_id,
+                actor=wid,
+                event_type="exploit_track_progress",
+                payload={
+                    "intent_id": intent_node.node_id,
+                    "track_key": str(chain_track.get("track_key") or ""),
+                    "kind": str(chain_track.get("kind") or ""),
+                    "step": chain_track.get("step"),
+                    "fact_count": len(h_res.fact_ids),
+                    "finding_count": len(h_res.finding_ids),
+                    "harness": h_res.harness_name,
+                    "stop_reason": h_res.stop_reason or stop_reason,
+                },
+            )
+
         self.context.mark_graph_changed(task_id)
         elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
         return {
@@ -879,6 +1510,8 @@ class WorkerAgent:
             "handoff_summary": h_res.handoff_summary,
             "tool_errors": h_res.tool_errors,
             "error": h_res.error,
+            "stop_reason": h_res.stop_reason or stop_reason,
+            "budget": self.budget_manager.snapshot(task_id).to_dict(),
             "duration_ms": elapsed_ms,
         }
 

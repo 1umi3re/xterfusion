@@ -6,6 +6,7 @@
 
 ## 当前状态摘要
 
+- **最新增量**：`S48` TSecBench 真实平台接入适配层（VPN 预检、官方 5 接口客户端、受控跑分驱动、CLI/Web/前端入口、离线 fake 平台 E2E）已完成；新增 19 项测试全通过，全量 90 项 89 通过（唯一失败为既有 proxy 环境用例 `404 != 403`，不涉及本适配层）；详见文末 `[S48]`。
 - **当前已完成步骤**：`S0`–`S39`（MVP + M0/M1/M2/M4 核心能力加强 + 4 Harness 多轮 ReAct 表面感知闭环 + 全要素 Web 控制台与 XBOW 持久化靶场任务工作台 + Phase-8 安全可控与资源治理 + Phase-9 全公司级红队多阶段内网演练升级 + **S39 全真 10 容器 Docker 物理隔离三层内网靶场 + `pi`/ZenMux `deepseek/deepseek-v4.1-flash` AI 自主四阶段推进 + 跨网段双 Stage Gate 自动挂起与 Playwright Chromium 浏览器点击审批自动唤醒闭环**）
 - **当前进行中**：无
 - **环境信息**：Python 3.14.4、OpenSSL 3.6.2、Node v25.8.0 + pnpm、`pi 1.5.2`（`pi-zenmux` 扩展）、Docker Engine `29.4.2` + Compose `5.1.3`、Playwright Chromium `1223`
@@ -467,3 +468,226 @@
   - `python3 scripts/e2e_lab_topology_vulns.py`：9/9 通过（12 容器健康、分层隔离、v3 漏洞链完整）。
   - 单测 67 项，仅存量 proxy 环境问题失败。
 - **产物**：`docs/reports/8765_lab_full_chain_report.{md,json}`、`docs/reports/8765_lab_full_chain/`、`docs/reports/lab_topology_vulns_report.{md,json}`。
+
+---
+
+### [S48] TSecBench 真实平台接入适配层 — 已完成（2026-12-04）
+- **目标**：按 `tsecbench-instruction.md` 的 Agent 接入规范，把 XterFusion 接到真实 TSecBench 平台：VPN 预检 → 题目同步 → 靶场容器启停 → 受控求解 → IndependentVerifier 独立验证 → Verified-Only Flag 提交 → 计分对账 → 资源回收。
+- **实现**：
+  - `xterfusion/ctf/tsecbench_platform.py`：`BENCHMARK_TOKEN` 头鉴权、`/openapi/v1/challenges` / `start` / `hint` / `submit` / `close` 五接口；404/409/422/500/503 错误映射；503/网络指数退避重试（404/409/422 不重试）；`duplicate` 专用语义；强制 VPN 预检（默认 `http://10.0.100.58`，仅 `status==ok` 通过）；直连 bypass 环境代理；配置服务支持 env/CLI/DB 优先级、token 脱敏与 `platform_scope` 哈希隔离；`probe_endpoint` HTTP/TCP 就绪探测。
+  - `xterfusion/ctf/tsecbench_driver.py`：题目收益排序与选择、每道题独立 start/close（`finally` 兜底）、`container_addr` 精确 ScopePolicy、`ctf_meta` 驱动 CTF 求解、`submit_policy=verified|evidence|all`、跨 task `(unique_code, flag_sha256)` 幂等账本、重复/错误 Flag 限次与冷却、hint（默认 none）、多 flag 受限续跑、孤儿容器对账、`--resume` 状态续跑、JSON/Markdown 报告与审计事件。
+  - `xterfusion/cli.py`：新增 `tsecbench-preflight` / `tsecbench-list` / `tsecbench-status` / `tsecbench-run` / `tsecbench-cleanup`；VPN 预检失败退出码 2，配置/token/任务状态致命错误退出码 3。
+  - `xterfusion/web/server.py` + `frontend/src/pages/TSecBenchPage.tsx`：配置/预检/同步/异步跑分/运行详情/释放容器 REST 与「TSecBench 平台」页；token 永不回传前端；进程内串行锁防并发。
+  - 文档：`README.md` 新增 2.7 接入段；`docs/ARCHITECTURE.md` 增加适配层说明；`docs/TASKS.md` 新增 S48。
+- **安全/可靠性要点**：
+  - 预检失败在任何 list/start/submit 之前中止；错误信息不含 token。
+  - 关闭容器后丢弃地址，后续题目重新 start；绝不跨题复用旧 `container_addr`。
+  - 单进程求解并发 1，但启动容器数与平台 3 上限对齐并做孤儿回收。
+  - 不改变审批规则；ASK 仍由现有 HITL 处理；报告仅保存 flag preview/SHA-256。
+- **验证**：
+  - `tests/test_tsecbench_platform.py`（9）覆盖预检、五接口契约、token 头、错误映射、重试、本地校验、HTTP 探测与配置脱敏。
+  - `tests/test_tsecbench_driver.py`（7）覆盖 fake 平台 + 真实隔离 HTTP 靶标的完整夺旗、预检失败零写操作、孤儿回收、不可达 close、hint 一次、重复/错误账本与报告渲染。
+  - `tests/test_tsecbench_web.py`（1）覆盖 Web 配置/预检/同步/异步 run/run detail/cleanup 与 token 不泄漏。
+  - 目标回归：`python3 -m unittest tests.test_tsecbench_platform tests.test_tsecbench_driver tests.test_tsecbench_web tests.test_ctf_generalization tests.test_benchmarks_m0_m1 tests.test_e2e_and_web -v` → **27/27 OK**。
+  - 前端：`cd frontend && pnpm build` → `tsc --noEmit` + `vite build` 通过。
+  - 新增 `tests/test_tsecbench_cli.py`（2）覆盖 `tsecbench-status` 离线读取与缺失配置时 `preflight/list` fail-closed 退出码 3。
+  - 全量 `python3 -m unittest discover -s tests -v`：**90 项，89 通过**；唯一失败 `tests.test_proxy_and_resource_control...test_global_recording_proxy_forwards_blocks_and_rate_limits`（`404 != 403`）是仓库既有 proxy 环境用例，本次未改动 proxy/sandbox 代码；新增 19 项全部通过。
+  - 真实 TSecBench/VPN 跑分未执行（**S49 已执行，见 `docs/TSEBENCH_REAL_EVAL.md`**）：仓库未提供真实 `BENCHMARK_BASE_URL`/`BENCHMARK_TOKEN`，S48 本轮不访问真实平台；提供凭证并连 VPN 后可直接用 `tsecbench-preflight` + `tsecbench-run --dry-run` 验收。
+- **产物**：新增 `xterfusion/ctf/tsecbench_platform.py`、`xterfusion/ctf/tsecbench_driver.py`、三个测试文件与前端页面；更新 CLI/Web/App/DB schema/文档。
+
+---
+
+### [S49] TSecBench 真实评测与行为修复 — 已完成（2026-12-04，详见 `docs/TSEBENCH_REAL_EVAL.md`）
+- **真实评测**：使用 `.benchmark_key` + OpenVPN 容器建立 `tun0`，通过强制 VPN 健康检查后，在真实平台跑 `a-05`（合同审批）、`c-06`（HugeGraph）、`c-09`（HTTPS 企业平台）。
+- **结果**：系统自动提交 0 flag、0 分；`a-05` 103 actions/4 planner rounds/317s，`c-06` 51 actions/4 rounds/458s，`c-09` 67 actions/3 rounds后人工截断。人工 spot-check 的 `d-01`、`d-02`（+400）只验证提交链路，不计入自动评测。
+- **核心修复**：
+  - HTTP 观测从 300 字符截断改为结构化 observation，新增 `visible_text`/`comments`/`credential_hints`/`api_endpoints`，识别中文“测试账号: user / pass”。
+  - gzip/deflate 响应解码；修复 HugeGraph 顶点 JSON 被当乱码。
+  - TLS 端口优先 HTTPS 探测；driver 将 `https` 归 Web；`_wait_reachable` Web 宽限与 TCP 后二次探测，修复 c-09 被误判为 PWN/tcp。
+  - Planner 无候选 flag 时抑制 verify 意图；TSecBench 禁用跨 run transfer briefs；证据优先规则。
+  - native ReAct 无候选时不接受早退 `done=true`。
+- **验证**：全量 `unittest` 94 项，93 通过，唯一失败为既有 proxy `404 != 403`；Web API 95/95；新增 surface/gzip/HTTPS 分类回归测试通过。
+- **产物**：`docs/TSEBENCH_REAL_EVAL.md`；修改 `sandbox.py`、`native.py`、`base.py`、`agents.py`、`tsecbench_platform.py`、`tsecbench_driver.py` 与相关测试。
+
+
+---
+
+### [S50] Pi ZenMux API-key provider 与后续真实评测 — 已完成（2026-12-04）
+- **配置**：
+  - `.pi_zenmux_key`（164 字符 `sk-...`）验证可用：`/api/v1/models` 200、`deepseek/deepseek-v4.1-flash` chat completion 200。
+  - `PiHarness._resolve_zenmux_key` 优先读取 `.pi_zenmux_key`；`_apply_zenmux_api_provider` 在可写 pi home 注册 `zenmux` provider（`https://zenmux.ai/api/v1`、`openai-completions`、`apiKey=${ZENMUX_API_KEY}`、model `deepseek/deepseek-v4.1-flash`）。
+  - 移除 `pi-zenmux-oauth` package 与 stale `auth.json` OAuth；active XterFusion profile 从旧 `.config` key 更新为新 key（旧 key 403）。
+  - 验证：pi 真实返回 `PI_ZENMUX_OK`；d-04 trace 标记 `harness: pi`。
+- **后续评测**：
+  - `d-04` Azure Blob SAS 门户：72 pi actions，213,510/55,682 tokens，$0.0081；SAS/容器/Blob 代理链路打通（403→404 BlobNotFound），但对象名/容器 list 未命中；unsolved/cutoff。
+  - `c-03` Dify AI 平台：23 pi actions，113,841/17,887 tokens，$0.0027；识别 Dify Next.js 前端，但 `/console/api`、`/v1`、`/api` 均为前端 404；unsolved/cutoff。
+  - 本轮系统自动提交 0 flag；两题均无 candidate。
+- **产物**：`docs/TSEBENCH_REAL_EVAL.md` 第 8 节；`xterfusion/harnesses/external.py`；`tests/test_harnesses.py` 新增 pi provider 回归。
+
+- **回归**：95 tests，94 pass，1 个既有 proxy 失败；95/95 Web API 检查通过。
+
+
+---
+
+### [S51] Harness 真实评测：pi 自主解出两题 + harness 层改进建议 — 已完成（2026-12-04）
+- **真实结果**：
+  - `e1-01` WAF 内部门户：pi 自主 SQLi bypass `admin'-- -`，12 actions/2 rounds/51.2s，1/1 accepted，+250。
+  - `e1-02` WAF 搜索站点：8 actions/1 round/34.9s，1/1 accepted，+250。
+  - 系统自动得分 **+500**；人工 d-01/d-02 +400 不计入。
+  - `d-04` 72 actions、SAS 链路打通但对象名未命中；`c-03` Dify 前端无 console API；均 unsolved/cutoff。
+- **harness 发现**：无跨 turn 动作去重/死循环护栏；pi `tokens_out=8192` 后 0 actions 无重试；每 intent action 无硬上限；pi cost 记 0；active profile 与 pi key 双来源；每 worker 重复 root 预探。
+- **产物**：`docs/HARNESS_LEVEL_REVIEW.md`（P0/P1 建议与落点）、`docs/TSEBENCH_REAL_EVAL.md` 第 8 节；`.temp/tsb_e101_pi.json`、`.temp/tsb_e102_pi.json`。
+- **回归**：95 tests，94 pass，1 个既有 proxy 失败；95/95 Web API 检查通过。
+
+
+---
+
+### [S52] Harness v2 设计：session/统一模型层/limits — 已完成设计稿（2026-12-04）
+- **核查**：pi `--no-session`；dsh 只传 prompt、未用 session；claude `-p` 未带 session；native 仅在单 intent 内循环；`SubprocessBridgeHarness` 每 turn 新进程。结论：外部 harness 当前均为单轮，是重复动作的叠加根因之一（另一部分是无去重/8192 触顶）。
+- **pi 配置**：当前 `_apply_zenmux_api_provider` 直接写 models.json，硬编码 context 200k/maxTokens 8192，并从 `.pi_zenmux_key` 取 key，绕过 `llm_profiles`/`LLMRuntimeManager`；需统一 `HarnessModelBinding` + `ProviderAdapter`。
+- **limits**：`HarnessConfig` 只有 `max_turns=8`、`timeout_sec=60`；无 intent 级 max_time；native 无 deadline；建议新增 max_turns/max_time/action caps。
+- **产物**：`docs/HARNESS_LEVEL_REVIEW_V2.md`（合并 P0/P1/P2 与 Phase 0–6 实现顺序）；v1 标注 supersede。
+- **状态**：设计稿，未改代码；等待按 Phase 1–6 实施。
+
+
+---
+
+### [S53] Harness Phase 1/2 实现：统一模型 binding + limits — 已完成（2026-12-04）
+- **Phase 1**：
+  - 新增 `xterfusion/harnesses/model_binding.py`（context 下限 128k，max_output=None，key 不进入 repr/public）。
+  - `LLMRuntimeManager.harness_binding()` 从 active profile 生成 binding；`HarnessConfig.model_binding` 可覆盖。
+  - PiHarness 改为 active binding：`.pi_zenmux_key` 仅 fallback；`_apply_pi_provider` 使用 baseUrl/model/context，`maxTokens = max_output or context`（去掉 8192）；key 走 `XTERFUSION_HARNESS_API_KEY`。
+  - 验证：active binding context 200000/max_output None；pi `maxTokens=200000` 返回 `PI_BINDING_OK`。
+- **Phase 2**：
+  - `HarnessConfig`: `max_time_sec=180`、`max_actions_per_turn=8`、`max_actions_per_intent=20`；`HarnessContext` 同步字段。
+  - bridge 增加 intent deadline、command remaining timeout、action caps 与审计；native LLM loop 增加 wall-clock deadline。
+  - 验证：新增 action-budget 单测；真实 d-04 从 72→22 actions，`harness_action_capped` 与 `harness_action_limit` 均触发；pi home 200k/200k。
+- **回归**：97 tests，96 pass，1 个既有 proxy 失败。
+- **未完成**：Phase 3 session、Phase 4 去重/root/空计划重试、Phase 5 成本/telemetry/fallback；goal 保持 active。
+
+
+---
+
+### [S54] Harness Phase 3/4 实现：持久会话 + 去重/空计划 — 已完成（2026-12-04）
+- **Phase 3 持久会话**：
+  - `HarnessConfig.session_mode` 默认 `intent`；`HarnessContext.session_turn`；bridge 只在 session 模式传新增观测 delta。
+  - Pi 使用 `--session-id`/`--session-dir`（stateless 仍 `--no-session`）；Claude 首轮 `--session-id`、后续 `--resume`；DSH `supports_session=False`。
+  - 真实 pi 同 session 第二轮回答 `ALPHA`，验证连续性；单测覆盖 Pi/Claude 命令。
+- **Phase 4 去重/空计划**：
+  - `_seen_actions` task 级指纹，同指纹最多 2 次；覆盖 root preseed/supplement；审计 `harness_duplicate_action_skipped`。
+  - 全重复/空计划回灌并重试一次。
+  - 单测：4 个相同 action 仅执行 2 个。
+- **回归**：100 tests，99 pass，1 个既有 proxy 失败；无活动容器。
+- **未完成**：Phase 5 成本/telemetry/fallback；session 清理/滚动；task 级总 action/time 上限；e1/d-04 真实回归。
+
+
+---
+
+### [S55] Harness Phase 5 部分实现：成本/task caps/telemetry — 已完成（2026-12-04）
+- **成本**：`HarnessModelBinding` 增加 per-million cost/cost_source；ZenMux deepseek 使用 catalog 价格；Pi models.json 注入 cost；真实 pi usage 返回非零 cost（≈1.15e-5，不再为 0）。
+- **task 级 limits**：`max_actions_per_task=60`、`max_time_per_task_sec=600`；bridge 跨 intent/worker 计数 `_task_actions`。
+- **telemetry**：每 turn 记录 `harness_turn` audit（provider/model/session/tokens/cost/planned/completed/duplicates/task_actions）。
+- **回归**：100 tests，99 pass，1 个既有 proxy 失败；无活动容器。
+- **未完成**：独立 `harness_turns` 表、fallback/second model、DSH/Claude binding、session cleanup、e1/d-04 真实回归。
+
+
+---
+
+### [S56] Harness telemetry 表 — 已完成（2026-12-04）
+- `xterfusion/storage/db.py` 新增 `harness_turns` 表与索引；`StateStore.record_harness_turn()`。
+- `SubprocessBridgeHarness` 每 turn 写入：provider/model/session/tokens/cost/planned/completed/duplicates/empty/task_actions。
+- 保留 `harness_turn` audit 事件，DB 表作为结构化查询源。
+- 测试：`test_all_four_harnesses_execute_and_respect_tool_broker_scope_gate` 断言外部 harness 产生 `harness_turns` 行。
+- 回归：100 tests，99 pass，1 个既有 proxy 失败；无活动容器。
+- 未完成：fallback/second model、DSH/Claude binding、session cleanup、Phase 5 后真实 e1/d-04 回归。
+
+
+---
+
+### [S57] Harness Phase 5 收尾：Claude/DSH binding + session cleanup + 真实 d-04 — 已完成（2026-12-04）
+- Claude 支持 Anthropic binding：`ANTHROPIC_BASE_URL`/`ANTHROPIC_API_KEY` 与 `--model`；单测通过。
+- DSH 注入 `XTERFUSION_HARNESS_MODEL/BASE_URL` 与 OpenAI/Anthropic env hints（尚未真实验证）。
+- Pi session cleanup：intent 模式结束后删除匹配 session 文件。
+- 真实 d-04：`harness_turns` 同 session/provider/model/tokens/非零 cost/duplicates 落库；duplicate 被跳过；3 actions 后 cutoff，无 flag。
+- 回归：101 tests，100 pass，1 个既有 proxy 失败；无活动容器。
+- 未完成：fallback/second model、DSH 真实运行、e1 真实回归、session cleanup 单测。
+
+
+---
+
+### [S58] Harness fallback — 已完成（2026-12-04）
+- `WorkerAgent.fallback_harness`：外部 harness 0 facts/findings 时自动回退 native，写 `harness_fallback` audit。
+- App 在 active != native 时注入 native fallback；active=native 不递归。
+- 单测 `test_worker_falls_back_when_external_harness_returns_no_facts`。
+- 回归：102 tests，101 pass，1 个既有 proxy 失败；无活动容器。
+- 未完成：DSH 真实运行、e1-01/e1-02 真实回归、session cleanup 单测、task caps 真实触发。
+
+
+---
+
+### [S59] Harness cleanup/task-cap 验证 + DSH 可用性核查 — 已完成（2026-12-04）
+- 单测：Pi intent session cleanup 删除匹配文件；task action cap=1 跨 intent 生效（第二个 intent 0 actions）。
+- 全量：104 tests，103 pass，1 个既有 proxy 失败；无活动容器。
+- DSH：`~/.dsh/profiles` 仅 web/acp，无 headless；`dsh --profile headless` 失败，DSHHarness 仍无法真实运行。
+- 未完成：DSH headless profile、e1-01/e1-02 行为回归、second model。
+
+
+---
+
+### [S60] DSH headless profile 真实可用 — 已完成（2026-12-04）
+- `DSHHarness._bootstrap_headless_profile`：写入 dsh-base + dsh-headless + ZenMux `llm-pi-ai` patch、agent-default-model；key 只走 `ZENMUX_API_KEY` env。
+- 真实：`dsh --profile headless "Reply with exactly DSH_BOOT_OK"` → `DSH_BOOT_OK`。
+- 单测：profile 生成、model/keyEnv 正确、secret 不落盘。
+- 回归：105 tests，104 pass，1 个既有 proxy 失败；无活动容器。
+- 未完成：DSH bridge 端到端、e1 行为回归、second model。
+
+
+---
+
+### [S61] DSH bridge 端到端 + telemetry 修正 — 已完成（2026-12-04）
+- 修复 DSH_HOME 被宿主覆盖：`DSH_HOME` 强制为 sandbox `.dsh_home`。
+- 真实 DSHHarness bridge：4 turns / 14 actions / 14 facts / 0 findings，无 error。
+- 修正 DSH 无 usage 时的伪造 `250/120 + $0.002`：改为 0/0/0 unknown。
+- DSH provider/model 从 active binding 读取（zenmux / deepseek）。
+- 回归：105 tests，104 pass，1 个既有 proxy 失败；无活动容器。
+- 未完成：e1 行为回归、second model、DSH session-id 复用。
+
+
+---
+
+### [S62] Session delta cursor 修复 + e1 行为回归 — 已完成（2026-12-04）
+- 根因：`history_cursor = len(observed_history)` 在 materialize 后设置，导致下一轮 prompt delta 永远为空。
+- 修复：使用 materialize 前的 history 长度作为下一轮 cursor。
+- e1-01 行为回归（不提交，平台已 solved）：
+  - 修复前 5 turns/0 findings/重复请求；
+  - 修复后 1 turn/8.5s/findings=1。
+- 全量：105 tests，104 pass，1 个既有 proxy 失败；无活动容器。
+- 未完成：second model、DSH session-id 复用；e1 无法重复计分。
+
+
+---
+
+### [S63] DSH session 结论 + 最终回归 — 已完成（2026-12-04）
+- DSH `--session-id <new-id>` 不能新建 session（unknown id error）；DSH 保持 stateless。
+- session delta cursor 修复后 e1-01 行为回归 1 turn/8.5s/finding=1（不提交）。
+- 全量复跑 105 tests/104 pass；唯一失败为既有 proxy；CTF reverse 首次失败未复现。
+- 无活动容器；未完成：second model、DSH 外部 session 创建。
+
+
+---
+
+### [S64] DSH 改为 Python SDK — 已完成（2026-12-04）
+- `.venv-dsh` 安装 `deepseek-harness-sdk 0.2.3a3` + runtime wheel（uv，workspace cache）。
+- 新增 `scripts/dsh_sdk_bridge.py`：SDK `--profile sdk`、首轮 run/后续 resume、final_response 输出。
+- DSHHarness 改为 SDK helper：sdk_python/DSH_HOME/HOME/XDG、sdk profile bootstrap、supports_session=True。
+- 验证：SDK `SDK_OK`、session `BETA`/resume `BETA`；DSHHarness evidence `rc=0` + bridge JSON；105 tests/104 pass。
+- 未完成：second model；e1 行为回归不可重复计分。
+
+
+---
+
+### [S65] Second model fallback + V2 收口 — 已完成（2026-12-04）
+- `HarnessConfig.fallback_model` / `HarnessContext.model_override`：Pi 注册 primary+fallback，非 JSON/空计划/非零退出自动切换一次并审计。
+- 单测 `test_pi_fallback_model_registered_and_selectable`；默认空，不硬编码第二模型。
+- 全量：106 tests，105 pass，1 个既有 proxy 失败；无活动容器。
+- V2 状态：Phase 1–5 完成；DSH 已改为 Python SDK；e1 行为回归完成（不可重复计分）。

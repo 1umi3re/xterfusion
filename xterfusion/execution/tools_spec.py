@@ -133,7 +133,7 @@ DEFAULT_TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "tool_name": "sandbox_cmd",
-        "display_name": "受控命令与版本化脚本执行 (sandbox_cmd)",
+        "display_name": "Bash 受控命令与版本化脚本执行 (bash)",
         "category": "sandbox",
         "description": "执行白名单命令或已通过 sandbox_write_script 纳入 Git 版本控制的脚本文件。严禁 bash -c / python -c / node -e 等内联或间接代码执行。",
         "risk_level": "medium",
@@ -509,6 +509,233 @@ DEFAULT_TOOL_SPECS: list[dict[str, Any]] = [
             "cleanup_plan": "只读解析附件，修复产物保存于任务 work/ 目录",
         },
     },
+    # ------------------------------------------------------------------
+    # Artifact / DB / credential tooling (P1, docs/plans/03_tooling.md)
+    # ------------------------------------------------------------------
+    {
+        "tool_name": "artifact_fetch",
+        "display_name": "远程制品下载与自动分诊 (artifact_fetch)",
+        "category": "artifact",
+        "description": "将授权目标上的文件（下载/LFI/返回二进制内容的端点）以原始字节抓取到任务沙箱，登记 SHA-256 证据并做确定性自动分诊（压缩包解压、SQLite schema、字符串预览）。",
+        "risk_level": "low",
+        "default_decision": "allow",
+        "is_idempotent": True,
+        "max_timeout_sec": 30.0,
+        "rate_limit_rpm": 120,
+        "max_output_bytes": 524288,
+        "require_explanation": True,
+        "require_cleanup_on_write": False,
+        "allowed_channels": ["local"],
+        "param_schema": {
+            "required": [],
+            "optional": ["url", "path", "query", "method", "headers", "cookies", "use_cookies",
+                         "follow_redirects", "max_bytes", "save_name", "auto_triage",
+                         "source_evidence_hashes"],
+            "properties": {
+                "url": {"type": "string", "description": "绝对 http(s) URL（host 必须是授权目标）"},
+                "path": {"type": "string", "description": "目标路径（与 url 二选一）"},
+                "auto_triage": {"type": "boolean", "description": "默认 true：解压压缩包/输出 SQLite schema/字符串"},
+            },
+            "examples": [
+                {"tool_name": "artifact_fetch", "target": "10.0.0.5", "port": 80,
+                 "params": {"path": "/files/export?id=123", "cookies": {"SESSION": "..."},
+                            "auto_triage": True},
+                 "rationale": "download the exposed SQLite database for inspection",
+                 "estimated_impact": "low", "is_idempotent": True}
+            ],
+        },
+        "explanation_template": {
+            "rationale": "说明该文件/下载端点的前置线索",
+            "expected_observation": "文件类型、SHA-256、自动分诊结果",
+            "estimated_impact": "low",
+            "cleanup_plan": "只读下载，保存于任务沙箱 artifacts/",
+        },
+    },
+    {
+        "tool_name": "archive_extract",
+        "display_name": "安全压缩包解压 (archive_extract)",
+        "category": "artifact",
+        "description": "在任务沙箱内安全解压 zip/tar/gzip（防 Zip-Slip/Zip-Bomb/符号链接），可先用 source.url 单动作下载再解压，输出文件清单与 SHA-256。",
+        "risk_level": "low",
+        "default_decision": "allow",
+        "is_idempotent": True,
+        "max_timeout_sec": 30.0,
+        "rate_limit_rpm": 60,
+        "max_output_bytes": 524288,
+        "require_explanation": True,
+        "require_cleanup_on_write": True,
+        "allowed_channels": ["local"],
+        "param_schema": {
+            "required": ["source"],
+            "optional": ["dest_subdir", "max_files", "max_bytes"],
+            "properties": {
+                "source": {"type": "object", "description": "{url} | {sha256} | {rel_path}"},
+                "dest_subdir": {"type": "string", "description": "work/ 下的相对解压目录"},
+            },
+            "examples": [
+                {"tool_name": "archive_extract", "target": "workspace://local", "port": None,
+                 "params": {"source": {"rel_path": "work/artifacts/0123456789abcdef_bundle.zip"}},
+                 "rationale": "safe extraction of the fetched backup archive",
+                 "estimated_impact": "low", "is_idempotent": True}
+            ],
+        },
+        "explanation_template": {
+            "rationale": "说明解压该压缩包的目标",
+            "expected_observation": "解压文件清单与敏感文件",
+            "estimated_impact": "low",
+            "cleanup_plan": "产物仅在任务 work/ 目录内",
+        },
+    },
+    {
+        "tool_name": "sqlite_query",
+        "display_name": "只读 SQLite 查询 (sqlite_query)",
+        "category": "artifact",
+        "description": "对任务沙箱内的 SQLite 数据库执行只读 schema/tables/query/table_rows 检查（authorizer + query_only + 时限 + 行/单元格上限），支持 source.url 单动作下载并查询。",
+        "risk_level": "low",
+        "default_decision": "allow",
+        "is_idempotent": True,
+        "max_timeout_sec": 20.0,
+        "rate_limit_rpm": 120,
+        "max_output_bytes": 524288,
+        "require_explanation": True,
+        "require_cleanup_on_write": False,
+        "allowed_channels": ["local"],
+        "param_schema": {
+            "required": ["source", "operation"],
+            "optional": ["sql", "sql_params", "table", "max_rows", "max_cell_chars", "timeout_sec"],
+            "properties": {
+                "source": {"type": "object", "description": "{url} | {sha256} | {rel_path}"},
+                "operation": {"type": "string", "enum": ["schema", "tables", "query", "table_rows"]},
+                "sql": {"type": "string", "description": "单条 SELECT/WITH/EXPLAIN 语句"},
+            },
+            "examples": [
+                {"tool_name": "sqlite_query", "target": "10.0.0.5", "port": 80,
+                 "params": {"source": {"url": "http://10.0.0.5/files/export?id=123"},
+                            "operation": "query", "sql": "SELECT name, sql FROM sqlite_master"},
+                 "rationale": "query the downloaded sqlite receipt database read-only",
+                 "estimated_impact": "low", "is_idempotent": True}
+            ],
+        },
+        "explanation_template": {
+            "rationale": "说明查询该数据库的线索",
+            "expected_observation": "表结构、行数据或 flag",
+            "estimated_impact": "low",
+            "cleanup_plan": "只读查询，不写入数据库",
+        },
+    },
+    {
+        "tool_name": "hash_crack",
+        "display_name": "离线哈希破解 (hash_crack · 有界)",
+        "category": "artifact",
+        "description": "对已捕获的哈希（md5/sha1/sha256/sha512/bcrypt/ntlm）使用已捕获/证据派生的有限候选离线校验；严格限时限量，不联网、不读宿主文件。",
+        "risk_level": "medium",
+        "default_decision": "allow",
+        "is_idempotent": True,
+        "max_timeout_sec": 30.0,
+        "rate_limit_rpm": 30,
+        "max_output_bytes": 262144,
+        "require_explanation": True,
+        "require_cleanup_on_write": False,
+        "allowed_channels": ["local"],
+        "param_schema": {
+            "required": [],
+            "optional": ["hashes", "source_evidence_hashes", "text", "algorithms", "candidates",
+                         "candidate_source_evidence_hashes", "wordlist_rel_path",
+                         "max_candidates", "max_seconds"],
+            "properties": {
+                "hashes": {"type": "array", "description": "待破解哈希列表"},
+                "source_evidence_hashes": {"type": "array", "description": "从证据中提取哈希"},
+            },
+            "examples": [
+                {"tool_name": "hash_crack", "target": "workspace://local", "port": None,
+                 "params": {"hashes": ["$2y$10$..."], "candidates": ["admin123"],
+                            "source_evidence_hashes": ["<ev sha>"], "max_candidates": 2000},
+                 "rationale": "recover the captured bcrypt password for reuse",
+                 "estimated_impact": "medium", "is_idempotent": True}
+            ],
+        },
+        "explanation_template": {
+            "rationale": "说明哈希来源与候选依据",
+            "expected_observation": "匹配出的明文候选",
+            "estimated_impact": "medium",
+            "cleanup_plan": "纯离线计算，无网络/宿主副作用",
+        },
+    },
+    {
+        "tool_name": "credential_reuse",
+        "display_name": "捕获凭据复用验证 (credential_reuse)",
+        "category": "web",
+        "description": "将已存证的 API Key/Bearer/Cookie/Basic/Query Token 重放到 ≤5 个明确目标端点，输出响应差异；受持久化尝试账本限制，禁止字典爆破，密钥不回显。",
+        "risk_level": "medium",
+        "default_decision": "allow",
+        "is_idempotent": False,
+        "max_timeout_sec": 30.0,
+        "rate_limit_rpm": 30,
+        "max_output_bytes": 262144,
+        "require_explanation": True,
+        "require_cleanup_on_write": True,
+        "allowed_channels": ["local"],
+        "param_schema": {
+            "required": ["credential", "source_evidence_hashes", "probes"],
+            "optional": ["baseline_probe", "max_attempts"],
+            "properties": {
+                "credential": {"type": "object", "description": "{kind,name,value,username,password}"},
+                "probes": {"type": "array", "description": "≤5 个 {method,path,query,headers,form,json}"},
+            },
+            "examples": [
+                {"tool_name": "credential_reuse", "target": "10.0.0.5", "port": 80,
+                 "params": {"credential": {"kind": "header", "name": "X-API-Key", "value": "..."},
+                            "source_evidence_hashes": ["<ev sha>"],
+                            "probes": [{"method": "GET", "path": "/api/admin"}]},
+                 "rationale": "replay the captured service API key against protected endpoints",
+                 "estimated_impact": "medium", "is_idempotent": False}
+            ],
+        },
+        "explanation_template": {
+            "rationale": "说明凭据来源证据与复用目标",
+            "expected_observation": "端点授权状态/数据差异",
+            "estimated_impact": "medium",
+            "cleanup_plan": "只读复用尝试，受尝试账本限制",
+        },
+    },
+    {
+        "tool_name": "upload_exec",
+        "display_name": "上传并触发执行/包含 (upload_exec)",
+        "category": "web",
+        "description": "将任务内已存证/版本化的 payload 上传到授权目标的上传端点，并按模型给出的 ≤3 个 invoke 路径触发执行/包含；payload 来源与 SHA-256 全程留痕，不在本地执行。",
+        "risk_level": "medium",
+        "default_decision": "allow",
+        "is_idempotent": False,
+        "max_timeout_sec": 30.0,
+        "rate_limit_rpm": 20,
+        "max_output_bytes": 262144,
+        "require_explanation": True,
+        "require_cleanup_on_write": True,
+        "allowed_channels": ["local"],
+        "param_schema": {
+            "required": ["payload", "upload"],
+            "optional": ["invoke", "success_substrings"],
+            "properties": {
+                "payload": {"type": "object", "description": "{kind:script|artifact|evidence|inline,...}；≤8MiB"},
+                "upload": {"type": "object", "description": "{path,field,filename,content_type,form,...}"},
+                "invoke": {"type": "array", "description": "≤3 个 {method,path,query,form,json}"},
+            },
+            "examples": [
+                {"tool_name": "upload_exec", "target": "10.0.0.5", "port": 80,
+                 "params": {"payload": {"kind": "script", "script_rel_path": "scripts/<task>/shell.php"},
+                            "upload": {"path": "/upload.php", "field": "file"},
+                            "invoke": [{"method": "GET", "path": "/uploads/shell.php"}]},
+                 "rationale": "verify uploaded file execution path for the flag",
+                 "estimated_impact": "high", "is_idempotent": False}
+            ],
+        },
+        "explanation_template": {
+            "rationale": "说明上传/触发的利用链目标",
+            "expected_observation": "上传成功 URL 与触发响应",
+            "estimated_impact": "high",
+            "cleanup_plan": "记录上传文件名，可在任务结束前删除/清理",
+        },
+    },
 ]
 
 
@@ -631,6 +858,7 @@ class ToolRegistry:
           3. Inline interpreter execution hard block (bash -c / python -c / node -e)
           4. Mandatory structured call explanation check & Risk Floor enforcement
         """
+        proposal.tool_name = normalize_tool_name(proposal.tool_name)
         spec = self.get_spec(proposal.tool_name)
         rationale = (proposal.rationale or "").strip()
         expected_obs = (
@@ -676,6 +904,17 @@ class ToolRegistry:
                         spec=spec,
                     )
 
+            # Structured type/shape validation for the new artifact tools (actionable errors)
+            new_tool_error = _validate_new_tool_params(proposal)
+            if new_tool_error:
+                return ToolValidationResult(
+                    valid=False,
+                    reason=new_tool_error,
+                    effective_impact=effective_impact,
+                    explanation=explanation,
+                    spec=spec,
+                )
+
             # Enforce risk floor (agents may never downgrade risk below spec floor)
             spec_floor = spec["risk_level"]
             if RISK_RANK.get(effective_impact, 1) < RISK_RANK.get(spec_floor, 1):
@@ -686,6 +925,18 @@ class ToolRegistry:
                     if RISK_RANK.get(effective_impact, 1) < RISK_RANK["high"]:
                         effective_impact = "high"
                 elif method in ("POST", "PUT"):
+                    if RISK_RANK.get(effective_impact, 1) < RISK_RANK["medium"]:
+                        effective_impact = "medium"
+            elif proposal.tool_name == "upload_exec":
+                if RISK_RANK.get(effective_impact, 1) < RISK_RANK["high"]:
+                    effective_impact = "high"
+            elif proposal.tool_name == "credential_reuse":
+                probes = proposal.params.get("probes")
+                if isinstance(probes, list) and any(
+                    str((p or {}).get("method", "")).upper() in ("POST", "PUT", "PATCH")
+                    for p in probes
+                    if isinstance(p, dict)
+                ):
                     if RISK_RANK.get(effective_impact, 1) < RISK_RANK["medium"]:
                         effective_impact = "medium"
             explanation["estimated_impact"] = effective_impact
@@ -728,3 +979,273 @@ class ToolRegistry:
             explanation=explanation,
             spec=spec,
         )
+
+
+# ---------------------------------------------------------------------------
+# Tool-name normalisation, prompt-safe catalog, and new-tool parameter guards
+# ---------------------------------------------------------------------------
+
+_TOOL_ALIASES: dict[str, str] = {
+    # Model-facing name for the versioned shell/script runner.  Internally the
+    # canonical registry name remains sandbox_cmd for backward compatibility
+    # with the native solver, approvals, channel routing and existing tests.
+    "bash": "sandbox_cmd",
+    "shell": "sandbox_cmd",
+    "artifact-fetch": "artifact_fetch",
+    "artifactfetch": "artifact_fetch",
+    "artifacts_fetch": "artifact_fetch",
+    "archive-extract": "archive_extract",
+    "archiveextract": "archive_extract",
+    "extract_archive": "archive_extract",
+    "sqlite": "sqlite_query",
+    "sqlitequery": "sqlite_query",
+    "sqlite-query": "sqlite_query",
+    "hashcrack": "hash_crack",
+    "hash-crack": "hash_crack",
+    "crack_hash": "hash_crack",
+    "credential-reuse": "credential_reuse",
+    "credentialreuse": "credential_reuse",
+    "reuse_credential": "credential_reuse",
+    "uploadexec": "upload_exec",
+    "upload-exec": "upload_exec",
+    "upload_and_exec": "upload_exec",
+}
+
+
+def normalize_tool_name(name: str) -> str:
+    """Normalise model-emitted tool names to the canonical snake_case registry names."""
+    raw = str(name or "").strip().lower()
+    if not raw:
+        return raw
+    raw = raw.replace(" ", "_")
+    return _TOOL_ALIASES.get(raw, raw)
+
+
+_NEW_TOOL_NAMES = frozenset(
+    {
+        "artifact_fetch",
+        "archive_extract",
+        "sqlite_query",
+        "hash_crack",
+        "credential_reuse",
+        "upload_exec",
+    }
+)
+
+_SOURCE_KEYS = frozenset({"url", "sha256", "rel_path"})
+
+
+def _as_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _validate_source_dict(params: dict[str, Any]) -> str:
+    source = params.get("source")
+    if not isinstance(source, dict) or not source:
+        return "缺少必填参数 'source'（{url} | {sha256} | {rel_path}）。"
+    keys = {k for k in source if k in _SOURCE_KEYS and source.get(k)}
+    if len(keys) != 1:
+        return "source 必须且只能包含 url / sha256 / rel_path 之一。"
+    if "url" in keys and not isinstance(source.get("url"), str):
+        return "source.url 必须是字符串。"
+    if "sha256" in keys:
+        sha = str(source.get("sha256", "")).strip().lower()
+        if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+            return "source.sha256 必须是 64 位十六进制 SHA-256。"
+    if "rel_path" in keys and not isinstance(source.get("rel_path"), str):
+        return "source.rel_path 必须是字符串。"
+    return ""
+
+
+def _validate_new_tool_params(proposal: ActionProposal) -> str:
+    """Light structural validation for the six new tools (actionable messages)."""
+    tool = proposal.tool_name
+    if tool not in _NEW_TOOL_NAMES:
+        return ""
+    params = proposal.params if isinstance(proposal.params, dict) else {}
+    if tool == "artifact_fetch":
+        has_url = bool(params.get("url"))
+        has_path = "path" in params
+        if not has_url and not has_path:
+            return "artifact_fetch 需要 'url' 或 'path' 之一。"
+        if has_url and has_path:
+            return "artifact_fetch 的 'url' 与 'path' 只能二选一。"
+        method = str(params.get("method") or "GET").upper()
+        if method not in ("GET", "POST", "HEAD", "PUT", "PATCH"):
+            return f"artifact_fetch 不支持 method '{method}'。"
+        if params.get("max_bytes") is not None and _as_int(params.get("max_bytes")) is None:
+            return "artifact_fetch.max_bytes 必须是整数。"
+        if "follow_redirects" in params and not isinstance(params.get("follow_redirects"), bool):
+            return "artifact_fetch.follow_redirects 必须是布尔值。"
+        return ""
+    if tool in ("archive_extract", "sqlite_query"):
+        err = _validate_source_dict(params)
+        if err:
+            return err
+        if tool == "archive_extract":
+            for key in ("max_files", "max_bytes"):
+                if params.get(key) is not None and _as_int(params.get(key)) is None:
+                    return f"archive_extract.{key} 必须是整数。"
+            return ""
+        operation = str(params.get("operation") or "").strip().lower()
+        if operation not in ("schema", "tables", "query", "table_rows"):
+            return "sqlite_query.operation 必须是 schema|tables|query|table_rows。"
+        if operation == "query" and not str(params.get("sql") or "").strip():
+            return "sqlite_query operation='query' 需要 'sql'（单条 SELECT）。"
+        if operation == "table_rows" and not str(params.get("table") or "").strip():
+            return "sqlite_query operation='table_rows' 需要 'table'。"
+        for key in ("max_rows", "max_cell_chars"):
+            if params.get(key) is not None and _as_int(params.get(key)) is None:
+                return f"sqlite_query.{key} 必须是整数。"
+        return ""
+    if tool == "hash_crack":
+        hashes = params.get("hashes")
+        sources = params.get("source_evidence_hashes")
+        text = params.get("text")
+        if not hashes and not sources and not text:
+            return "hash_crack 需要 'hashes' / 'source_evidence_hashes' / 'text' 之一。"
+        if hashes is not None and not isinstance(hashes, (list, str)):
+            return "hash_crack.hashes 必须是列表或字符串。"
+        for key in ("candidates", "candidate_source_evidence_hashes", "algorithms"):
+            if params.get(key) is not None and not isinstance(params.get(key), list):
+                return f"hash_crack.{key} 必须是列表。"
+        for key in ("max_candidates", "max_seconds"):
+            if params.get(key) is not None and _as_int(params.get(key)) is None:
+                return f"hash_crack.{key} 必须是整数。"
+        return ""
+    if tool == "credential_reuse":
+        credential = params.get("credential")
+        if not isinstance(credential, dict) or not credential:
+            return "credential_reuse.credential 必须是对象。"
+        kind = str(credential.get("kind") or "header").lower()
+        if kind not in ("header", "bearer", "cookie", "basic", "query", "json"):
+            return f"credential_reuse.credential.kind 不支持 '{kind}'。"
+        refs = params.get("source_evidence_hashes")
+        if not isinstance(refs, list) or not refs:
+            return "credential_reuse 需要 source_evidence_hashes（凭据来源证据）。"
+        probes = params.get("probes")
+        if not isinstance(probes, list) or not probes:
+            return "credential_reuse.probes 必须是非空列表。"
+        if len(probes) > 5:
+            return "credential_reuse.probes 最多 5 个。"
+        for probe in probes:
+            if not isinstance(probe, dict) or not str(probe.get("path") or "").startswith("/"):
+                return "credential_reuse.probes 每项必须包含以 / 开头的 path。"
+            method = str(probe.get("method") or "GET").upper()
+            if method not in ("GET", "HEAD", "POST"):
+                return f"credential_reuse.probes 不支持 method '{method}'。"
+        return ""
+    if tool == "upload_exec":
+        payload = params.get("payload")
+        if not isinstance(payload, dict) or not payload:
+            return "upload_exec.payload 必须是对象。"
+        kind = str(payload.get("kind") or "script").lower()
+        if kind not in ("script", "artifact", "evidence", "inline"):
+            return f"upload_exec.payload.kind 不支持 '{kind}'。"
+        if kind == "script" and not str(payload.get("script_rel_path") or "").strip():
+            return "upload_exec payload.kind=script 需要 script_rel_path。"
+        if kind in ("artifact", "evidence") and not (payload.get("sha256") or payload.get("rel_path")):
+            return "upload_exec payload 需要 sha256 或 rel_path。"
+        upload = params.get("upload")
+        if not isinstance(upload, dict) or not str(upload.get("path") or "").startswith("/"):
+            return "upload_exec.upload 必须包含以 / 开头的 path。"
+        invoke = params.get("invoke")
+        if invoke is not None:
+            if not isinstance(invoke, list):
+                return "upload_exec.invoke 必须是列表。"
+            if len(invoke) > 3:
+                return "upload_exec.invoke 最多 3 个。"
+            for inv in invoke:
+                if not isinstance(inv, dict) or not str(inv.get("path") or "").startswith("/"):
+                    return "upload_exec.invoke 每项必须包含以 / 开头的 path。"
+        return ""
+    return ""
+
+
+def _spec_to_catalog_entry(spec: dict[str, Any]) -> dict[str, Any]:
+    schema = spec.get("param_schema") or {}
+    properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    examples = schema.get("examples") if isinstance(schema.get("examples"), list) else []
+    example: dict[str, Any] | None = None
+    if examples and isinstance(examples[0], dict):
+        raw_example = examples[0]
+        # Keep only the copy-paste-relevant bits: target/port always come from the
+        # current intent, and embedding example targets can confuse prompt parsers.
+        example = {
+            "tool_name": raw_example.get("tool_name", spec.get("tool_name", "")),
+            "params": raw_example.get("params", {}),
+        }
+    return {
+        "category": spec.get("category", ""),
+        "risk": spec.get("risk_level", "low"),
+        "default_decision": spec.get("default_decision", "allow"),
+        "required": list(schema.get("required") or []),
+        "optional": list(schema.get("optional") or []),
+        "params": properties,
+        "example": example,
+        "max_output_bytes": int(spec.get("max_output_bytes") or 262144),
+        "timeout_sec": float(spec.get("max_timeout_sec") or 30.0),
+        "description": str(spec.get("description") or "")[:180],
+    }
+
+
+def render_tool_catalog(
+    specs: list[dict[str, Any]],
+    *,
+    enabled_only: bool = True,
+    categories: set[str] | None = None,
+    max_total_chars: int = 16384,
+) -> dict[str, Any]:
+    """Return a prompt-safe tool catalog derived from the persisted tool specifications."""
+    catalog: dict[str, Any] = {}
+    for spec in specs or []:
+        if not isinstance(spec, dict):
+            continue
+        if enabled_only and not spec.get("enabled", True):
+            continue
+        if categories and str(spec.get("category", "")) not in categories:
+            continue
+        name = str(spec.get("tool_name"))
+        public_name = "bash" if name == "sandbox_cmd" else name
+        catalog[public_name] = _spec_to_catalog_entry(spec)
+    # Bound prompt growth while keeping the six artifact tools' copy-paste examples:
+    # 1) drop descriptions, 2) drop examples of non-artifact tools, 3) drop all examples,
+    # 4) keep at most 24 lowest-risk tools.
+    def _size() -> int:
+        return len(json.dumps(catalog, ensure_ascii=False))
+
+    if _size() > max_total_chars:
+        for entry in catalog.values():
+            entry["description"] = ""
+    if _size() > max_total_chars:
+        for name, entry in catalog.items():
+            if name not in _NEW_TOOL_NAMES:
+                entry["example"] = None
+    if _size() > max_total_chars:
+        for entry in catalog.values():
+            entry["example"] = None
+    if _size() > max_total_chars:
+        order = sorted(
+            catalog.items(), key=lambda kv: RISK_RANK.get(str(kv[1].get("risk")), 1)
+        )
+        keep = {name for name, _ in order[:24]}
+        catalog = {name: entry for name, entry in catalog.items() if name in keep}
+    return catalog
+
+
+def default_tool_catalog() -> dict[str, Any]:
+    """Static catalog from DEFAULT_TOOL_SPECS (used by prompt builders without a DB)."""
+    seeded = []
+    for spec in DEFAULT_TOOL_SPECS:
+        if not isinstance(spec, dict):
+            continue
+        seeded.append({**spec, "enabled": True})
+    return render_tool_catalog(seeded)

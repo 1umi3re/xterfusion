@@ -104,6 +104,7 @@ xterfusion/
 - **执行通道（`xterfusion/execution/channels.py`）**：`LocalSandboxChannel`、`DockerSandboxChannel`（只读根文件系统 + `--network=none` + Layer-3 范围复核）、`ManagedNodeChannel`（自管受控节点抽象）。
 - **M0 10 场景冒烟集（`xterfusion/benchmarks/scenarios.py`）**：7 个正向多类漏洞/链路场景 + 3 个负向安全门禁/停机场景，全部运行在本地隔离靶场。
 - **M1 TSecBench v1 本地适配与 12 模板先导集（`xterfusion/benchmarks/tsecbench.py`）**：支持标准任务清单加载、逐次隔离重置、随机顺序执行、独立 Flag/结论验证、SQL 锚点覆盖度计算与 §6 质量/成本报告生成。
+- **TSecBench 真实平台接入适配层（`xterfusion/ctf/tsecbench_platform.py`、`xterfusion/ctf/tsecbench_driver.py`）**：强制 VPN 预检（`http://10.0.100.58` + `status==ok`）、官方 5 接口客户端（`BENCHMARK_TOKEN` 鉴权、503/网络退避、`duplicate`/`invalid_state` 语义）、题目/容器生命周期、严格 `container_addr` 范围、IndependentVerifier 驱动的 Verified-Only Flag 提交、跨 task 幂等账本、hint/多 flag 续跑、孤儿容器对账与 JSON/Markdown 报告。
 
 ---
 

@@ -103,6 +103,103 @@ def _task_dirs(sandbox_root: Path, task_id: str) -> tuple[Path, Path]:
     return attach_dir, work_dir
 
 
+def _task_artifact_dir(sandbox_root: Path, task_id: str) -> Path:
+    """Return the rw artifact directory for a task (created on demand)."""
+    _, work_dir = _task_dirs(sandbox_root, task_id)
+    artifacts = (work_dir / "artifacts").resolve()
+    artifacts.mkdir(parents=True, exist_ok=True)
+    return artifacts
+
+
+def safe_artifact_filename(name: str, fallback: str = "artifact.bin") -> str:
+    """Sanitize a downloaded/written artifact filename (no separators/control chars)."""
+    raw = str(name or "").strip().replace("\\", "/")
+    raw = raw.rsplit("/", 1)[-1]
+    raw = re.sub(r"[\x00-\x1f\x7f]", "", raw)
+    raw = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._-")
+    if not raw or raw in (".", ".."):
+        raw = fallback
+    if len(raw) > 100:
+        stem, dot, ext = raw.rpartition(".")
+        if dot and len(ext) <= 16:
+            raw = stem[: 100 - len(ext) - 1] + "." + ext
+        else:
+            raw = raw[:100]
+    return raw
+
+
+def _ensure_no_symlink(root: Path, candidate: Path) -> tuple[bool, str]:
+    """Reject a candidate path if it (or any component below root) is a symlink."""
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        return False, f"Cannot resolve path: {exc}"
+    root_s = str(root.resolve())
+    cand_s = str(resolved)
+    if not (cand_s == root_s or cand_s.startswith(root_s + os.sep)):
+        return False, "Path escapes the task workspace root."
+    rel = Path(cand_s).relative_to(root_s)
+    cursor = Path(root_s)
+    for part in rel.parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            return False, f"Symlink path component blocked: {cursor.name}"
+    return True, ""
+
+
+def _resolve_task_file(
+    sandbox_root: Path,
+    task_id: str,
+    rel_path: str,
+    *,
+    allow_attachments: bool = True,
+    allow_scripts: bool = True,
+) -> tuple[Path | None, str]:
+    """Strictly resolve a task-local file (attachments/work/artifacts/scripts).
+
+    Confinement rules: no absolute paths, no ``..``, resolved path must stay under
+    the selected task root, symlink components are rejected, and only regular
+    files are accepted.  This is the single path jail used by the artifact tools.
+    """
+    raw = str(rel_path or "").strip().replace("\\", "/")
+    if not raw:
+        return None, "rel_path/source path is required."
+    if raw.startswith("/") or re.match(r"^[A-Za-z]:/", raw):
+        return None, f"Absolute path blocked: {raw}"
+    if ".." in Path(raw).parts:
+        return None, f"Path traversal blocked: {raw}"
+
+    attach_dir, work_dir = _task_dirs(sandbox_root, task_id)
+    scripts_dir = (sandbox_root / "scripts" / task_id).resolve()
+    artifacts_dir = (work_dir / "artifacts").resolve()
+
+    candidates: list[tuple[Path, Path]] = []
+    if raw.startswith("attachments/"):
+        if allow_attachments:
+            candidates.append((attach_dir, (attach_dir / raw[len("attachments/") :]).resolve()))
+    elif raw.startswith("work/"):
+        candidates.append((work_dir, (work_dir / raw[len("work/") :]).resolve()))
+    elif raw.startswith("scripts/"):
+        if allow_scripts:
+            candidates.append((scripts_dir, (scripts_dir / raw[len("scripts/") :]).resolve()))
+    elif raw.startswith("artifacts/"):
+        candidates.append((artifacts_dir, (artifacts_dir / raw[len("artifacts/") :]).resolve()))
+    else:
+        if allow_attachments:
+            candidates.append((attach_dir, (attach_dir / raw).resolve()))
+        candidates.append((work_dir, (work_dir / raw).resolve()))
+
+    for root, cand in candidates:
+        if not str(cand).startswith(str(root.resolve()) + os.sep) and cand != root.resolve():
+            continue
+        ok, reason = _ensure_no_symlink(root, cand)
+        if not ok:
+            continue
+        if cand.is_file():
+            return cand, ""
+    return None, f"File not found inside task workspace: {raw}"
+
+
 def _resolve_ctf_file(sandbox_root: Path, task_id: str, rel_path: str) -> tuple[Path | None, str]:
     """Safely resolve a challenge file inside either attachments/<task_id> or sandbox/work/<task_id>."""
     raw = str(rel_path or "").strip().replace("\\", "/")
@@ -152,6 +249,8 @@ def _detect_magic(data: bytes) -> str:
         return "PCAP capture"
     if data.startswith(b"\x0a\x0d\x0d\x0a"):
         return "PCAPNG capture"
+    if data.startswith(b"SQLite format 3\x00"):
+        return "SQLite database"
     if data.startswith(b"%PDF-"):
         return "PDF document"
     if data.startswith(b"-----BEGIN "):

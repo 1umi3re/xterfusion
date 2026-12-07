@@ -31,6 +31,7 @@ import { InterceptRulesPage } from './pages/InterceptRulesPage';
 import { ApprovalsPage } from './pages/ApprovalsPage';
 import { LogsPage } from './pages/LogsPage';
 import { BenchmarksPage } from './pages/BenchmarksPage';
+import { TSecBenchPage } from './pages/TSecBenchPage';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('tasks');
@@ -330,6 +331,8 @@ export default function App() {
         {activeTab === 'logs' && <LogsPage />}
 
         {activeTab === 'benchmarks' && <BenchmarksPage systemInfo={systemInfo} />}
+
+        {activeTab === 'tsecbench' && <TSecBenchPage />}
       </Layout>
 
       <EvidenceDrawer

@@ -23,6 +23,15 @@ from xterfusion.benchmarks import (
     render_xbow_markdown,
 )
 from xterfusion.collab import IEASMAdapter
+from xterfusion.ctf import (
+    TSecBenchAuthError,
+    TSecBenchError,
+    TSecBenchPlatformClient,
+    TSecBenchRunDriver,
+    TSecBenchRunOptions,
+    TSecBenchStateError,
+    TSecBenchVpnPreflightError,
+)
 from xterfusion.ctf.importers import CtfContainerRunner
 from xterfusion.ctf.workspace import parse_connection_string
 from xterfusion.eval import EvaluationHarness, IsolatedLocalTarget
@@ -157,6 +166,7 @@ class WebConsoleServer:
         self.static_dir = Path(static_dir) if static_dir is not None else repo_root / "frontend" / "dist"
         self.reports_dir = Path(reports_dir) if reports_dir is not None else repo_root / "docs" / "reports"
         self.jobs = BackgroundJobManager()
+        self._tsecbench_lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         # Auto-seed evaluated XBOW tasks if present on disk and not yet in DB
@@ -441,6 +451,113 @@ class WebConsoleServer:
                 self.jobs.finish_job(jid, result={"suite": suite, "completed": True})
             except Exception as exc:
                 self.jobs.finish_job(jid, error=str(exc))
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return jid
+
+    def _tsecbench_status_payload(self) -> dict[str, Any]:
+        settings = self.app.tsecbench_settings.resolve()
+        scope = settings.platform_scope
+        challenges = self.app.store.fetchall(
+            """
+            SELECT unique_code, description, difficulty, level, total_score, flag_count,
+                   correct_flag_count, is_completed, container_status, container_addr_json,
+                   attempt_count, hint_used, awarded_score, last_task_id, last_run_id,
+                   status, error, last_synced_at
+            FROM tsecbench_challenges
+            WHERE platform_scope = ?
+            ORDER BY is_completed ASC, total_score DESC, unique_code ASC
+            """,
+            (scope,),
+        )
+        for challenge in challenges:
+            try:
+                challenge["container_addr"] = json.loads(
+                    challenge.pop("container_addr_json") or "[]"
+                )
+            except json.JSONDecodeError:
+                challenge["container_addr"] = []
+        runs = self.app.store.fetchall(
+            """
+            SELECT run_id, status, totals_json, error, started_at, finished_at
+            FROM tsecbench_runs
+            WHERE platform_scope = ?
+            ORDER BY started_at DESC
+            LIMIT 20
+            """,
+            (scope,),
+        )
+        for run in runs:
+            try:
+                run["totals"] = json.loads(run.pop("totals_json") or "{}")
+            except json.JSONDecodeError:
+                run["totals"] = {}
+        return {
+            "config": settings.to_dict(include_secret=False),
+            "counts": {
+                "challenges": len(challenges),
+                "completed": sum(1 for c in challenges if c.get("is_completed")),
+                "started": sum(
+                    1
+                    for c in challenges
+                    if c.get("container_status") in ("pending", "available", "stop_pending")
+                ),
+                "awarded_score": sum(int(c.get("awarded_score") or 0) for c in challenges),
+            },
+            "challenges": challenges,
+            "recent_runs": runs,
+        }
+
+    def _run_tsecbench_async(
+        self,
+        options: dict[str, Any],
+        run_id: str,
+        client: TSecBenchPlatformClient,
+        settings: Any,
+    ) -> str:
+        jid = self.jobs.create_job(
+            "tsecbench", run_id, {"max_challenges": options.get("max_challenges", 0)}
+        )
+
+        def _worker() -> None:
+            try:
+                driver = TSecBenchRunDriver(
+                    self.app, client, settings, reports_dir=self.reports_dir
+                )
+                report = driver.run(TSecBenchRunOptions.from_dict(options), run_id=run_id)
+                self.jobs.finish_job(
+                    jid,
+                    result={
+                        "run_id": run_id,
+                        "status": report.get("status", ""),
+                        "totals": report.get("totals", {}),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - report any driver failure to the console
+                try:
+                    with self.app.store.transaction() as conn:
+                        conn.execute(
+                            """
+                            UPDATE tsecbench_runs
+                            SET status = 'failed', error = ?, finished_at = ?
+                            WHERE run_id = ? AND status = 'running'
+                            """,
+                            (
+                                f"{type(exc).__name__}: {str(exc)[:1500]}",
+                                utc_now_iso(),
+                                run_id,
+                            ),
+                        )
+                except Exception:
+                    pass
+                self.jobs.finish_job(
+                    jid, error=f"{type(exc).__name__}: {str(exc)[:500]}"
+                )
+            finally:
+                try:
+                    self._tsecbench_lock.release()
+                except RuntimeError:
+                    pass
 
         threading.Thread(target=_worker, daemon=True).start()
         return jid
@@ -978,6 +1095,72 @@ class WebConsoleServer:
                 if path == "/api/ctf/platform/submissions":
                     tid_f = query.get("task_id", [""])[0].strip() or None
                     self._send_json(200, {"submissions": app.ctf_platform.list_submissions(task_id=tid_f)})
+                    return
+
+                if path == "/api/tsecbench/status":
+                    self._send_json(200, server_ref._tsecbench_status_payload())
+                    return
+
+                if path == "/api/tsecbench/config":
+                    self._send_json(
+                        200,
+                        {
+                            "config": app.tsecbench_settings.get(include_secret=False),
+                            "resolved": app.tsecbench_settings.resolve().to_dict(include_secret=False),
+                        },
+                    )
+                    return
+
+                if path == "/api/tsecbench/challenges":
+                    sync = query.get("sync", ["0"])[0].strip().lower() in ("1", "true", "yes")
+                    if sync:
+                        settings = app.tsecbench_settings.resolve()
+                        if not settings.configured:
+                            self._send_json(
+                                400,
+                                {"error": "TSecBench is not configured (base_url/BENCHMARK_TOKEN)."},
+                            )
+                            return
+                        client = TSecBenchPlatformClient.from_settings(settings)
+                        try:
+                            client.preflight_vpn()
+                            TSecBenchRunDriver(app, client, settings).sync_challenges()
+                        except TSecBenchVpnPreflightError as exc:
+                            self._send_json(502, exc.to_dict())
+                            return
+                        except (TSecBenchAuthError, TSecBenchStateError) as exc:
+                            self._send_json(502, {"error": exc.to_dict()})
+                            return
+                        except TSecBenchError as exc:
+                            self._send_json(502, {"error": exc.to_dict()})
+                            return
+                    self._send_json(200, server_ref._tsecbench_status_payload())
+                    return
+
+                if path == "/api/tsecbench/runs":
+                    runs = server_ref._tsecbench_status_payload().get("recent_runs", [])
+                    self._send_json(200, {"runs": runs})
+                    return
+
+                if path.startswith("/api/tsecbench/runs/"):
+                    run_id = path[len("/api/tsecbench/runs/") :].strip("/")
+                    row = app.store.fetchone(
+                        "SELECT * FROM tsecbench_runs WHERE run_id = ?", (run_id,)
+                    )
+                    if not row:
+                        self._send_json(404, {"error": f"Unknown TSecBench run: {run_id}"})
+                        return
+                    for key, default in (
+                        ("options_json", "{}"),
+                        ("challenge_codes_json", "[]"),
+                        ("totals_json", "{}"),
+                        ("report_json", "{}"),
+                    ):
+                        try:
+                            row[key.replace("_json", "")] = json.loads(row.pop(key) or default)
+                        except json.JSONDecodeError:
+                            row[key.replace("_json", "")] = {} if default == "{}" else []
+                    self._send_json(200, row)
                     return
 
                 if path.startswith("/api/tasks/") and path.endswith("/writeup"):
@@ -1648,6 +1831,109 @@ class WebConsoleServer:
                         return
                     jid = server_ref._run_benchmark_async(suite, harness_name=harness_name)
                     self._send_json(202, {"job_id": jid, "suite": suite, "status": "running"})
+                    return
+
+                if path == "/api/tsecbench/config":
+                    self._send_json(200, app.tsecbench_settings.update(body))
+                    return
+
+                if path == "/api/tsecbench/preflight":
+                    settings = app.tsecbench_settings.resolve()
+                    if not settings.configured:
+                        self._send_json(
+                            400,
+                            {"ok": False, "error": "TSecBench is not configured (base_url/BENCHMARK_TOKEN)."},
+                        )
+                        return
+                    client = TSecBenchPlatformClient.from_settings(settings)
+                    try:
+                        result = client.preflight_vpn()
+                    except TSecBenchVpnPreflightError as exc:
+                        self._send_json(502, exc.to_dict())
+                        return
+                    self._send_json(200, result)
+                    return
+
+                if path == "/api/tsecbench/run":
+                    settings = app.tsecbench_settings.resolve()
+                    if not settings.enabled:
+                        self._send_json(
+                            400,
+                            {
+                                "error": (
+                                    "TSecBench connector is disabled. Save enabled=true or set "
+                                    "BENCHMARK_BASE_URL + BENCHMARK_TOKEN in the environment."
+                                )
+                            },
+                        )
+                        return
+                    if not server_ref._tsecbench_lock.acquire(blocking=False):
+                        self._send_json(
+                            409, {"error": "A TSecBench run is already active in this process."}
+                        )
+                        return
+                    run_id = (
+                        str(body.get("resume_run_id") or "").strip()
+                        or new_id("tsbrun")
+                    )
+                    try:
+                        client = TSecBenchPlatformClient.from_settings(settings)
+                        options = dict(body)
+                        jid = server_ref._run_tsecbench_async(options, run_id, client, settings)
+                    except Exception as exc:  # noqa: BLE001 - release lock on startup failure
+                        try:
+                            server_ref._tsecbench_lock.release()
+                        except RuntimeError:
+                            pass
+                        self._send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
+                        return
+                    self._send_json(
+                        202, {"run_id": run_id, "job_id": jid, "status": "running"}
+                    )
+                    return
+
+                if path == "/api/tsecbench/cleanup":
+                    if server_ref._tsecbench_lock.locked():
+                        self._send_json(
+                            409,
+                            {"error": "Cannot cleanup while a TSecBench run is active in this process."},
+                        )
+                        return
+                    settings = app.tsecbench_settings.resolve()
+                    if not settings.enabled:
+                        self._send_json(400, {"error": "TSecBench connector is disabled."})
+                        return
+                    client = TSecBenchPlatformClient.from_settings(settings)
+                    try:
+                        client.preflight_vpn()
+                        wanted = body.get("challenges") or body.get("challenge_codes") or []
+                        if isinstance(wanted, str):
+                            wanted = [x.strip() for x in wanted.split(",") if x.strip()]
+                        if not isinstance(wanted, list) or not wanted:
+                            wanted = [
+                                c.unique_code
+                                for c in client.list_challenges()
+                                if c.container_status != "stopped"
+                            ]
+                        results = []
+                        for code in [str(x) for x in wanted]:
+                            try:
+                                res = client.close_challenge(code)
+                                results.append({"unique_code": code, "closed": res.closed})
+                            except TSecBenchError as exc:
+                                results.append(
+                                    {"unique_code": code, "closed": False, "error": exc.to_dict()}
+                                )
+                    except TSecBenchVpnPreflightError as exc:
+                        self._send_json(502, exc.to_dict())
+                        return
+                    except (TSecBenchAuthError, TSecBenchStateError) as exc:
+                        self._send_json(502, {"error": exc.to_dict()})
+                        return
+                    except TSecBenchError as exc:
+                        self._send_json(502, {"error": exc.to_dict()})
+                        return
+                    self._send_json(200, {"closed": results})
                     return
 
                 if path == "/api/ctf/tasks":

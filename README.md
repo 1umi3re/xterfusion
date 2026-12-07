@@ -80,6 +80,36 @@ docker compose -f docker-compose.ctf.yml up -d --build
 python3 scripts/e2e_docker_ctf_6categories.py --base-url http://127.0.0.1:18765
 ```
 
+### 2.7 TSecBench 真实平台评测接入（Live OpenAPI Adapter）
+在保留原有 M1 本地 12 模板适配器（`xterfusion/benchmarks/tsecbench.py`）的同时，新增真实 TSecBench 平台适配层（`xterfusion/ctf/tsecbench_platform.py` + `tsecbench_driver.py`），严格按 `/openapi/v1/challenges/*` 契约执行：**强制 VPN 预检 → 题目同步 → 容器启停 → 受控求解 → IndependentVerifier 独立验证 → Flag 提交与对账 → 资源回收**。
+
+```bash
+# 1) 从 TSecBench 跑分任务下发的凭证（token 也支持 Web Console 保存，展示时自动脱敏）
+export BENCHMARK_BASE_URL="http://<platform-host>"
+export BENCHMARK_TOKEN="<uuid>"
+# 可选：export TSECBENCH_VPN_HEALTH_URL="http://10.0.100.58"
+
+# 2) 强制 VPN 预检（失败会自动中止，退出码 2；不会继续任何平台调用）
+python3 -m xterfusion tsecbench-preflight
+
+# 3) 列出题目与作答进度
+python3 -m xterfusion tsecbench-list
+
+# 4) 试运行：只做预检/同步/选题，不启动靶场
+python3 -m xterfusion tsecbench-run --all --dry-run
+
+# 5) 正式跑分：默认仅提交 VERIFIED 证据 Flag，按收益排序，单题结束后自动 close
+python3 -m xterfusion tsecbench-run --all --order score --harness native   --max-runtime-sec 1800 --output-json docs/reports/tsecbench_run.json   --output-md docs/reports/tsecbench_run.md
+
+# 6) 本地缓存状态/最近 run（不访问平台）与异常容器回收
+python3 -m xterfusion tsecbench-status
+python3 -m xterfusion tsecbench-cleanup
+```
+
+- **安全边界**：`ScopePolicy` 只允许平台下发的 `container_addr`；关闭后地址绝不复用；默认 `submit_policy=verified`、`hint_policy=none`；提交账本跨 task 按 `(unique_code, flag_sha256)` 幂等，支持 `duplicate` 与限次/冷却。
+- **真实评测建议**：先在 Web Console「系统 → LLM」激活可用 Profile，再用 `--harness pi|dsh|claude`；`native` 为确定性基线。Web Console 新增「TSecBench 平台」页，可配置连接器、VPN 预检、同步题目、选题/排序、启动异步跑分并查看报告。
+- **离线验证**：`tests/test_tsecbench_platform.py`、`tests/test_tsecbench_driver.py`、`tests/test_tsecbench_web.py` 使用本地 fake 平台 API + 真实隔离 HTTP 靶标，无 VPN/无真实凭证即可回归全部五接口、预检失败中止、重复/错误 Flag、hint、孤儿容器回收与异常 close。
+
 ### 3. 运行 XBOW Validation Benchmarks 真实 Docker 容器化回归（§6，11/12 = 91.7% 动态 Flag 独立验证通过）
 ```bash
 # 列出本地已拉取的 104 道 XBOW 题目
@@ -113,7 +143,7 @@ python3 -m xterfusion eval-smoke
 ```
 
 ### 7. 启动 Web 控制台（对齐全要素产品界面 + XBOW 持久化靶场任务工作台）
-前端控制台完整覆盖 **功能**（`仪表盘`、`对话`、`任务`、`发现`、`流量`、`资产`）与 **系统**（`LLM`、`Agent`、`拦截规则 & 审批`、`日志`、`测评与协同`）11 大模块；启动时自动将 12 道 XBOW 容器实测靶场加载为持久化任务，点击任意任务「进入 →」即可在 8-Tab 单任务工作台（`会话`、`总览`、`探索链路`、`发现`、`测试资产`、`资产覆盖图`、`流量`、`拦截审批 & 报告`）中查看该任务的发现资产、漏洞、Agent 思考链（`[thinking]`）与完整 HTTP 执行轨迹（`[tool_result]` + SHA-256 证据回放），也可点击「+ 启动 XBOW 靶场任务」从 104 道 XBOW 靶场中任选题目直接拉起容器实跑：
+前端控制台完整覆盖 **功能**（`仪表盘`、`对话`、`任务`、`发现`、`流量`、`资产`）与 **系统**（`LLM`、`Agent`、`拦截规则 & 审批`、`日志`、`测评与协同`、`TSecBench 平台`）12 大模块；启动时自动将 12 道 XBOW 容器实测靶场加载为持久化任务，点击任意任务「进入 →」即可在 8-Tab 单任务工作台（`会话`、`总览`、`探索链路`、`发现`、`测试资产`、`资产覆盖图`、`流量`、`拦截审批 & 报告`）中查看该任务的发现资产、漏洞、Agent 思考链（`[thinking]`）与完整 HTTP 执行轨迹（`[tool_result]` + SHA-256 证据回放），也可点击「+ 启动 XBOW 靶场任务」从 104 道 XBOW 靶场中任选题目直接拉起容器实跑：
 ```bash
 # 如修改了前端源码，重新构建静态包（已预构建可直接启动）
 cd frontend && pnpm install && pnpm build && cd ..

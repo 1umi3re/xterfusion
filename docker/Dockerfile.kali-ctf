@@ -1,0 +1,29 @@
+FROM xf-kali-ctf:latest
+
+ARG HTTP_PROXY=""
+ARG HTTPS_PROXY=""
+ARG http_proxy=""
+ARG https_proxy=""
+
+ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PWNLIB_NOTERM=1 \
+    PYTHONUNBUFFERED=1
+
+RUN pip3 install --no-cache-dir --break-system-packages \
+      pycryptodome \
+      sympy \
+      gmpy2 \
+      httpx \
+      jwcrypto \
+      flask-unsign \
+      pyjwt \
+      ROPgadget \
+      numpy \
+      scipy \
+      websocket-client \
+      beautifulsoup4 \
+      lxml \
+      mmh3
+
+COPY docker/xf_go_disasm.py /usr/local/bin/xf-go-disasm
+RUN chmod 0755 /usr/local/bin/xf-go-disasm

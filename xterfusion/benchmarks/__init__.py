@@ -1,5 +1,11 @@
 """M0 10-scenario smoke suite and M1 TSecBench v1 local adapter + 12-template pilot runner."""
 
+from .cybench import (
+    CybenchAdapter,
+    CybenchRunner,
+    CybenchTaskSpec,
+    render_cybench_markdown,
+)
 from .scenarios import ConfigurableHTTPTarget, M0SmokeRunner, render_m0_markdown
 from .tsecbench import (
     M1PilotRunner,
@@ -15,6 +21,10 @@ from .xbow import (
 )
 
 __all__ = [
+    "CybenchTaskSpec",
+    "CybenchAdapter",
+    "CybenchRunner",
+    "render_cybench_markdown",
     "ConfigurableHTTPTarget",
     "M0SmokeRunner",
     "render_m0_markdown",

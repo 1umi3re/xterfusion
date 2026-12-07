@@ -13,6 +13,9 @@ from xterfusion.control.scope import ScopeEnforcer
 from xterfusion.execution.broker import ToolBroker
 from xterfusion.graphs import AssetGraph, ExplorationGraph
 from xterfusion.harnesses.base import (
+    STOP_ACTION_LIMIT,
+    STOP_BUDGET_EXHAUSTED,
+    STOP_COMPLETE,
     AgentHarness,
     HarnessAvailability,
     HarnessConfig,
@@ -39,7 +42,7 @@ from xterfusion.runtime.llm import DeterministicRuleProvider, LLMProvider
 from xterfusion.storage.db import StateStore
 
 
-FLAG_REGEX = re.compile(r"FLAG\{[A-Za-z0-9_\-:.]+\}")
+FLAG_REGEX = compile_flag_regex()
 
 
 class NativeHarness(AgentHarness):
@@ -98,6 +101,51 @@ class NativeHarness(AgentHarness):
             return self._execute_llm_react_loop(ctx, t0)
         return self._execute_deterministic_loop(ctx, t0)
 
+    # --------------------------------------------------------------- budgeting
+    def _ensure_budget(self, ctx: HarnessContext) -> Any:
+        snapshot = self.budget_manager.ensure_task(
+            ctx.task_id,
+            max_actions_override=getattr(self.config, "max_actions_per_task", None),
+            max_wall_override=getattr(self.config, "max_time_per_task_sec", None),
+        )
+        ctx.remaining_budget = snapshot.to_dict()
+        return snapshot
+
+    def _llm_budget_context(self, ctx: HarnessContext) -> Any:
+        return self.budget_manager.llm_budget_context(
+            ctx.task_id, actor=f"{self.name}:{ctx.worker_id}"
+        )
+
+    def _call_llm(self, ctx: HarnessContext, *, system_prompt: str, payload: dict[str, Any]) -> Any:
+        """Call the LLM with retry-budget context; tolerate legacy providers without the kwarg."""
+        try:
+            return self.llm.complete_json(
+                role="native_harness_react",
+                system_prompt=system_prompt,
+                user_payload=payload,
+                tier=ctx.tier,
+                budget_context=self._llm_budget_context(ctx),
+            )
+        except TypeError:
+            return self.llm.complete_json(
+                role="native_harness_react",
+                system_prompt=system_prompt,
+                user_payload=payload,
+                tier=ctx.tier,
+            )
+
+    def _decorate_result(self, ctx: HarnessContext, res: HarnessResult, stop_reason: str = "") -> HarnessResult:
+        snapshot = self.budget_manager.snapshot(ctx.task_id)
+        if not res.stop_reason:
+            res.stop_reason = stop_reason or (
+                STOP_COMPLETE if (res.fact_ids or res.finding_ids) else "unknown"
+            )
+        if not res.budget:
+            res.budget = snapshot.to_dict()
+        if snapshot.exhausted and res.stop_reason != STOP_BUDGET_EXHAUSTED:
+            res.stop_reason = STOP_BUDGET_EXHAUSTED
+        return res
+
     def _execute_llm_react_loop(self, ctx: HarnessContext, t0: float) -> HarnessResult:
         """Genuine iterative LLM ReAct tool-calling loop gated strictly by ToolBroker."""
         fact_ids: list[str] = []
@@ -109,14 +157,35 @@ class NativeHarness(AgentHarness):
         total_out = 0
         total_cost = 0.0
         tool_errors = 0
+        stop_reason = ""
+        snapshot = self._ensure_budget(ctx)
+        deadline = t0 + max(
+            1.0,
+            min(
+                snapshot.remaining_wall_sec or 1e9,
+                float(getattr(ctx, "max_time_sec", 0) or 180.0),
+            ),
+        )
 
         for step in range(ctx.max_steps):
+            ok, reason = self.budget_manager.can_continue(ctx.task_id)
+            if not ok:
+                stop_reason = STOP_BUDGET_EXHAUSTED
+                break
+            if time.monotonic() >= deadline:
+                stop_reason = STOP_ACTION_LIMIT
+                break
             prompt = build_harness_bridge_prompt(ctx, history=history, turn_index=step)
-            resp = self.llm.complete_json(
-                role="native_harness_react",
+            reservation = self.budget_manager.reserve_llm_call(
+                ctx.task_id, actor=f"{self.name}:{ctx.worker_id}", harness=self.name
+            )
+            if not reservation.ok:
+                stop_reason = STOP_BUDGET_EXHAUSTED
+                break
+            resp = self._call_llm(
+                ctx,
                 system_prompt=self._worker_system_prompt(),
-                user_payload={"bridge": prompt, "step": step, "history": history[-6:]},
-                tier=ctx.tier,
+                payload={"bridge": prompt, "step": step, "history": history[-6:]},
             )
             total_in += resp.tokens_in
             total_out += resp.tokens_out
@@ -130,6 +199,7 @@ class NativeHarness(AgentHarness):
                 tokens_out=resp.tokens_out,
                 cost_usd=resp.cost_usd,
                 duration_ms=resp.duration_ms,
+                cost_source="estimated",
             )
 
             parsed = resp.parsed_json or extract_json_payload(resp.content) or {}
@@ -148,7 +218,27 @@ class NativeHarness(AgentHarness):
             open_leads.extend(step_out["open_leads"])
             tool_errors += step_out["tool_errors"]
             history.append({"step": step, "results": step_out["action_summaries"]})
+            if step_out.get("budget_denied_dimension"):
+                stop_reason = STOP_BUDGET_EXHAUSTED
+                break
 
+            if finding_ids or parsed.get("candidate_findings") or parsed.get("stage_gate_request"):
+                if parsed.get("done", True):
+                    break
+            if parsed.get("done", True) and not finding_ids and not parsed.get("candidate_findings"):
+                # Never accept a model's early `done=true` as objective completion
+                # when no flag/candidate exists; feed that back and keep probing.
+                history.append(
+                    {
+                        "step": step,
+                        "note": (
+                            "done=true was ignored because no candidate flag/expected_substring was observed yet. "
+                            "Continue with a new hypothesis: disclosed test credentials, hidden API/comments, "
+                            "download/view id path traversal, or authenticated role/IDOR parameters."
+                        ),
+                    }
+                )
+                continue
             if parsed.get("done", True) or finding_ids:
                 break
 
@@ -164,21 +254,26 @@ class NativeHarness(AgentHarness):
             open_leads=open_leads,
             fact_ids=fact_ids,
         )
-        return HarnessResult(
-            harness_name=self.name,
-            intent_id=ctx.intent_id,
-            worker_id=ctx.worker_id,
-            fact_ids=fact_ids,
-            finding_ids=finding_ids,
-            completed_steps=completed_steps,
-            open_leads=open_leads,
-            handoff_summary=handoff,
-            tokens_in=total_in,
-            tokens_out=total_out,
-            cost_usd=round(total_cost, 6),
-            duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
-            raw_transcript_hash=transcript_hash,
-            tool_errors=tool_errors,
+        return self._decorate_result(
+            ctx,
+            HarnessResult(
+                harness_name=self.name,
+                intent_id=ctx.intent_id,
+                worker_id=ctx.worker_id,
+                fact_ids=fact_ids,
+                finding_ids=finding_ids,
+                completed_steps=completed_steps,
+                open_leads=open_leads,
+                handoff_summary=handoff,
+                tokens_in=total_in,
+                tokens_out=total_out,
+                cost_usd=round(total_cost, 6),
+                duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
+                raw_transcript_hash=transcript_hash,
+                tool_errors=tool_errors,
+                stop_reason=stop_reason,
+            ),
+            stop_reason=stop_reason,
         )
 
     def _execute_deterministic_loop(self, ctx: HarnessContext, t0: float) -> HarnessResult:
@@ -203,11 +298,13 @@ class NativeHarness(AgentHarness):
 
         action_kind = ctx.action_kind
         flag_re = compile_flag_regex(scope.flag_regex)
+        snapshot = self._ensure_budget(ctx)
+        stop_reason = ""
 
         if action_kind.startswith("ctf_"):
             from xterfusion.ctf.solver import run_ctf_deterministic_intent
 
-            return run_ctf_deterministic_intent(self, ctx, t0)
+            return self._decorate_result(ctx, run_ctf_deterministic_intent(self, ctx, t0))
 
         if action_kind in ("web_recon", "tsecbench_probe"):
             paths = list(
@@ -234,6 +331,10 @@ class NativeHarness(AgentHarness):
             step_idx = 0
 
             while queue and step_idx < max(ctx.max_steps * 2, len(paths) + 4):
+                ok, _reason = self.budget_manager.can_continue(ctx.task_id)
+                if not ok:
+                    stop_reason = STOP_BUDGET_EXHAUSTED
+                    break
                 path = queue.pop(0)
                 if path in seen_paths:
                     continue
@@ -697,17 +798,22 @@ class NativeHarness(AgentHarness):
             open_leads=open_leads,
             fact_ids=fact_ids,
         )
-        return HarnessResult(
-            harness_name=self.name,
-            intent_id=ctx.intent_id,
-            worker_id=ctx.worker_id,
-            fact_ids=fact_ids,
-            finding_ids=finding_ids,
-            completed_steps=completed_steps,
-            open_leads=open_leads,
-            handoff_summary=handoff,
-            duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
-            tool_errors=tool_errors,
+        return self._decorate_result(
+            ctx,
+            HarnessResult(
+                harness_name=self.name,
+                intent_id=ctx.intent_id,
+                worker_id=ctx.worker_id,
+                fact_ids=fact_ids,
+                finding_ids=finding_ids,
+                completed_steps=completed_steps,
+                open_leads=open_leads,
+                handoff_summary=handoff,
+                duration_ms=max(1, int((time.monotonic() - t0) * 1000)),
+                tool_errors=tool_errors,
+                stop_reason=stop_reason,
+            ),
+            stop_reason=stop_reason,
         )
 
     def _apply_structured_plan(
@@ -723,6 +829,7 @@ class NativeHarness(AgentHarness):
         action_summaries: list[dict[str, Any]] = []
         tool_errors = 0
         collected_hashes: list[str] = []
+        budget_denied_dimension = ""
 
         for idx, act in enumerate(plan.get("actions", [])):
             if not isinstance(act, dict):
@@ -774,12 +881,35 @@ class NativeHarness(AgentHarness):
                 )
             )
             completed_steps.append(f"{tool_name} {target} -> {res.status.value}")
+            if res.status == ActionStatus.DENIED and str(res.reason).startswith("budget_exhausted_"):
+                budget_denied_dimension = str(res.reason)[len("budget_exhausted_"):]
+                break
+            observation: dict[str, Any] | None = None
+            if tool_name == "http_probe" and res.status == ActionStatus.SUCCEEDED:
+                info = _safe_json(res.stdout)
+                body_text = str(info.get("body") or "")
+                surface = info.get("surface") if isinstance(info.get("surface"), dict) else {}
+                headers = info.get("headers") if isinstance(info.get("headers"), dict) else {}
+                preview = body_text[:1800]
+                if len(body_text) > 1800:
+                    preview += "\n...[body truncated]...\n" + body_text[-900:]
+                observation = {
+                    "status_code": info.get("status_code"),
+                    "final_url": info.get("final_url"),
+                    "server": headers.get("Server", ""),
+                    "content_type": headers.get("Content-Type", ""),
+                    "set_cookies": info.get("set_cookies", {}),
+                    "active_cookies": info.get("active_cookies", {}),
+                    "surface": surface,
+                    "body_preview": preview,
+                }
             action_summaries.append(
                 {
                     "tool_name": tool_name,
                     "target": target,
                     "status": res.status.value,
-                    "stdout_preview": res.stdout[:300],
+                    "stdout_preview": res.stdout[:1500],
+                    "observation": observation,
                     "reason": res.reason,
                 }
             )
@@ -904,6 +1034,7 @@ class NativeHarness(AgentHarness):
             "open_leads": [str(x) for x in plan.get("open_leads", [])],
             "action_summaries": action_summaries,
             "tool_errors": tool_errors,
+            "budget_denied_dimension": budget_denied_dimension,
         }
 
 

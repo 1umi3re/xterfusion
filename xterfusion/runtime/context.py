@@ -54,11 +54,17 @@ class ContextGovernor:
         return True
 
     def distill_graph_for_planner(self, task_id: str) -> list[dict[str, Any]]:
-        """Layer 1: Distilled view — only id, type, title, summary, status, and linked assets."""
+        """Layer 1: Distilled view — only id, type, title, summary, status, and linked assets.
+
+        Finding nodes are aggregated into semantic groups (flag-aware planner) so duplicate
+        findings never multiply the planner graph; facts/goals/intents stay one entry per node.
+        """
         nodes = self.exploration_graph.list_nodes(task_id)
         distilled: list[dict[str, Any]] = []
         for n in nodes:
             if n.status == NodeStatus.COMPRESSED:
+                continue
+            if n.node_type == ExplorationNodeType.FINDING:
                 continue
             anchors = self.exploration_graph.get_node_anchor_asset_ids(n.node_id)
             distilled.append(
@@ -72,7 +78,92 @@ class ContextGovernor:
                     "fact_tags": n.payload.get("fact_tags", []),
                 }
             )
+        distilled.extend(self.distill_findings_for_planner(task_id))
         return distilled
+
+    def distill_findings_for_planner(self, task_id: str, limit: int = 30) -> list[dict[str, Any]]:
+        """One distilled entry per deduplicated finding group (plan section 4.2)."""
+        try:
+            from xterfusion.runtime.flag_policy import FindingAggregator, ExploitChainPolicy
+
+            groups = FindingAggregator(self.store, self.exploration_graph).aggregate(task_id)
+            policy = ExploitChainPolicy()
+        except Exception:  # pragma: no cover - planner must degrade to raw findings
+            groups = []
+            policy = None
+        if not groups:
+            fallback: list[dict[str, Any]] = []
+            for n in self.exploration_graph.list_nodes(task_id, ExplorationNodeType.FINDING):
+                status_value = getattr(n.status, "value", str(n.status))
+                if status_value in (NodeStatus.COMPRESSED.value, NodeStatus.CANCELLED.value):
+                    continue
+                fallback.append(
+                    {
+                        "node_id": n.node_id,
+                        "node_type": "finding",
+                        "title": n.title[:200],
+                        "summary": n.summary[:240],
+                        "status": status_value,
+                        "linked_assets": self.exploration_graph.get_node_anchor_asset_ids(n.node_id),
+                        "fact_tags": n.payload.get("fact_tags", []),
+                    }
+                )
+            return fallback[:limit]
+        out: list[dict[str, Any]] = []
+        for group in groups[:limit]:
+            out.append(
+                {
+                    "node_id": group.canonical_finding_id,
+                    "node_type": "finding_group",
+                    "title": group.title[:200],
+                    "summary": group.summary[:240],
+                    "status": "verified" if group.verified else "candidate",
+                    "linked_assets": self.exploration_graph.get_node_anchor_asset_ids(group.canonical_finding_id),
+                    "fact_tags": [],
+                    "exploit_kind": group.kind,
+                    "exploit_hint": policy.hint_for_kind(group.kind) if policy is not None else "",
+                    "dedup_key": group.dedup_key,
+                    "member_count": group.occurrences,
+                    "priority": group.priority,
+                    "attempts": group.attempts,
+                    "stalled": group.stalled,
+                }
+            )
+        return out
+
+    def distill_exploit_state(self, task_id: str, max_lines: int = 24) -> str:
+        """Compact task-scoped exploit-state digest for the planner prompt (no raw secrets)."""
+        try:
+            from xterfusion.runtime.flag_policy import FindingAggregator
+
+            groups = FindingAggregator(self.store, self.exploration_graph).aggregate(task_id)
+        except Exception:  # pragma: no cover
+            groups = []
+        lines: list[str] = []
+        verified = [group for group in groups if group.verified]
+        lines.append(f"finding_groups={len(groups)} verified={len(verified)}")
+        for group in groups[:8]:
+            lines.append(
+                f"- {group.kind}::{group.title[:90]} (attempts={group.attempts}, stalled={group.stalled})"
+            )
+        try:
+            rows = self.store.fetchall(
+                "SELECT tool_name, target, params_json FROM actions WHERE task_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 10",
+                (task_id,),
+            )
+        except Exception:  # pragma: no cover
+            rows = []
+        for row in rows[:8]:
+            params = row.get("params_json") or "{}"
+            path = ""
+            try:
+                parsed = json.loads(params)
+                path = str(parsed.get("path") or parsed.get("url") or "") if isinstance(parsed, dict) else ""
+            except Exception:
+                path = ""
+            lines.append(f"- tried {row.get('tool_name')} {row.get('target')} {path[:80]}")
+        return "\n".join(lines[:max_lines])
 
     def compress_cold_nodes(
         self,

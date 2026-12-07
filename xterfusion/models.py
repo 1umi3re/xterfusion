@@ -10,7 +10,11 @@ from typing import Any
 import uuid
 
 
-DEFAULT_CTF_FLAG_REGEX = r"(?i)(?:flag|ctf|xterfusion|dasctf|sctf|htb|picoctf)\{[^\r\n\}]{1,160}\}"
+DEFAULT_CTF_FLAG_REGEX = (
+    r"(?i)\b(?:[a-z0-9_]{0,16}(?:flag|ctf)[a-z0-9_]{0,8}"
+    r"|htb|sekai|hkcert\d*|xterfusion|dasctf|sctf|picoctf|corctf|uiuctf|dice|lactf|actf)"
+    r"\{[^\r\n\{\}]{1,180}\}"
+)
 
 
 def compile_flag_regex(pattern: str | None = None) -> re.Pattern[str]:

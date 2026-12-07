@@ -20,6 +20,7 @@ from xterfusion.ctf import (
     CtfPlatformClient,
     CtfWorkspaceManager,
     CtfWriteupBuilder,
+    TSecBenchSettingsService,
 )
 from xterfusion.control import (
     ApprovalEngine,
@@ -189,6 +190,8 @@ class XterFusionApp:
         self.ctf_platform = CtfPlatformClient(self.store)
         self.ctf_importer = CtfChallengeImporter()
         self.ctf_writeup = CtfWriteupBuilder(self.store, self.evidence, self.script_vcs)
+        # TSecBench live connector settings (local only; no network until a run starts)
+        self.tsecbench_settings = TSecBenchSettingsService(self.store)
 
         self.broker = ToolBroker(
             self.store,
@@ -303,6 +306,11 @@ class XterFusionApp:
             self.context,
             self.planner_agent,
             harness=self.active_harness,
+            fallback_harness=(
+                self.harnesses.get("native")
+                if self.active_harness_name != "native"
+                else None
+            ),
         )
         self.orchestrator = Orchestrator(
             self.store,

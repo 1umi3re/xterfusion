@@ -616,5 +616,39 @@ export const api = {
         : '/api/ctf/platform/submissions',
     ),
 
+  getTSecBenchStatus: () => request<import('../types/api').TSecBenchStatus>('/api/tsecbench/status'),
+  getTSecBenchConfig: () =>
+    request<{ config: import('../types/api').TSecBenchConfig; resolved: import('../types/api').TSecBenchConfig }>(
+      '/api/tsecbench/config',
+    ),
+  saveTSecBenchConfig: (patch: Record<string, unknown>) =>
+    request<import('../types/api').TSecBenchConfig>('/api/tsecbench/config', {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    }),
+  preflightTSecBench: () =>
+    request<{ ok: boolean; status?: string; client_ip?: string; latency_ms?: number }>(
+      '/api/tsecbench/preflight',
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+  syncTSecBenchChallenges: () =>
+    request<import('../types/api').TSecBenchStatus>('/api/tsecbench/challenges?sync=1'),
+  runTSecBench: (payload: Record<string, unknown>) =>
+    request<{ run_id: string; job_id: string; status: string }>('/api/tsecbench/run', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getTSecBenchRun: (runId: string) =>
+    request<import('../types/api').TSecBenchRunDetail>(
+      `/api/tsecbench/runs/${encodeURIComponent(runId)}`,
+    ),
+  listTSecBenchRuns: () =>
+    request<{ runs: import('../types/api').TSecBenchRunSummary[] }>('/api/tsecbench/runs'),
+  cleanupTSecBench: (challenges?: string[]) =>
+    request<{ closed: Array<{ unique_code: string; closed: boolean; error?: unknown }> }>(
+      '/api/tsecbench/cleanup',
+      { method: 'POST', body: JSON.stringify({ challenges: challenges ?? [] }) },
+    ),
+
   listLogs: () => request<{ logs: LogEntryItem[] }>('/api/logs'),
 };

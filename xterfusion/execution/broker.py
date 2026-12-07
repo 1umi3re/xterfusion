@@ -72,12 +72,31 @@ class ToolBroker:
                 status=ActionStatus.DENIED,
                 reason=task_reason,
             )
-            self.store.record_audit(
-                task_id=proposal.task_id,
-                actor="tool_broker",
-                event_type="action_denied_task_gate",
-                payload={"action_id": action_id, "reason": task_reason},
-            )
+            is_budget_denial = str(task_reason).startswith("budget_exhausted_")
+            if is_budget_denial:
+                try:
+                    snapshot = self.budget_manager.snapshot(proposal.task_id).to_dict()
+                except Exception:
+                    snapshot = {}
+                self.store.record_audit(
+                    task_id=proposal.task_id,
+                    actor="tool_broker",
+                    event_type="action_denied_budget",
+                    payload={
+                        "action_id": action_id,
+                        "task_id": proposal.task_id,
+                        "exhaust_reason": task_reason,
+                        "dimension": task_reason[len("budget_exhausted_"):],
+                        "snapshot": snapshot,
+                    },
+                )
+            else:
+                self.store.record_audit(
+                    task_id=proposal.task_id,
+                    actor="tool_broker",
+                    event_type="action_denied_task_gate",
+                    payload={"action_id": action_id, "reason": task_reason},
+                )
             return ActionResult(action_id=action_id, status=ActionStatus.DENIED, reason=task_reason)
 
         task_scope: ScopePolicy = task["scope"]
@@ -242,6 +261,21 @@ class ToolBroker:
                 reason=evaluation.reason,
             )
 
+        # 5.5 Budget reservation (authoritative hard stop; shared by every harness/intent/fallback)
+        reservation = self.budget_manager.reserve_action(
+            proposal.task_id,
+            intent_id=proposal.intent_id,
+            worker_id=proposal.worker_id,
+            harness=str(getattr(proposal, "harness_name", "") or ""),
+        )
+        if not reservation.ok:
+            return self._deny_budget_action(
+                proposal=proposal,
+                effective_scope=effective_scope,
+                reservation=reservation,
+                explanation=call_explanation,
+            )
+
         # 6. Approved immediately -> persist and execute
         action_id = self._persist_action(
             proposal=proposal,
@@ -251,6 +285,40 @@ class ToolBroker:
             explanation=call_explanation,
         )
         return self._execute_persisted_action(action_id, proposal, effective_scope)
+
+    def _deny_budget_action(
+        self,
+        proposal: ActionProposal,
+        effective_scope: ScopePolicy,
+        reservation: Any,
+        explanation: str = "",
+    ) -> ActionResult:
+        """Persist + audit a budget-denied action (single telemetry shape for all paths)."""
+        reason = getattr(reservation, "reason", "") or "budget_exhausted_actions"
+        snapshot = getattr(reservation, "snapshot", None)
+        action_id = self._persist_action(
+            proposal=proposal,
+            effective_scope=effective_scope,
+            status=ActionStatus.DENIED,
+            reason=reason,
+            explanation=explanation,
+        )
+        payload = {
+            "action_id": action_id,
+            "intent_id": proposal.intent_id,
+            "worker_id": proposal.worker_id,
+            "dimension": getattr(snapshot, "exhausted_dimension", ""),
+            "exhaust_reason": reason,
+        }
+        if snapshot is not None:
+            payload["snapshot"] = snapshot.to_dict()
+        self.store.record_audit(
+            task_id=proposal.task_id,
+            actor="tool_broker",
+            event_type="action_denied_budget",
+            payload=payload,
+        )
+        return ActionResult(action_id=action_id, status=ActionStatus.DENIED, reason=reason)
 
     def resume_approved_action(self, action_id: str) -> ActionResult:
         """Resume or finalize an action waiting on human approval."""
@@ -335,6 +403,21 @@ class ToolBroker:
                             "UPDATE actions SET status = ?, reason = ?, updated_at = ? WHERE action_id = ?",
                             (ActionStatus.DENIED.value, task_reason, utc_now_iso(), action_id),
                         )
+                    if str(task_reason).startswith("budget_exhausted_"):
+                        self.store.record_audit(
+                            task_id=row["task_id"],
+                            actor="tool_broker",
+                            event_type="action_denied_budget",
+                            payload={
+                                "action_id": action_id,
+                                "intent_id": row["intent_id"],
+                                "worker_id": row["worker_id"],
+                                "dimension": str(task_reason)[len("budget_exhausted_"):],
+                                "exhaust_reason": task_reason,
+                                "phase": "approval_resume_precheck",
+                                "snapshot": self.budget_manager.snapshot(row["task_id"]).to_dict(),
+                            },
+                        )
                     return ActionResult(
                         action_id=action_id,
                         status=ActionStatus.DENIED,
@@ -343,6 +426,38 @@ class ToolBroker:
                     )
                 proposal = self._row_to_proposal(row)
                 scope = ScopePolicy.from_dict(json.loads(row["scope_json"]))
+                reservation = self.budget_manager.reserve_action(
+                    row["task_id"],
+                    intent_id=row["intent_id"],
+                    worker_id=row["worker_id"],
+                )
+                if not reservation.ok:
+                    reason = reservation.reason or "budget_exhausted_actions"
+                    with self.store.transaction() as conn:
+                        conn.execute(
+                            "UPDATE actions SET status = ?, reason = ?, updated_at = ? WHERE action_id = ?",
+                            (ActionStatus.DENIED.value, reason, utc_now_iso(), action_id),
+                        )
+                    self.store.record_audit(
+                        task_id=row["task_id"],
+                        actor="tool_broker",
+                        event_type="action_denied_budget",
+                        payload={
+                            "action_id": action_id,
+                            "intent_id": row["intent_id"],
+                            "worker_id": row["worker_id"],
+                            "dimension": getattr(reservation.snapshot, "exhausted_dimension", ""),
+                            "exhaust_reason": reason,
+                            "phase": "approval_resume",
+                            "snapshot": reservation.snapshot.to_dict(),
+                        },
+                    )
+                    return ActionResult(
+                        action_id=action_id,
+                        status=ActionStatus.DENIED,
+                        approval_id=row["approval_id"],
+                        reason=reason,
+                    )
                 return self._execute_persisted_action(action_id, proposal, scope)
 
         if status == ActionStatus.UNKNOWN:
@@ -487,6 +602,7 @@ class ToolBroker:
             lease_active_ms=output.duration_ms,
             lease_total_ms=output.duration_ms,
             metadata={"action_id": action_id, "tool_name": proposal.tool_name},
+            cost_source="none",
         )
         self.store.record_audit(
             task_id=proposal.task_id,
